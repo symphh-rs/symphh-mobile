@@ -74,6 +74,8 @@ jobs:
     timeout-minutes: 30
     env:
       IMAGE: system-images;android-35;google_apis;x86_64
+      # Without it one tool makes the phone where the other does not look.
+      ANDROID_AVD_HOME: /home/runner/avd
     steps:
       - uses: actions/checkout@v5
 
@@ -91,17 +93,27 @@ jobs:
       # Songs to try it with are made here.
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg > /dev/null
 
-      - name: Start an emulator
+      - name: Fetch the emulator and its Android
         run: |
-          mkdir -p seen
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          mkdir -p "$ANDROID_AVD_HOME"
           bin="$ANDROID_HOME/cmdline-tools/latest/bin"
           (yes || true) | "$bin/sdkmanager" --install emulator platform-tools "$IMAGE" > /dev/null
           echo no | "$bin/avdmanager" create avd -n phone -k "$IMAGE" -d pixel_6
+          df -h "$HOME" /mnt
+
+      - name: Start it
+        timeout-minutes: 6
+        run: |
+          mkdir -p seen
+          "$ANDROID_HOME/emulator/emulator" -accel-check || true
           nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -gpu swiftshader_indirect \
-            -no-snapshot -no-audio -no-boot-anim > seen/emulator.log 2>&1 &
-          timeout 600 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell \
-            'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+            -no-snapshot -no-audio -no-boot-anim -no-metrics > seen/emulator.log 2>&1 &
+          emulator=$!
+          until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do
+            kill -0 "$emulator" 2>/dev/null || { cat seen/emulator.log; echo "::error::the emulator ended"; exit 1; }
+            sleep 2
+          done
 
       - name: Try the app
         run: android/try.sh dist/sympHH-x86_64.apk seen
