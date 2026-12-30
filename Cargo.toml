@@ -1,6 +1,6 @@
 [package]
 name = "symphh-mobile"
-version = "0.0.1"
+version = "0.0.2"
 edition = "2024"
 description = "sympHH for phones. So far a bare test app: one screen that plays a tone through the engine"
 license = "GPL-3.0-only"
@@ -14,6 +14,11 @@ path = "src/main.rs"
 anyhow = "1.0.105"
 # GPUI, the toolkit the desktop app is built on, at the version it uses there.
 gpui = { version = "=0.3.0", default-features = false }
+# GPUI Kit: the buttons, text fields, switches and sliders the desktop app's
+# screens are made of. 1.2.0 is the first that leaves GPUI's desktop platform
+# layer out on a phone. It is on trial here: it compiles for iOS, and the
+# test screen finds out whether it works under a finger.
+gpui-kit = "=1.2.0"
 log = "0.4.35"
 # Everything sympHH does without a window. The same commit is named below
 # for the AAC decoder; move both together.

@@ -40,6 +40,10 @@ fn main() {
         #[cfg(target_os = "ios")]
         gpui_platform_ios::ios::set_status_bar_style(gpui_platform_ios::StatusBarContentStyle::Light);
 
+        // GPUI Kit's parts need setting up once, and its theme told to be dark.
+        gpui_kit::init(cx);
+        gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+
         // The desktop app's fonts. Without them the system's own is used.
         let fonts = cx.text_system().add_fonts(vec![
             include_bytes!("../assets/fonts/Rubik-Regular.ttf").as_slice().into(),
@@ -51,9 +55,10 @@ fn main() {
         }
 
         let options = window_options(cx);
-        let opened = cx.open_window(options, move |window, cx| {
-            cx.new(|cx| trial::Trial::new(place, window, cx))
-        });
+        // Through the Kit, which puts its own root around the screen: its
+        // text fields and overlays need one.
+        let opened =
+            gpui_kit::open_window(options, cx, move |window, cx| cx.new(|cx| trial::Trial::new(place, window, cx)));
         // Said in the log either way, since on a phone that is all there is
         // to look at when nothing shows.
         cx.spawn(async move |_| match opened.await {

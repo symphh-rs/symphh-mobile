@@ -13,7 +13,13 @@ on it:
   touches on the phone, in the app's own fonts and in Japanese;
 - whether the engine's sound comes out of the phone;
 - whether it keeps playing with the screen locked;
-- whether a list scrolls under a finger the way a list should.
+- whether a list scrolls under a finger the way a list should;
+- whether GPUI Kit's parts, which the desktop app's screens are made of, work
+  on a phone: a text field with the phone's keyboard, a slider, a switch and
+  a button.
+
+The first four have been seen to work on an iPhone 11. The last is what the
+current build asks.
 
 It is written in Rust with [GPUI](https://github.com/zed-industries/gpui),
 using GPUI's own iOS backend, which its authors call experimental. There is

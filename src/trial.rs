@@ -6,10 +6,17 @@
 //! - The engine opens the phone's sound output and plays a tone through its
 //!   whole chain, and goes on with the screen locked.
 //! - The output can be opened again after it was lost.
+//! - GPUI Kit's parts, which the desktop app's screens are made of, work on
+//!   a phone: a text field that brings up the keyboard, a switch, a slider
+//!   (it sets the tone's volume) and a button.
 
 use std::time::Duration;
 
-use gpui::{Context, FontWeight, Stateful, Window, div, prelude::*, px, rgb};
+use gpui::{Context, Entity, FontWeight, Stateful, Window, div, prelude::*, px, rgb};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::slider::{Slider, SliderEvent, SliderState, SliderValue};
+use gpui_kit::component::switch::Switch;
 use symphh_engine::player::{Audio, Player};
 
 use crate::place::Place;
@@ -43,6 +50,13 @@ pub struct Trial {
     taps: usize,
     /// The last thing that happened, in words, as it is also logged.
     said: String,
+    /// GPUI Kit's parts on trial: what was typed, how loud, a switch, a count.
+    typed: Entity<InputState>,
+    volume: Entity<SliderState>,
+    /// What the slider says, kept for an output that is opened later.
+    level: f32,
+    switched: bool,
+    pressed: usize,
 }
 
 impl Trial {
@@ -73,7 +87,41 @@ impl Trial {
             .detach();
         }
 
-        Self { place, player: None, state: State::Idle, taps: 0, said: "Nothing played yet.".into() }
+        let typed = cx.new(|cx| InputState::new(window, cx).placeholder("Type here"));
+        cx.subscribe(&typed, |_, typed, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                log::info!("typed: {:?}", typed.read(cx).value());
+                cx.notify();
+            }
+        })
+        .detach();
+        let volume = cx.new(|_| SliderState::new().min(0.).max(1.).step(0.01).default_value(0.8));
+        cx.subscribe(&volume, |this, _, event: &SliderEvent, cx| {
+            let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
+            let level = single(*value);
+            this.level = level;
+            if let Some(player) = &this.player {
+                player.set_volume(level);
+            }
+            if matches!(event, SliderEvent::Release(_)) {
+                log::info!("volume set to {level:.2}");
+            }
+            cx.notify();
+        })
+        .detach();
+
+        Self {
+            place,
+            player: None,
+            state: State::Idle,
+            taps: 0,
+            said: "Nothing played yet.".into(),
+            typed,
+            volume,
+            level: 0.8,
+            switched: false,
+            pressed: 0,
+        }
     }
 
     fn tick(&mut self, cx: &mut Context<Self>) {
@@ -116,6 +164,7 @@ impl Trial {
                     output.bits,
                     if output.float { " float" } else { "" }
                 );
+                player.set_volume(self.level);
                 self.player = Some(player);
                 true
             }
@@ -208,6 +257,13 @@ impl Trial {
     }
 }
 
+/// A slider's one value.
+fn single(value: SliderValue) -> f32 {
+    match value {
+        SliderValue::Single(v) | SliderValue::Range(_, v) => v,
+    }
+}
+
 fn clock(time: Duration) -> String {
     let seconds = time.as_secs();
     format!("{}:{:02}", seconds / 60, seconds % 60)
@@ -216,6 +272,11 @@ fn clock(time: Duration) -> String {
 impl Render for Trial {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let edges = window.insets().safe_area;
+        // Room for the phone's keyboard when it is up, so that it covers the
+        // list and not the field being typed in.
+        let keyboard = window.insets().ime.bottom;
+        let typed = self.typed.read(cx).value().to_string();
+        let level = self.level;
         let size = window.viewport_size();
         let snapshot = self.player.as_ref().map(|player| player.snapshot());
         let position = self.player.as_ref().map(|player| player.position()).unwrap_or_default();
@@ -284,6 +345,54 @@ impl Render for Trial {
             cx.notify();
         }));
 
+        let kit = div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_4()
+            .rounded(px(20.))
+            .bg(rgb(CARD))
+            .text_sm()
+            .child(div().text_color(rgb(DIM)).child("GPUI Kit's parts"))
+            .child(Input::new(&self.typed))
+            .child(Self::fact("Typed", if typed.is_empty() { "nothing yet".into() } else { typed }))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(div().flex_none().text_color(rgb(DIM)).child(format!("Volume {:.0}%", level * 100.)))
+                    .child(div().flex_1().child(Slider::new(&self.volume))),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .child(Switch::new("switch").checked(self.switched).on_click(cx.listener(
+                                |this, on: &bool, _, cx| {
+                                    log::info!("switch turned {}", if *on { "on" } else { "off" });
+                                    this.switched = *on;
+                                    cx.notify();
+                                },
+                            )))
+                            .child(if self.switched { "Switch: on" } else { "Switch: off" }),
+                    )
+                    .child(Button::new("kit-button").primary().label(format!("Kit button: {}", self.pressed)).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.pressed += 1;
+                            log::info!("kit button pressed, {} times now", this.pressed);
+                            cx.notify();
+                        }),
+                    )),
+            );
+
         // Something to scroll, to feel how a list moves under a finger.
         let rows = (1..=40).map(|n| {
             div()
@@ -313,7 +422,7 @@ impl Render for Trial {
             .text_color(rgb(ON_SURFACE))
             .font_family("Rubik")
             .pt(edges.top + px(16.))
-            .pb(edges.bottom + px(8.))
+            .pb(edges.bottom.max(keyboard) + px(8.))
             .pl(edges.left + px(20.))
             .pr(edges.right + px(20.))
             .child(
@@ -334,6 +443,7 @@ impl Render for Trial {
             .child(div().text_sm().text_color(rgb(if lost { WARNING } else { PRIMARY })).child(self.said.clone()))
             // A line of Japanese, as lyrics will be: 夜明けのうた.
             .child(div().text_color(rgb(DIM)).child("夜明けのうた　君の声が遠くで響く"))
+            .child(kit)
             .child(div().id("rows").flex_1().overflow_y_scroll().flex().flex_col().gap_1().children(rows))
     }
 }
