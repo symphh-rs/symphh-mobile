@@ -117,8 +117,12 @@ tap 200 480
 sleep 3
 picture 4-asked
 adb shell pm grant "$app" android.permission.READ_MEDIA_AUDIO
-adb shell input keyevent KEYCODE_BACK
-sleep 1
+sleep 2
+# Mostly the question goes by itself then. Back would leave the app.
+if adb shell dumpsys window | grep mCurrentFocus | grep permissioncontroller > /dev/null; then
+    adb shell input keyevent KEYCODE_BACK
+    sleep 1
+fi
 says 1 '6 songs in' || tap 200 480
 says 30 '6 songs in' || fail "the songs on the phone were not found"
 sleep 3
