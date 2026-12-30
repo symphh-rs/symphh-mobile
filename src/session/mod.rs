@@ -8,6 +8,7 @@
 //!
 //! The rules are the desktop app's. Where a phone differs, it says so.
 
+mod forms;
 mod keep;
 mod play;
 mod shelf;
