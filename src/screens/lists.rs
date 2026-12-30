@@ -173,10 +173,14 @@ pub fn artist_row(id: impl Into<ElementId>, place: usize, hub: &Hub, cx: &App) -
         .into_any_element()
 }
 
-/// An artist's picture. Most sources have none; then it is a cover of theirs.
+/// An artist's picture. Most sources have none; then it is the cover of their
+/// newest album, the one their page shows first.
 pub fn artist_picture(library: &Library, place: usize, size: Pixels) -> AnyElement {
     let Some(artist) = library.artists.get(place) else { return div().size(size).into_any_element() };
-    let cover = || artist.albums.iter().rev().find_map(|&album| library.albums.get(album)?.cover.as_ref());
+    let cover = || {
+        let albums = artist.albums.iter().filter_map(|&album| library.albums.get(album));
+        albums.filter(|album| album.cover.is_some()).min_by_key(|album| std::cmp::Reverse(album.year))?.cover.as_ref()
+    };
     parts::cover(artist.picture.as_ref().or_else(cover), &artist.name, size, size / 2.)
 }
 
@@ -251,7 +255,7 @@ pub fn head(picture: AnyElement, words: Div) -> Div {
 
 /// The name in a head. A long one goes over several lines.
 pub fn head_name(name: impl Into<SharedString>, size: f32) -> Div {
-    parts::headline(name, size).line_height(relative(1.15)).line_clamp(4)
+    parts::headline(name, size).line_height(relative(1.15)).line_clamp(4).text_ellipsis()
 }
 
 /// Play and Shuffle, for all songs of the page.

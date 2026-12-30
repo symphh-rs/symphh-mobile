@@ -16,9 +16,9 @@ use crate::look::material::{Material as _, Palette};
 use crate::look::parts::{self, SIDE};
 use crate::session::{AlbumSort, TrackSort};
 
+/// The first two of what the switcher offers. The third is the artists.
 const TRACKS: usize = 0;
 const ALBUMS: usize = 1;
-const ARTISTS: usize = 2;
 
 /// The orders each of the three can be in, with what they are called. The
 /// first is the one it begins with.
