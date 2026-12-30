@@ -32,12 +32,14 @@ pub const TEXT_FONT: &str = "Rubik";
 #[derive(Clone, Copy)]
 pub struct Palette {
     pub primary: Hsla,
+    pub on_primary: Hsla,
     pub secondary_container: Hsla,
     pub on_secondary_container: Hsla,
     pub surface: Hsla,
     pub surface_container_low: Hsla,
     pub surface_container: Hsla,
     pub surface_container_high: Hsla,
+    pub surface_container_highest: Hsla,
     pub on_surface: Hsla,
     pub on_surface_variant: Hsla,
     pub outline: Hsla,
@@ -50,12 +52,14 @@ impl Palette {
         let c = |v: Rgb| -> Hsla { rgb(hex(v)).into() };
         Self {
             primary: c(s.primary),
+            on_primary: c(s.on_primary),
             secondary_container: c(s.secondary_container),
             on_secondary_container: c(s.on_secondary_container),
             surface: c(s.surface),
             surface_container_low: c(s.surface_container_low),
             surface_container: c(s.surface_container),
             surface_container_high: c(s.surface_container_high),
+            surface_container_highest: c(s.surface_container_highest),
             on_surface: c(s.on_surface),
             on_surface_variant: c(s.on_surface_variant),
             outline: c(s.outline),
@@ -64,9 +68,9 @@ impl Palette {
         }
     }
 
-    /// M3 hover "state layer": the content colour at 8% over the container.
-    pub fn hover(&self) -> Hsla {
-        self.on_surface.opacity(0.08)
+    /// What shows under a finger: the content's colour at 10% over the surface.
+    pub fn pressed(&self) -> Hsla {
+        self.on_surface.opacity(0.1)
     }
 }
 

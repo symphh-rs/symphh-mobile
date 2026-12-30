@@ -34,9 +34,16 @@ symphh-engine = { git = "https://github.com/symphh-rs/symphh-engine", rev = "f5f
 [target.'cfg(target_os = "ios")'.dependencies]
 gpui_platform = { version = "=0.3.0", default-features = false, features = ["runtime_shaders"] }
 gpui_platform_ios = "=0.3.0"
-# The phone's audio session, to say that this app plays music. The version
-# and features cpal takes, so it is built once.
+# What `src/phone` asks of the system: the audio session, the lock screen, and
+# the sleeping screen. All but the lock screen's are crates that GPUI and cpal
+# take too, in the versions they take, so nothing is built twice.
+block2 = "0.6"
+objc2 = "0.6"
 objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "AVAudioSession", "AVAudioSessionTypes"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes", "objc2"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSData", "NSDictionary", "NSError", "NSNotification", "NSOperation", "NSString", "NSValue"] }
+objc2-media-player = { version = "0.3", default-features = false, features = ["std", "block2", "MPMediaItem", "MPNowPlayingInfoCenter", "MPRemoteCommand", "MPRemoteCommandCenter", "MPRemoteCommandEvent"] }
+objc2-ui-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "UIApplication", "UIImage", "UIResponder"] }
 
 # Anywhere else the app opens as a window the size of a phone, for building
 # its screens. The features are the ones the desktop app builds GPUI with.
@@ -52,3 +59,8 @@ gpui_platform = { version = "=0.3.0", default-features = false, features = ["fon
 [patch.crates-io]
 symphonia-codec-aac = { git = "https://github.com/symphh-rs/symphh-engine", rev = "f5f3b48ba633047349ad9004d0b8f0102d5bb7eb" }
 symphonia = { git = "https://github.com/symphh-rs/symphh-engine", rev = "f5f3b48ba633047349ad9004d0b8f0102d5bb7eb" }
+
+# Where a panic came from is all that is asked of a development build. Without
+# the rest it is a tenth of the size, and linked in a fraction of the time.
+[profile.dev]
+debug = "line-tables-only"

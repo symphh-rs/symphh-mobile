@@ -1,10 +1,6 @@
-//! sympHH for phones.
-//!
-//! So far a bare test app: one screen that plays a tone through sympHH's
-//! engine. It is here to find out what works on a phone (GPUI drawing and
-//! taking touches, the engine's sound, playing on with the screen locked)
-//! before the real screens are built on it. On a computer the same app opens
-//! as a window the size of a phone.
+//! sympHH for phones: the desktop player's engine under screens made for a
+//! finger. On a computer the same app opens as a window the size of a phone,
+//! which is how its screens are worked on.
 
 #![recursion_limit = "256"]
 
@@ -14,12 +10,11 @@ mod order;
 mod phone;
 mod place;
 mod record;
+mod screens;
 mod session;
-mod sound;
-mod tone;
-mod trial;
 
-use gpui::{AppContext as _, WindowOptions};
+use gpui_kit::component::{Theme, ThemeMode};
+use gpui_kit::{AppContext as _, WindowOptions};
 
 fn main() {
     let place = place::Place::find();
@@ -35,18 +30,14 @@ fn main() {
         cache: place.cache.clone(),
     });
     log::info!(
-        "sympHH test app {} on {} ({}), log at {}",
+        "sympHH {} on {} ({}), log at {}",
         env!("CARGO_PKG_VERSION"),
         std::env::consts::OS,
         std::env::consts::ARCH,
         place.log.display()
     );
 
-    gpui_platform::application().run(move |cx| {
-        // The screen is dark, so the clock and the battery are drawn light.
-        #[cfg(target_os = "ios")]
-        gpui_platform_ios::ios::set_status_bar_style(gpui_platform_ios::StatusBarContentStyle::Light);
-
+    gpui_platform::application().with_assets(look::assets::AppAssets).run(move |cx| {
         // The app brings every font it draws with, and they go in first.
         //
         // On an iPhone GPUI cannot use the system's own fonts (it fails to
@@ -54,14 +45,16 @@ fn main() {
         // asked for that neither exists nor has a stand-in among the names it
         // falls back to. GPUI Kit asks for a fixed-width font as it starts,
         // "DejaVu Sans Mono" on anything that is not a Mac or Windows, which
-        // stopped the app at launch. So: the desktop app's Rubik and
-        // Gabarito for the screens, DejaVu Sans Mono for the Kit, and DejaVu
-        // Sans because it is one of the names GPUI falls back to, so that a
-        // font nobody brought ends in a plain letter and not in a panic.
+        // stopped the app at launch. So: Rubik and Gabarito for the screens,
+        // DejaVu Sans Mono for the Kit, and DejaVu Sans because it is one of
+        // the names GPUI falls back to, so that a font nobody brought ends in
+        // a plain letter and not in a panic.
         let fonts = cx.text_system().add_fonts(vec![
             include_bytes!("../assets/fonts/Rubik-Regular.ttf").as_slice().into(),
             include_bytes!("../assets/fonts/Rubik-Medium.ttf").as_slice().into(),
+            include_bytes!("../assets/fonts/Rubik-SemiBold.ttf").as_slice().into(),
             include_bytes!("../assets/fonts/Gabarito-Medium.ttf").as_slice().into(),
+            include_bytes!("../assets/fonts/Gabarito-SemiBold.ttf").as_slice().into(),
             include_bytes!("../assets/fonts/DejaVuSans.ttf").as_slice().into(),
             include_bytes!("../assets/fonts/DejaVuSansMono.ttf").as_slice().into(),
         ]);
@@ -69,18 +62,19 @@ fn main() {
             log::warn!("the app's fonts could not be loaded: {error:#}");
         }
 
-        // GPUI Kit's parts need setting up once, its theme told to be dark,
-        // and its text set in the app's font, not the system's.
+        // GPUI Kit's parts need setting up once, and their text set in the
+        // app's font. The colours come with the session, from what is playing.
         gpui_kit::init(cx);
-        gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
-        gpui_kit::component::Theme::global_mut(cx).font_family = "Rubik".into();
-        log::info!("GPUI Kit is set up");
+        Theme::change(ThemeMode::Dark, None, cx);
+        Theme::global_mut(cx).font_family = look::material::TEXT_FONT.into();
 
+        let session = cx.new(|cx| session::Session::start(place, cx));
         let options = window_options(cx);
         // Through the Kit, which puts its own root around the screen: its
-        // text fields and overlays need one.
-        let opened =
-            gpui_kit::open_window(options, cx, move |window, cx| cx.new(|cx| trial::Trial::new(place, window, cx)));
+        // text fields need one.
+        let opened = gpui_kit::open_window(options, cx, move |window, cx| {
+            cx.new(|cx| screens::Shell::new(session, window, cx))
+        });
         // Said in the log either way, since on a phone that is all there is
         // to look at when nothing shows.
         cx.spawn(async move |_| match opened.await {
@@ -94,17 +88,21 @@ fn main() {
 
 /// A phone gives the app its whole screen.
 #[cfg(target_os = "ios")]
-fn window_options(_: &mut gpui::App) -> WindowOptions {
+fn window_options(_: &mut gpui_kit::App) -> WindowOptions {
     WindowOptions::default()
 }
 
-/// On a computer: a window the size of an iPhone's screen in points.
+/// On a computer: a window the size of an iPhone's screen in points, or of
+/// the size `SYMPHH_MOBILE_WINDOW` gives, as "414x896".
 #[cfg(not(target_os = "ios"))]
-fn window_options(cx: &mut gpui::App) -> WindowOptions {
-    use gpui::{TitlebarOptions, WindowBounds, px, size};
+fn window_options(cx: &mut gpui_kit::App) -> WindowOptions {
+    use gpui_kit::{TitlebarOptions, WindowBounds, px, size};
 
+    let asked = std::env::var("SYMPHH_MOBILE_WINDOW").ok();
+    let asked = asked.as_deref().and_then(|size| size.split_once('x'));
+    let (width, height) = asked.and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))).unwrap_or((390., 844.));
     WindowOptions {
-        window_bounds: Some(WindowBounds::centered(None, size(px(390.), px(844.)), cx)),
+        window_bounds: Some(WindowBounds::centered(None, size(px(width), px(height)), cx)),
         app_id: Some("symphh-mobile".into()),
         titlebar: Some(TitlebarOptions { title: Some("sympHH".into()), ..Default::default() }),
         ..Default::default()

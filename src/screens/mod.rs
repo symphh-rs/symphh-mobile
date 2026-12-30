@@ -1,0 +1,670 @@
+//! The screens, and what holds them: the four tabs with the pages opened in
+//! each, the player at the bottom, and what comes up over them.
+
+mod add_server;
+mod album;
+mod artist;
+mod home;
+mod library;
+mod playing;
+mod playlist;
+mod playlists;
+mod search;
+mod settings;
+mod sheets;
+mod sources;
+
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+use symphh_engine::library::{Track, TrackKey};
+
+use crate::look::covers::Covers;
+use crate::look::material::{self, Material as _, Palette, TEXT_FONT};
+use crate::look::parts::{self, Lead};
+use crate::session::Session;
+
+/// How long a line of news stays on the screen.
+const NOTICE: Duration = Duration::from_secs(5);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Tab {
+    Home,
+    Library,
+    Playlists,
+    Search,
+}
+
+impl Tab {
+    const ALL: [(Tab, &str, Lucide); 4] = [
+        (Tab::Home, "Home", Lucide::House),
+        (Tab::Library, "Library", Lucide::Library),
+        (Tab::Playlists, "Playlists", Lucide::ListMusic),
+        (Tab::Search, "Search", Lucide::Search),
+    ];
+}
+
+/// A page opened over a tab. Named by what it shows and not by its place in
+/// the library, which changes whenever a source is read again.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Page {
+    Album { artist: String, title: String },
+    Artist(String),
+    Liked,
+    /// One of your own playlists, by its id.
+    Playlist(String),
+    ServerPlaylist { source: String, id: String },
+    Sources,
+    AddServer,
+    Settings,
+}
+
+/// A panel that comes up from the bottom.
+#[derive(Clone)]
+pub enum Sheet {
+    /// What can be done with a song. `queued` is its place in the queue, for
+    /// one that was pressed there.
+    Song { track: Box<Track>, queued: Option<usize> },
+    /// Your playlists, to put a song in.
+    AddTo(Box<Track>),
+    /// What can be done with an album, an artist or a playlist.
+    Songs { title: SharedString, under: SharedString, songs: Rc<Vec<TrackKey>> },
+    /// What can be done with a source, by its id.
+    Source(String),
+    /// Which Japanese dictionary to get.
+    Dictionary,
+    /// One of a few.
+    Pick {
+        title: SharedString,
+        options: Rc<Vec<SharedString>>,
+        chosen: usize,
+        on_pick: Rc<dyn Fn(usize, &mut Window, &mut App)>,
+    },
+}
+
+/// What each screen is given: the session, and the way to other screens.
+#[derive(Clone)]
+pub struct Hub {
+    pub session: Entity<Session>,
+    shell: WeakEntity<Shell>,
+}
+
+/// Each of these is to be called from a tap or the like, never while a screen
+/// is being drawn.
+impl Hub {
+    pub fn open(&self, page: Page, window: &mut Window, cx: &mut App) {
+        self.shell.update(cx, |shell, cx| shell.open(page, window, cx)).ok();
+    }
+
+    pub fn back(&self, window: &mut Window, cx: &mut App) {
+        self.shell.update(cx, |shell, cx| shell.back(window, cx)).ok();
+    }
+
+    pub fn sheet(&self, sheet: Sheet, window: &mut Window, cx: &mut App) {
+        self.shell.update(cx, |shell, cx| shell.show_sheet(sheet, window, cx)).ok();
+    }
+
+    pub fn close_sheet(&self, cx: &mut App) {
+        self.shell.update(cx, |shell, cx| shell.close_sheet(cx)).ok();
+    }
+
+    /// Bring the player up over everything, or put it away.
+    pub fn now_playing(&self, open: bool, window: &mut Window, cx: &mut App) {
+        self.shell.update(cx, |shell, cx| shell.show_playing(open, window, cx)).ok();
+    }
+
+    /// A row for the song at `n` of `list`, which holds places in the
+    /// library: a tap plays the list from there, a long press opens its menu.
+    pub fn song(&self, id: impl Into<ElementId>, list: &Rc<Vec<usize>>, n: usize, lead: Option<Lead>, cx: &App) -> AnyElement {
+        let session = self.session.read(cx);
+        let Some((place, track)) = list.get(n).and_then(|&place| Some((place, session.library.tracks.get(place)?))) else {
+            return div().h(parts::ROW).into_any_element();
+        };
+        let lead = lead.unwrap_or_else(|| Lead::Cover(session.library.cover_of(place).cloned()));
+        let (hub, list, menu) = (self.clone(), list.clone(), self.clone());
+        let pressed = Box::new(track.clone());
+        parts::song_row(id, track, lead, track.artist.clone(), session.is_current(track), cx.m3())
+            .on_click(move |_, _, cx| {
+                hub.session.update(cx, |session, cx| {
+                    // Tapped while it is on: it goes on or stops, not over.
+                    let on = list.get(n).and_then(|&place| session.library.tracks.get(place));
+                    if on.is_some_and(|track| session.is_current(track)) {
+                        session.toggle(cx);
+                    } else {
+                        session.play(list.to_vec(), n, cx);
+                    }
+                });
+            })
+            .on_aux_click(move |_, window, cx| {
+                menu.sheet(Sheet::Song { track: pressed.clone(), queued: None }, window, cx);
+            })
+            .into_any_element()
+    }
+}
+
+struct Opened {
+    page: Page,
+    view: AnyView,
+}
+
+/// Something that moves between out of sight (0) and in place (1).
+struct Slide {
+    at: f32,
+    to: f32,
+    seen: Instant,
+}
+
+impl Slide {
+    fn resting(at: f32) -> Self {
+        Self { at, to: at, seen: Instant::now() }
+    }
+
+    fn go(&mut self, to: f32) {
+        self.to = to;
+        self.seen = Instant::now();
+    }
+
+    /// Move on by the time since the last frame. True while it is under way.
+    fn step(&mut self) -> bool {
+        let passed = self.seen.elapsed().as_secs_f32().min(0.05);
+        self.seen = Instant::now();
+        self.at = self.to + (self.at - self.to) * (-passed * 16.).exp();
+        if (self.at - self.to).abs() < 0.002 {
+            self.at = self.to;
+        }
+        self.at != self.to
+    }
+}
+
+pub struct Shell {
+    hub: Hub,
+    covers: Entity<Covers>,
+    tab: Tab,
+    tabs: [AnyView; 4],
+    /// The pages opened in each tab, the one on top last.
+    pages: [Vec<Opened>; 4],
+    /// The page on top coming in from the side.
+    page: Slide,
+    playing: Entity<playing::NowPlaying>,
+    playing_shown: Slide,
+    sheet: Option<AnyView>,
+    sheet_shown: Slide,
+    /// How far a swipe back from the screen's edge has got.
+    swipe: f32,
+    focus: FocusHandle,
+    noticed: Option<Instant>,
+    away: bool,
+    /// Whether the clock and battery are drawn light. Not told yet: `None`.
+    #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+    light_clock: Option<bool>,
+    _watching: Vec<Subscription>,
+}
+
+impl Shell {
+    pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let hub = Hub { session: session.clone(), shell: cx.entity().downgrade() };
+        let tabs = [
+            cx.new(|cx| home::Home::new(hub.clone(), window, cx)).into(),
+            cx.new(|cx| library::LibraryTab::new(hub.clone(), window, cx)).into(),
+            cx.new(|cx| playlists::Playlists::new(hub.clone(), window, cx)).into(),
+            cx.new(|cx| search::Search::new(hub.clone(), window, cx)).into(),
+        ];
+        let playing = cx.new(|cx| playing::NowPlaying::new(hub.clone(), window, cx));
+        let watching = vec![
+            cx.observe_in(&session, window, |this, session, window, cx| {
+                this.note_notice(&session, window, cx);
+                cx.notify();
+            }),
+            cx.observe_window_appearance(window, |this, window, cx| {
+                let theme = this.hub.session.read(cx).settings.theme;
+                material::apply_mode(theme, Some(window), cx);
+            }),
+            cx.on_app_lifecycle({
+                let shell = cx.entity().downgrade();
+                move |phase, cx| {
+                    shell.update(cx, |this, cx| this.lived(phase, cx)).ok();
+                }
+            }),
+        ];
+        // The line of progress on the small player.
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(500)).await;
+                let alive = this.update(cx, |this, cx| {
+                    if !this.away && this.playing_shown.at < 1. && this.hub.session.read(cx).playing {
+                        cx.notify();
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        let mut this = Self {
+            hub,
+            covers: cx.new(|_| Covers::new()),
+            tab: Tab::Home,
+            tabs,
+            pages: Default::default(),
+            page: Slide::resting(1.),
+            playing,
+            playing_shown: Slide::resting(0.),
+            sheet: None,
+            sheet_shown: Slide::resting(0.),
+            swipe: 0.,
+            focus: cx.focus_handle(),
+            noticed: None,
+            away: false,
+            light_clock: None,
+            _watching: watching,
+        };
+        this.note_notice(&session, window, cx);
+        if !session.read(cx).settings.dictionary_asked {
+            this.show_sheet(Sheet::Dictionary, window, cx);
+        }
+        this
+    }
+
+    fn lived(&mut self, phase: AppLifecyclePhase, cx: &mut Context<Self>) {
+        match phase {
+            AppLifecyclePhase::Background => self.away = true,
+            AppLifecyclePhase::Active if std::mem::take(&mut self.away) => {
+                self.hub.session.update(cx, |session, cx| session.came_back(cx));
+                cx.notify();
+            }
+            _ => {}
+        }
+    }
+
+    /// Take a line of news away again after a while.
+    fn note_notice(&mut self, session: &Entity<Session>, window: &mut Window, cx: &mut Context<Self>) {
+        let since = session.read(cx).notice.as_ref().map(|notice| notice.since);
+        if since == self.noticed {
+            return;
+        }
+        self.noticed = since;
+        let Some(since) = since else { return };
+        let session = session.clone();
+        cx.spawn_in(window, async move |_, cx| {
+            cx.background_executor().timer(NOTICE).await;
+            session.update(cx, |session, cx| {
+                if session.notice.as_ref().is_some_and(|notice| notice.since == since) {
+                    session.dismiss_notice(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    // ---- Going about ----------------------------------------------------
+
+    fn opened(&mut self) -> &mut Vec<Opened> {
+        &mut self.pages[self.tab as usize]
+    }
+
+    fn open(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_sheet(cx);
+        self.show_playing(false, window, cx);
+        window.blur(cx);
+        if self.opened().last().is_some_and(|top| top.page == page) {
+            return;
+        }
+        let hub = self.hub.clone();
+        let view: AnyView = match page.clone() {
+            Page::Album { artist, title } => cx.new(|cx| album::Album::new(hub, artist, title, window, cx)).into(),
+            Page::Artist(name) => cx.new(|cx| artist::Artist::new(hub, name, window, cx)).into(),
+            Page::Liked | Page::Playlist(_) | Page::ServerPlaylist { .. } => {
+                let page = page.clone();
+                cx.new(|cx| playlist::Playlist::new(hub, page, window, cx)).into()
+            }
+            Page::Sources => cx.new(|cx| sources::Sources::new(hub, window, cx)).into(),
+            Page::AddServer => cx.new(|cx| add_server::AddServer::new(hub, window, cx)).into(),
+            Page::Settings => cx.new(|cx| settings::SettingsPage::new(hub, window, cx)).into(),
+        };
+        self.opened().push(Opened { page, view });
+        self.page = Slide::resting(0.);
+        self.page.go(1.);
+        cx.notify();
+    }
+
+    fn pick_tab(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
+        window.blur(cx);
+        if self.tab == tab {
+            // Tapped again: back to where the tab begins.
+            self.opened().clear();
+        }
+        self.tab = tab;
+        self.page = Slide::resting(1.);
+        cx.notify();
+    }
+
+    fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.blur(cx);
+        if self.sheet_shown.to > 0. {
+            self.close_sheet(cx);
+        } else if self.playing_shown.to > 0. {
+            self.show_playing(false, window, cx);
+        } else {
+            self.opened().pop();
+            self.page = Slide::resting(1.);
+        }
+        cx.notify();
+    }
+
+    fn show_sheet(&mut self, sheet: Sheet, window: &mut Window, cx: &mut Context<Self>) {
+        window.blur(cx);
+        let hub = self.hub.clone();
+        self.sheet = Some(cx.new(|cx| sheets::SheetView::new(hub, sheet, window, cx)).into());
+        self.sheet_shown.go(1.);
+        cx.notify();
+    }
+
+    fn close_sheet(&mut self, cx: &mut Context<Self>) {
+        self.sheet_shown.go(0.);
+        cx.notify();
+    }
+
+    fn show_playing(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if open == (self.playing_shown.to > 0.) {
+            return;
+        }
+        self.playing_shown.go(if open { 1. } else { 0. });
+        self.playing.update(cx, |playing, cx| playing.set_open(open, window, cx));
+        cx.notify();
+    }
+
+    fn swiped(&mut self, event: &BackGestureEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.swipe = match event.phase {
+            BackGesturePhase::Started | BackGesturePhase::Progressed => event.progress.clamp(0., 1.),
+            BackGesturePhase::Committed => {
+                self.back(window, cx);
+                0.
+            }
+            BackGesturePhase::Cancelled => 0.,
+        };
+        cx.notify();
+    }
+
+    // ---- Drawing --------------------------------------------------------
+
+    /// The tab or the page on top of it, and while that is swiped away what
+    /// is under it.
+    fn draw_pages(&self, width: Pixels) -> Div {
+        let pages = &self.pages[self.tab as usize];
+        let under = |depth: usize| match depth {
+            0 => self.tabs[self.tab as usize].clone(),
+            depth => pages[depth - 1].view.clone(),
+        };
+        let swiping = self.swipe > 0. && self.sheet_shown.at == 0. && self.playing_shown.at == 0. && !pages.is_empty();
+        let layer = |view: AnyView| div().absolute().top_0().left_0().size_full().child(view);
+        let coming = 1. - self.page.at;
+        let shift = if swiping { width * self.swipe } else { width * 0.2 * coming };
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .overflow_hidden()
+            .when(swiping, |all| all.child(layer(under(pages.len() - 1))))
+            .child(layer(under(pages.len())).left(shift).when(!swiping, |top| top.opacity(1. - coming)))
+    }
+
+    fn draw_mini(&self, p: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let session = self.hub.session.read(cx);
+        let track = session.current()?;
+        let part = if track.secs > 0 { (session.position() / track.secs as f32).clamp(0., 1.) } else { 0. };
+        let state = if session.playing || session.loading { Lucide::Pause } else { Lucide::Play };
+        let words = parts::two_lines(track.title.clone(), track.artist.clone(), p.on_surface, p);
+        let picture = parts::cover(track.cover.as_ref(), &track.album, px(44.), px(10.));
+        let mini = h_flex()
+            .id("mini")
+            .relative()
+            .mx(px(8.))
+            .mb(px(6.))
+            .h(px(60.))
+            .px(px(8.))
+            .gap(px(11.))
+            .rounded(px(18.))
+            .overflow_hidden()
+            .bg(p.surface_container_highest)
+            .on_click(cx.listener(|this, _, window, cx| this.show_playing(true, window, cx)))
+            .child(picture)
+            .child(words)
+            .child(
+                div()
+                    .id("mini-play")
+                    .flex_none()
+                    .size(px(42.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .bg(p.primary)
+                    .active(|style| style.opacity(0.8))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.hub.session.update(cx, |session, cx| session.toggle(cx));
+                    }))
+                    .child(parts::icon(state, 19., p.on_primary)),
+            )
+            .child(parts::icon_button("mini-next", Lucide::SkipForward, p.on_surface, p).on_click(cx.listener(
+                |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.hub.session.update(cx, |session, cx| session.next(cx));
+                },
+            )))
+            .child(
+                div()
+                    .absolute()
+                    .left(px(14.))
+                    .right(px(14.))
+                    .bottom_0()
+                    .h(px(2.5))
+                    .rounded_full()
+                    .bg(p.outline_variant)
+                    .child(div().h_full().w(relative(part)).rounded_full().bg(p.primary)),
+            );
+        Some(mini.into_any_element())
+    }
+
+    fn draw_dock(&self, bottom: Pixels, p: Palette, cx: &mut Context<Self>) -> Div {
+        let tabs = Tab::ALL.iter().map(|&(tab, name, picture)| {
+            let on = self.tab == tab;
+            let colour = if on { p.on_surface } else { p.on_surface_variant };
+            v_flex()
+                .id(name)
+                .flex_1()
+                .items_center()
+                .gap(px(3.))
+                .text_size(px(11.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(colour)
+                .on_click(cx.listener(move |this, _, window, cx| this.pick_tab(tab, window, cx)))
+                .child(
+                    div()
+                        .w(px(56.))
+                        .h(px(30.))
+                        .rounded_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .when(on, |pill| pill.bg(p.secondary_container))
+                        .child(parts::icon(picture, 21., if on { p.on_secondary_container } else { colour })),
+                )
+                .child(name)
+        });
+        let tabs: Vec<_> = tabs.collect();
+        v_flex()
+            .flex_none()
+            .w_full()
+            .pt(px(6.))
+            // The line at an iPhone's bottom has room to spare around it.
+            .pb((bottom - px(12.)).max(px(6.)))
+            .bg(p.surface_container)
+            .children(self.draw_mini(p, cx))
+            .child(h_flex().w_full().h(px(58.)).items_start().pt(px(4.)).children(tabs))
+    }
+
+    fn draw_sheet(&self, size: Size<Pixels>, bottom: Pixels, p: Palette, cx: &mut Context<Self>) -> Option<Div> {
+        let view = self.sheet.clone()?;
+        let shown = self.sheet_shown.at * (1. - self.swipe * 0.4);
+        let panel = v_flex()
+            .id("sheet")
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom(-size.height * 0.5 * (1. - shown))
+            .max_h(size.height * 0.86)
+            .pb(bottom.max(px(12.)))
+            .rounded_t(px(28.))
+            .bg(p.surface_container)
+            .opacity(shown.min(1.))
+            // Taps on it stay with it.
+            .occlude()
+            .child(
+                div().w_full().h(px(22.)).flex_none().flex().items_center().justify_center().child(
+                    div().w(px(34.)).h(px(4.)).rounded_full().bg(p.outline),
+                ),
+            )
+            .child(div().id("sheet-body").w_full().min_h_0().overflow_y_scroll().child(view));
+        Some(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .child(
+                    div()
+                        .id("scrim")
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .occlude()
+                        .bg(black().opacity(0.6 * shown))
+                        .on_click(cx.listener(|this, _, _, cx| this.close_sheet(cx))),
+                )
+                .child(panel),
+        )
+    }
+
+    fn draw_notice(&self, above: Pixels, p: Palette, cx: &mut Context<Self>) -> Option<Div> {
+        let notice = self.hub.session.read(cx).notice.clone()?;
+        Some(
+            div().absolute().left(px(12.)).right(px(12.)).bottom(above).child(
+                div()
+                    .id("notice")
+                    .w_full()
+                    .px_4()
+                    .py_3()
+                    .rounded(px(14.))
+                    .bg(p.on_surface)
+                    .text_color(p.surface)
+                    .text_size(px(13.5))
+                    .line_height(relative(1.35))
+                    .occlude()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.hub.session.update(cx, |session, cx| session.dismiss_notice(cx));
+                    }))
+                    .child(notice.text),
+            ),
+        )
+    }
+
+    #[cfg(target_os = "ios")]
+    fn match_clock(&mut self, cx: &App) {
+        let shows_playing = self.playing_shown.at > 0.5;
+        let light = cx.theme().is_dark() || (shows_playing && self.playing.read(cx).is_dark());
+        if self.light_clock.replace(light) != Some(light) {
+            use gpui_platform_ios::StatusBarContentStyle::{Dark, Light};
+            gpui_platform_ios::ios::set_status_bar_style(if light { Light } else { Dark });
+        }
+    }
+
+    #[cfg(not(target_os = "ios"))]
+    fn match_clock(&mut self, cx: &App) {
+        // No clock over the window here. Asked all the same, so that what the
+        // iPhone's side needs is used on a computer too.
+        let _ = cx.theme().is_dark() || self.playing.read(cx).is_dark();
+    }
+}
+
+impl Focusable for Shell {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for Shell {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.covers.update(cx, |covers, cx| covers.redrawn(cx.entity_id()));
+        let mut moving = material::animate(cx);
+        for slide in [&mut self.page, &mut self.playing_shown, &mut self.sheet_shown] {
+            moving |= slide.step();
+        }
+        if self.sheet_shown.at == 0. && self.sheet_shown.to == 0. {
+            self.sheet = None;
+        }
+        if moving {
+            window.request_animation_frame();
+        }
+        self.match_clock(cx);
+
+        let p = cx.m3();
+        let (insets, keyboard) = (parts::insets(window), parts::keyboard(window));
+        let size = window.viewport_size();
+        let typing = keyboard > px(0.);
+        // Nothing under the player is drawn once it covers everything.
+        let playing = self.playing_shown.at * if self.sheet.is_none() { 1. - self.swipe * 0.3 } else { 1. };
+        let covered = playing >= 1.;
+        let notice_above = if covered || typing { keyboard.max(insets.bottom) + px(16.) } else { insets.bottom + px(140.) };
+
+        div()
+            .image_cache(self.covers.clone())
+            .id("shell")
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .bg(p.surface)
+            .font_family(TEXT_FONT)
+            .text_size(px(14.))
+            .text_color(p.on_surface)
+            .track_focus(&self.focus)
+            .on_back_gesture(cx.listener(Self::swiped))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                // For a computer, which has no edge to swipe from.
+                if event.keystroke.key == "escape" {
+                    this.back(window, cx);
+                }
+            }))
+            .when(!covered, |all| {
+                all.child(
+                    v_flex()
+                        .size_full()
+                        .pt(insets.top)
+                        .when(typing, |page| page.pb(keyboard))
+                        .child(self.draw_pages(size.width))
+                        .when(!typing, |page| page.child(self.draw_dock(insets.bottom, p, cx))),
+                )
+            })
+            .when(playing > 0., |all| {
+                all.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top(size.height * (1. - playing))
+                        .size_full()
+                        .occlude()
+                        .bg(p.surface)
+                        .child(self.playing.clone()),
+                )
+            })
+            .children(self.draw_sheet(size, insets.bottom.max(keyboard), p, cx))
+            .children(self.draw_notice(notice_above, p, cx))
+    }
+}
