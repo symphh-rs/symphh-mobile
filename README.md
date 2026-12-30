@@ -37,8 +37,8 @@ its owner's direction. Every commit says so in a co-author line.
 
 ## Installing it on Android
 
-It needs Android 8.0 or later on a 64-bit phone. Every push is built on
-GitHub: open the newest "Android build" under
+It needs Android 8.0 or later on a 64-bit phone. Every push to `main` is
+built on GitHub: open the newest "Android build" under
 [Actions](https://github.com/symphh-rs/symphh-mobile/actions) (downloading
 takes a GitHub account), take `sympHH-arm64-v8a-apk` from its artifacts, unzip
 it and open the APK on the phone. Android asks whether the app you open it
@@ -60,7 +60,7 @@ says what. A computer the phone is plugged into can read it.
 
 ## Installing it on an iPhone
 
-Every push to `main` is built on GitHub: open the newest "iPhone build" under
+Every push to the branch `ios` is built on GitHub: open the newest "iPhone build" under
 [Actions](https://github.com/symphh-rs/symphh-mobile/actions), and take
 `sympHH-unsigned-ipa` from its artifacts. The IPA is not signed. Install it
 with a tool that signs with your own Apple ID as it installs (iloader,

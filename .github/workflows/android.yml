@@ -2,8 +2,10 @@
 # published: the APK is kept with the run, to be downloaded.
 name: Android build
 
+# `main` is the Android app. The iPhone's is built from the branch `ios`.
 on:
   push:
+    branches: [main, android]
   workflow_dispatch:
 
 # A newer push stops the build of an older one.

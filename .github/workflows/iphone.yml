@@ -4,11 +4,11 @@
 # Nothing but a Mac can build for iOS, so this is the only place it happens.
 name: iPhone build
 
-# On `main` only, since a Mac takes its time. For another branch, run it by
-# hand (Actions, this workflow, "Run workflow").
+# From the branch `ios` only: `main` is the Android app. For another branch,
+# run it by hand (Actions, this workflow, "Run workflow").
 on:
   push:
-    branches: [main]
+    branches: [ios]
   workflow_dispatch:
 
 # A newer push stops the build of an older one.
