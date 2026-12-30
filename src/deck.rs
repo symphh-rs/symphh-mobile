@@ -23,6 +23,8 @@ enum Order {
     Pause { fade: bool },
     Resume { fade: bool },
     Stop,
+    /// Silence until a song that is on its way comes.
+    Await,
     Seek(Duration),
     Effects(Effects),
     Speed(f32),
@@ -152,6 +154,13 @@ impl Deck {
 
     pub fn stop(&mut self) {
         self.order(Order::Stop);
+    }
+
+    /// Stop, with another song to follow once it has been fetched. The output
+    /// is opened now if it is not open yet: an app that makes no sound is put
+    /// to sleep behind a locked screen, and the song would never arrive.
+    pub fn wait_for_song(&mut self) {
+        self.order(Order::Await);
     }
 
     pub fn seek(&mut self, to: Duration) {
@@ -351,11 +360,14 @@ impl Runner {
                 player.fade_to(1., if fade { FADE } else { 0.01 });
                 self.paused = false;
             }
-            Order::Stop => {
+            Order::Stop | Order::Await => {
                 self.pause_at = None;
                 self.paused = true;
                 if let Some(player) = &self.player {
                     player.stop();
+                }
+                if matches!(order, Order::Await) {
+                    self.ready();
                 }
             }
             Order::Seek(to) => {
