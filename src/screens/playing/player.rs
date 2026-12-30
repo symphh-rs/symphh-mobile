@@ -1,0 +1,187 @@
+//! Now playing: Player. The cover as large as the screen allows, what plays,
+//! and the seek bar and buttons.
+
+use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+use symphh_engine::config::SourceKind;
+
+use super::NowPlaying;
+use super::controls::{SIDE, lit};
+use crate::look::material::{DISPLAY_FONT, Palette};
+use crate::look::parts;
+use crate::screens::Page;
+
+/// The size of the song's name, and of one row of it.
+const NAME: f32 = 25.;
+const NAME_ROW: f32 = 29.;
+/// Everything on the page but the cover and the song's name, with the least
+/// room there may be between the buttons and the switcher.
+const REST: f32 = 246.;
+
+/// How wide the cover can be in a room of this size with a name of `rows`.
+/// It gives way before anything else is cut off.
+fn cover_side(room: Size<Pixels>, rows: usize) -> Pixels {
+    let high = f32::from(room.height) - REST - NAME_ROW * rows as f32;
+    px(high.min(f32::from(room.width - SIDE * 2.)).max(96.))
+}
+
+impl NowPlaying {
+    pub(super) fn draw_player(&self, room: Size<Pixels>, p: Palette, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let session = self.hub.session.read(cx);
+        let Some(track) = session.current().cloned() else { return div() };
+        let name = SharedString::from(track.title.replace('\n', " "));
+        // Beside the name stands the heart.
+        let beside = room.width - SIDE * 2. - parts::TOUCH;
+        let rows = if name_width(&name, window) > beside { 2 } else { 1 };
+        let side = cover_side(room, rows);
+        // A tall phone has some to spare. Most of it stays above the
+        // switcher, so that a thumb is still near everything.
+        let spare = (room.height - px(REST + NAME_ROW * rows as f32) - side).clamp(px(0.), px(180.));
+
+        let (hub, artist) = (self.hub.clone(), track.album_artist.clone());
+        // Taller than its words: it reaches up beside the name, which does
+        // nothing when tapped.
+        let artist = div()
+            .id("artist")
+            .w_full()
+            .h(parts::TOUCH)
+            .mt(px(-20.))
+            .flex()
+            .items_end()
+            .active(|style| style.opacity(0.7))
+            .on_click(move |_, window, cx| hub.open(Page::Artist(artist.clone()), window, cx))
+            .child(div().min_w_0().truncate().text_size(px(15.5)).line_height(px(21.)).text_color(p.primary).child(track.artist.clone()));
+
+        let (hub, page) = (self.hub.clone(), Page::Album { artist: track.album_artist.clone(), title: track.album.clone() });
+        let local = session.source(&track.source_id).is_none_or(|source| matches!(source.kind, SourceKind::Local { .. }));
+        let source = h_flex()
+            .flex_none()
+            .max_w(relative(0.45))
+            .gap(px(5.))
+            .text_size(px(12.))
+            .child(parts::icon(if local { Lucide::Folder } else { Lucide::Server }, 13., p.on_surface_variant))
+            .child(div().min_w_0().truncate().child(session.name_of(&track.source_id)));
+        let album = h_flex()
+            .w_full()
+            .h(px(38.))
+            .gap_4()
+            .justify_between()
+            .text_size(px(13.))
+            .text_color(p.on_surface_variant)
+            .child(
+                div()
+                    .id("album")
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .active(|style| style.opacity(0.7))
+                    .on_click(move |_, window, cx| hub.open(page.clone(), window, cx))
+                    .child(div().min_w_0().truncate().child(track.album.clone())),
+            )
+            .child(source);
+
+        let (key, liked) = (track.key(), session.is_liked(&track.key()));
+        let heart = parts::icon_button("like", Lucide::Heart, lit(liked, p), p)
+            .mt(px(-6.))
+            .mr(px(-10.))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.hub.session.update(cx, |session, cx| session.toggle_like(key.clone(), cx));
+            }));
+
+        // On a light page the same shade looks like dirt.
+        let strength = if p.surface.l > 0.5 { 0.24 } else { 0.4 };
+        let shade = BoxShadow::new(px(0.), px(14.), black().opacity(strength)).blur_radius(px(34.));
+        v_flex()
+            .size_full()
+            .child(
+                h_flex()
+                    .flex_none()
+                    .w_full()
+                    .h(parts::TOUCH)
+                    .px(px(6.))
+                    .justify_between()
+                    .child(self.draw_close(p))
+                    .child(parts::quiet(session.quality().unwrap_or_default(), p).min_w_0().truncate().text_size(px(12.)))
+                    .child(self.draw_menu(p)),
+            )
+            .child(
+                h_flex().flex_none().w_full().pt(px(6.) + spare * 0.1).justify_center().child(
+                    div()
+                        .size(side)
+                        .rounded(px(28.))
+                        .shadow(vec![shade])
+                        .child(parts::cover(track.cover.as_ref(), &track.album, side, px(28.))),
+                ),
+            )
+            .child(
+                v_flex()
+                    .flex_none()
+                    .w_full()
+                    .px(SIDE)
+                    .pt(px(16.) + spare * 0.18)
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .items_start()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .h(px(NAME_ROW * rows as f32))
+                                    .font_family(DISPLAY_FONT)
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_size(px(NAME))
+                                    .line_height(px(NAME_ROW))
+                                    .line_clamp(rows)
+                                    .text_ellipsis()
+                                    .child(name),
+                            )
+                            .child(heart),
+                    )
+                    .child(artist)
+                    .child(album)
+                    .child(self.draw_seek(p, cx).mt(px(6.)))
+                    .child(self.draw_times(p, cx))
+                    .child(self.draw_buttons(false, p, cx).mt(px(10.) + spare * 0.14)),
+            )
+    }
+}
+
+/// How wide the song's name is on one row.
+fn name_width(name: &SharedString, window: &Window) -> Pixels {
+    let run = TextRun {
+        len: name.len(),
+        font: Font { weight: FontWeight::MEDIUM, ..font(DISPLAY_FONT) },
+        color: black(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    window.text_system().shape_line(name.clone(), px(NAME), &[run], None).width()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{cover_side, px, size};
+
+    #[test]
+    fn the_cover_is_as_wide_as_the_page_where_there_is_room() {
+        // An iPhone 11 without its clock, its bottom line and the switcher.
+        assert_eq!(cover_side(size(px(414.), px(770.)), 1), px(358.));
+        assert_eq!(cover_side(size(px(414.), px(770.)), 2), px(358.));
+    }
+
+    #[test]
+    fn on_a_small_phone_it_gives_way() {
+        // An iPhone SE.
+        let room = size(px(375.), px(593.));
+        let (one, two) = (cover_side(room, 1), cover_side(room, 2));
+        assert!(one > px(280.) && one < px(319.), "{one:?}");
+        assert_eq!(one - two, px(29.), "a second row of the name is taken from it");
+        assert_eq!(cover_side(size(px(375.), px(200.)), 1), px(96.), "never nothing");
+    }
+}

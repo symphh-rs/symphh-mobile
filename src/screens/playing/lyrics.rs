@@ -1,0 +1,548 @@
+//! Now playing: Lyrics. Timed lines follow the song, the sung one in the
+//! middle; ones without times are read by scrolling.
+
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+use symphh_engine::library::{current_lyric, lyric_move};
+use symphh_engine::romanize::Ruby;
+
+use super::NowPlaying;
+use super::controls::lit;
+use crate::look::material::Palette;
+use crate::look::parts;
+use crate::look::seek::settled;
+use crate::screens::{Hub, Sheet};
+use crate::session::{Lyrics, Session, Translation};
+
+/// The size of the words, of the furigana over them, of the reading in Latin
+/// letters under them, and of the translation.
+const WORDS: f32 = 23.;
+const FURIGANA: f32 = 10.5;
+const LATIN: f32 = 13.5;
+const ENGLISH: f32 = 14.5;
+/// Room at the sides of the lines.
+const SIDE: f32 = 22.;
+/// How long scrolling by hand stops the lines from following the song.
+const HOLD: Duration = Duration::from_secs(4);
+/// How long the header says what came of a translation.
+pub const TOLD: Duration = Duration::from_secs(6);
+
+/// A piece of Japanese with the reading that goes over it.
+#[derive(Clone, Debug, PartialEq)]
+struct Piece {
+    text: SharedString,
+    reading: Option<SharedString>,
+}
+
+/// A line of lyrics, ready to draw.
+struct Line {
+    at: Option<f32>,
+    text: SharedString,
+    /// With furigana: the parts that a row can end between.
+    ruby: Option<Vec<Vec<Piece>>>,
+    reading: Option<SharedString>,
+    english: Option<SharedString>,
+}
+
+/// What the lines were made of. Another one, and they are made again.
+#[derive(Clone, Copy, PartialEq)]
+struct Made {
+    song: u64,
+    rev: u64,
+    furigana: bool,
+    readings: bool,
+    english: bool,
+    width: Pixels,
+}
+
+pub struct LyricsPane {
+    list: ListState,
+    lines: Rc<Vec<Line>>,
+    made: Option<Made>,
+    /// The line it last went to, or the top. `None`: it has yet to go.
+    line: Option<Option<usize>>,
+    /// Where it is gliding to, in points from the top.
+    target: Option<f32>,
+    /// Until when it stays where a finger scrolled it to.
+    held: Rc<Cell<Option<Instant>>>,
+    translation: Translation,
+    told: Option<Instant>,
+}
+
+impl LyricsPane {
+    pub fn new() -> Self {
+        let list = ListState::new(0, ListAlignment::Top, px(200.)).measure_all();
+        let held = Rc::new(Cell::new(None));
+        list.set_scroll_handler({
+            let held = held.clone();
+            move |_, _, _| held.set(Some(Instant::now() + HOLD))
+        });
+        Self {
+            list,
+            lines: Rc::default(),
+            made: None,
+            line: None,
+            target: None,
+            held,
+            translation: Translation::None,
+            told: None,
+        }
+    }
+
+    /// Go to the sung line at once when it is next drawn.
+    pub fn opened(&mut self) {
+        self.held.set(None);
+        self.line = None;
+        self.target = None;
+    }
+
+    /// The session changed. True when the header has something to tell, which
+    /// it has to stop telling after `TOLD`.
+    pub fn heard(&mut self, session: &Session) -> bool {
+        let news = self.translation != session.translation;
+        self.translation = session.translation;
+        if news {
+            let over = !matches!(self.translation, Translation::None | Translation::Working);
+            self.told = over.then(Instant::now);
+        }
+        news && self.told.is_some()
+    }
+
+    /// Have the lines as the session has them now.
+    fn renew(&mut self, session: &Session, width: Pixels) {
+        let Lyrics::Ready(lines) = &session.lyrics else { return };
+        let made = Made {
+            song: session.song_no,
+            rev: session.lyrics_rev,
+            furigana: session.settings.furigana,
+            readings: session.settings.romanize_lyrics,
+            english: session.show_english,
+            width,
+        };
+        if self.made == Some(made) {
+            return;
+        }
+        let room = f32::from(width) - SIDE * 2.;
+        let extra = |list: &[Option<String>], n: usize, on: bool| {
+            list.get(n).cloned().flatten().filter(|text| on && !text.trim().is_empty()).map(SharedString::from)
+        };
+        let ready = |(n, line): (usize, &symphh_engine::library::LyricLine)| Line {
+            at: line.at,
+            text: line.text.clone().into(),
+            ruby: session.ruby.get(n).filter(|_| made.furigana).cloned().flatten().map(|pieces| breakable(pieces, room)),
+            reading: extra(&session.readings, n, made.readings),
+            english: extra(&session.english, n, made.english),
+        };
+        self.lines = Rc::new(lines.iter().enumerate().map(ready).collect());
+        // The same lines, only taller or less so: it stays where it is.
+        let same = self.made.is_some_and(|before| before.song == made.song) && self.list.item_count() == lines.len() + 1;
+        self.made = Some(made);
+        if same {
+            self.list.remeasure();
+        } else {
+            // One more at the end, for room under the last line.
+            self.list.reset(lines.len() + 1);
+        }
+        self.line = None;
+        self.target = None;
+    }
+
+    /// Keep the sung line in the middle, gliding to it. True while there is
+    /// still some way to go.
+    fn follow(&mut self, session: &Session, seconds: f32) -> bool {
+        let Lyrics::Ready(lines) = &session.lyrics else { return false };
+        if let Some(until) = self.held.get() {
+            self.target = None;
+            // While the music rests there is nothing to go back to, and
+            // whoever reads on is left alone.
+            if Instant::now() < until || !session.playing {
+                return false;
+            }
+            self.held.set(None);
+            self.line = None;
+        }
+        let first = self.line.is_none();
+        let mut waits = false;
+        match lyric_move(lines, session.lyric_position(), self.line) {
+            None => {}
+            Some(None) => {
+                self.target = Some(0.);
+                self.line = Some(None);
+            }
+            Some(Some(line)) => match place_of(&self.list, line) {
+                Some((top, height)) => {
+                    let room = f32::from(self.list.viewport_bounds().size.height);
+                    let most = f32::from(self.list.max_offset_for_scrollbar().y);
+                    self.target = Some((top + height / 2. - room / 2.).clamp(0., most));
+                    self.line = Some(Some(line));
+                }
+                // Not laid out yet: the next frame knows.
+                None => waits = true,
+            },
+        }
+        let Some(target) = self.target else { return waits };
+        let at = -f32::from(self.list.scroll_px_offset_for_scrollbar().y);
+        // Just opened it is there at once, from close by it glides.
+        let far = (target - at).abs() > f32::from(self.list.viewport_bounds().size.height);
+        let next = if first && far { target } else { settled(at, target, seconds, 7.) };
+        if next < 0.5 {
+            // Lines that are not laid out yet have no height, and nothing far
+            // down a list without any is taken for its end.
+            self.list.scroll_to(ListOffset::default());
+        } else {
+            self.list.set_offset_from_scrollbar(point(px(0.), px(-next)));
+        }
+        if (next - target).abs() < 0.25 {
+            self.target = None;
+        }
+        self.target.is_some()
+    }
+}
+
+/// How far down the line `n` begins and how high it is, in points. Nothing
+/// before the lines have been laid out.
+fn place_of(list: &ListState, n: usize) -> Option<(f32, f32)> {
+    // A list tells only of what is on the screen or below. So it is sent
+    // there and back again, before anything is drawn.
+    let was = list.logical_scroll_top();
+    list.scroll_to(ListOffset { item_ix: n, offset_in_item: px(0.) });
+    let top = -f32::from(list.scroll_px_offset_for_scrollbar().y);
+    let height = list.bounds_for_item(n).map(|bounds| f32::from(bounds.size.height));
+    list.scroll_to(was);
+    Some((top, height.filter(|height| *height > 0.)?))
+}
+
+/// The pieces of a Japanese line, put into parts that a row can end between.
+/// A line that fits into `room` keeps the pieces it came in.
+fn breakable(pieces: Vec<Ruby>, room: f32) -> Vec<Vec<Piece>> {
+    let whole = |piece: Ruby| Piece { text: piece.text.into(), reading: piece.reading.map(Into::into) };
+    if pieces.iter().map(width_of).sum::<f32>() < room * 0.96 {
+        return pieces.into_iter().map(|piece| vec![whole(piece)]).collect();
+    }
+    /// Longer than this, a word is broken like anything else.
+    const LONGEST: usize = 12;
+    let mut parts: Vec<Vec<Piece>> = Vec::new();
+    // Whether what comes next has to stay with what is already there.
+    let mut opened = false;
+    for piece in pieces {
+        if piece.reading.is_some() && piece.text.chars().count() <= LONGEST && width_of(&piece) < room {
+            match parts.last_mut().filter(|_| opened) {
+                Some(part) => part.push(whole(piece)),
+                None => parts.push(vec![whole(piece)]),
+            }
+            opened = false;
+            continue;
+        }
+        let mut word = String::new();
+        let mut chars = piece.text.chars().peekable();
+        while let Some(c) = chars.next() {
+            word.push(c);
+            // Letters go on until the word is over, with the space after it.
+            let goes_on = |next: &char| {
+                (is_letter(c) && (is_letter(*next) || next.is_whitespace()) && word.chars().count() < LONGEST)
+                    || clings(*next)
+                    || opens(c)
+            };
+            if chars.peek().is_some_and(goes_on) {
+                continue;
+            }
+            let bit = Piece { text: std::mem::take(&mut word).into(), reading: None };
+            let stays = opened || bit.text.chars().next().is_some_and(clings);
+            opened = opens(c);
+            match parts.last_mut().filter(|_| stays) {
+                Some(part) => part.push(bit),
+                None => parts.push(vec![bit]),
+            }
+        }
+    }
+    parts
+}
+
+/// About how wide a piece is drawn: kana and kanji are as wide as they are
+/// high, other letters narrower.
+fn width_of(piece: &Ruby) -> f32 {
+    let wide = |text: &str, size: f32| text.chars().map(|c| if c < '\u{1100}' { size * 0.62 } else { size }).sum::<f32>();
+    wide(&piece.text, WORDS).max(piece.reading.as_deref().map_or(0., |reading| wide(reading, FURIGANA)))
+}
+
+fn is_letter(c: char) -> bool {
+    c < '\u{1100}' && !c.is_whitespace()
+}
+
+/// Marks and small kana that no row begins with.
+fn clings(c: char) -> bool {
+    "、。，．！？!?,.・…ー〜）」』】〉》〕］)]ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ々".contains(c)
+}
+
+/// Brackets that no row ends with.
+fn opens(c: char) -> bool {
+    "（「『【〈《〔［([".contains(c)
+}
+
+/// What the header says of a translation, if anything.
+fn news_of(translation: Translation) -> Option<&'static str> {
+    match translation {
+        Translation::None => None,
+        Translation::Working => Some("Looking for English"),
+        Translation::Done => Some("Translated by MyMemory"),
+        Translation::FromLyrics => Some("English lyrics from LRCLIB"),
+        Translation::CutShort => Some("Partly translated, more tomorrow"),
+        Translation::Failed => Some("No English found"),
+    }
+}
+
+/// Japanese with its furigana. Rows end only between parts, so that a long
+/// line never runs out of the screen and no reading is torn off its kanji.
+fn ruby_line(parts: &[Vec<Piece>]) -> Div {
+    let over = px(FURIGANA * 1.25);
+    let piece = |piece: &Piece| {
+        v_flex()
+            .flex_none()
+            .child(match &piece.reading {
+                Some(reading) => div()
+                    .w_full()
+                    .h(over)
+                    .text_center()
+                    .text_size(px(FURIGANA))
+                    .line_height(over)
+                    .font_weight(FontWeight::NORMAL)
+                    .whitespace_nowrap()
+                    .child(reading.clone()),
+                // Keeps the pieces level with each other.
+                None => div().h(over),
+            })
+            .child(div().w_full().text_center().whitespace_nowrap().child(piece.text.clone()))
+    };
+    h_flex()
+        .w_full()
+        .flex_wrap()
+        .items_end()
+        .text_size(px(WORDS))
+        .line_height(px(WORDS * 1.25))
+        .children(parts.iter().map(|part| h_flex().flex_none().items_end().children(part.iter().map(piece))))
+}
+
+fn draw_line(hub: &Hub, held: &Rc<Cell<Option<Instant>>>, line: &Line, n: usize, colour: Hsla) -> AnyElement {
+    let words = match &line.ruby {
+        Some(parts) => ruby_line(parts),
+        None => div().w_full().text_size(px(WORDS)).line_height(px(WORDS * 1.3)).child(line.text.clone()),
+    };
+    let (hub, held) = (hub.clone(), held.clone());
+    v_flex()
+        .id(("line", n))
+        .w_full()
+        .min_h(px(28.))
+        .px(px(SIDE))
+        .py(px(8.5))
+        .text_color(colour)
+        .font_weight(FontWeight::MEDIUM)
+        .child(words)
+        .children(line.reading.clone().map(|reading| {
+            div().w_full().pt(px(2.)).text_size(px(LATIN)).line_height(px(LATIN * 1.4)).font_weight(FontWeight::NORMAL).child(reading)
+        }))
+        .children(line.english.clone().map(|english| {
+            div()
+                .w_full()
+                .pt(px(1.))
+                .text_size(px(ENGLISH))
+                .line_height(px(ENGLISH * 1.4))
+                .font_weight(FontWeight::NORMAL)
+                .italic()
+                .child(english)
+        }))
+        .when_some(line.at, |row, at| {
+            row.on_click(move |_, _, cx| {
+                held.set(None);
+                hub.session.update(cx, |session, cx| {
+                    // A hair past where the line is sung, so that it is the one.
+                    let to = session.lyric_timing.in_song(at) + 0.05;
+                    session.seek(to, cx);
+                });
+            })
+        })
+        .into_any_element()
+}
+
+impl NowPlaying {
+    pub(super) fn draw_lyrics(&mut self, seconds: f32, width: Pixels, p: Palette, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let session = self.hub.session.read(cx);
+        self.lyrics.renew(session, width);
+        if self.lyrics.follow(session, seconds) || session.translation == Translation::Working {
+            window.request_animation_frame();
+        }
+        let body = match &session.lyrics {
+            Lyrics::Ready(_) => self.draw_lines(p, cx),
+            Lyrics::Unloaded => div().flex_1(),
+            Lyrics::Loading => said("Looking for lyrics", None, p),
+            Lyrics::Missing => said("No lyrics found", Some(&self.hub), p),
+            Lyrics::Failed => said("The lyrics could not be fetched", Some(&self.hub), p),
+        };
+        v_flex()
+            .size_full()
+            .child(self.draw_lyrics_head(p, cx))
+            .child(body)
+            .child(self.draw_small_controls(p, cx))
+    }
+
+    fn draw_lyrics_head(&self, p: Palette, cx: &mut Context<Self>) -> Div {
+        let session = self.hub.session.read(cx);
+        let Some(track) = session.current() else { return div() };
+        let told = self.lyrics.told.is_some_and(|told| told.elapsed() < TOLD);
+        let news = news_of(session.translation).filter(|_| told || session.translation == Translation::Working);
+        let under = news.map_or_else(|| SharedString::from(track.artist.clone()), SharedString::from);
+        let shown = !session.english.is_empty() && session.show_english;
+        let translate = session.can_translate().then(|| {
+            // It breathes while it works.
+            let strength = match session.translation {
+                Translation::Working => 0.65 + 0.35 * (self.started.elapsed().as_secs_f32() * 4.).sin(),
+                _ => 1.,
+            };
+            let colour = lit(shown, p);
+            parts::icon_button("translate", Lucide::Languages, colour.opacity(strength), p).on_click(cx.listener(
+                |this, _, _, cx| this.hub.session.update(cx, |session, cx| session.toggle_translation(cx)),
+            ))
+        });
+        let cover = parts::cover(track.cover.as_ref(), &track.album, px(40.), px(9.));
+        self.head()
+            .child(self.draw_close(p))
+            .child(cover)
+            .child(parts::two_lines(track.title.clone(), under, p.on_surface, p).pl(px(6.)))
+            .children(translate)
+            .child(self.draw_menu(p))
+    }
+
+    fn draw_lines(&self, p: Palette, cx: &App) -> Div {
+        let session = self.hub.session.read(cx);
+        let lines = self.lyrics.lines.clone();
+        let timed = lines.iter().any(|line| line.at.is_some());
+        let sung = match &session.lyrics {
+            Lyrics::Ready(lines) if timed => current_lyric(lines, session.lyric_position()),
+            _ => None,
+        };
+        let (hub, held) = (self.hub.clone(), self.lyrics.held.clone());
+        let scrolled = self.lyrics.list.scroll_px_offset_for_scrollbar().y < px(-1.);
+        let list = list(self.lyrics.list.clone(), move |n, _, _| match lines.get(n) {
+            Some(line) => {
+                let colour = match timed {
+                    true if sung == Some(n) => p.primary,
+                    true => p.on_surface_variant.opacity(0.78),
+                    false => p.on_surface,
+                };
+                draw_line(&hub, &held, line, n, colour)
+            }
+            // Room for the last line to come up out of the fade, and nearly
+            // to the middle where the lines follow the song.
+            None => div().h(px(if timed { 220. } else { 72. })).into_any_element(),
+        });
+        // Lines dissolve at the edges: the page's colour laid over them.
+        let fade = |angle: f32| {
+            div().absolute().left_0().right_0().bg(linear_gradient(
+                angle,
+                linear_color_stop(p.surface, 0.),
+                linear_color_stop(p.surface.opacity(0.), 1.),
+            ))
+        };
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .child(list.size_full())
+            .when(scrolled, |all| all.child(fade(180.).top_0().h(px(36.))))
+            .child(fade(0.).bottom_0().h(relative(0.18)))
+    }
+}
+
+/// What stands in place of the lyrics. With the way to them, it can be tried
+/// again.
+fn said(text: &'static str, again: Option<&Hub>, p: Palette) -> Div {
+    v_flex()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .items_center()
+        .justify_center()
+        .gap(px(14.))
+        .child(parts::icon(Lucide::TextQuote, 36., p.outline))
+        .child(div().text_size(px(15.)).text_color(p.on_surface_variant).child(text))
+        .children(again.cloned().map(|hub| {
+            parts::pill("again", Some(Lucide::RefreshCw), "Look again", false, p)
+                .flex_none()
+                .on_click(move |_, _, cx| hub.session.update(cx, |session, cx| session.look_again(cx)))
+        }))
+}
+
+impl NowPlaying {
+    /// The three dots: what can be done with the playing song.
+    pub(super) fn draw_menu(&self, p: Palette) -> Stateful<Div> {
+        let hub = self.hub.clone();
+        parts::icon_button("menu", Lucide::EllipsisVertical, p.on_surface_variant, p).on_click(move |_, window, cx| {
+            if let Some(track) = hub.session.read(cx).current().cloned() {
+                hub.sheet(Sheet::Song { track: Box::new(track), queued: None }, window, cx);
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Piece, Ruby, breakable};
+
+    fn piece(text: &str, reading: Option<&str>) -> Ruby {
+        Ruby { text: text.into(), reading: reading.map(Into::into) }
+    }
+
+    /// What each part says, without the readings.
+    fn said(parts: &[Vec<Piece>]) -> Vec<String> {
+        parts.iter().map(|part| part.iter().map(|piece| piece.text.as_ref()).collect()).collect()
+    }
+
+    #[test]
+    fn a_line_that_fits_stays_as_it_is() {
+        let line = vec![piece("君", Some("きみ")), piece("の", None), piece("声", Some("こえ")), piece("が聞こえる", None)];
+        assert_eq!(said(&breakable(line, 330.)), ["君", "の", "声", "が聞こえる"]);
+    }
+
+    #[test]
+    fn a_long_one_can_be_broken_nearly_everywhere() {
+        let line = vec![piece("夜", Some("よる")), piece("のひかりがまたたいている", None)];
+        let parts = breakable(line, 200.);
+        assert_eq!(said(&parts), ["夜", "の", "ひ", "か", "り", "が", "ま", "た", "た", "い", "て", "い", "る"]);
+        assert_eq!(parts[0][0].reading.as_deref(), Some("よる"));
+    }
+
+    #[test]
+    fn no_row_begins_with_a_mark_or_ends_with_a_bracket() {
+        let line = vec![
+            piece("「", None),
+            piece("空", Some("そら")),
+            piece("」、ちょっと", None),
+            piece("待", Some("ま")),
+            piece("って。", None),
+        ];
+        assert_eq!(said(&breakable(line, 100.)), ["「空」、", "ちょっ", "と", "待っ", "て。"]);
+    }
+
+    #[test]
+    fn words_in_latin_letters_stay_whole_unless_they_are_endless() {
+        let line = vec![piece("愛", Some("あい")), piece("I love you baby", None)];
+        assert_eq!(said(&breakable(line, 100.)), ["愛", "I ", "love ", "you ", "baby"]);
+        let parts = breakable(vec![piece("ooooooooooooooooooooooooooooooooooo", None)], 200.);
+        assert!(said(&parts).iter().all(|part| part.chars().count() <= 12));
+        assert_eq!(said(&parts).concat().chars().count(), 35, "nothing is lost");
+    }
+
+    #[test]
+    fn a_reading_too_long_for_a_row_gives_way() {
+        let long = piece("東京都渋谷区神宮前一丁目", Some("とうきょうとしぶやくじんぐうまえいっちょうめ"));
+        let parts = breakable(vec![long], 120.);
+        assert_eq!(parts.len(), 12);
+        assert!(parts.iter().flatten().all(|piece| piece.reading.is_none()));
+    }
+}
