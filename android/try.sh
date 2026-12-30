@@ -159,6 +159,29 @@ becomes PLAYING || fail "the next song does not play"
 adb shell am start -W -n "$app/.SymphhActivity"
 sleep 3
 picture 9-came-back
+
+# The size of everything, under Settings and Look, which only Android has.
+tap 51 -30
+sleep 2
+tap 373 28
+sleep 3
+picture 9a-settings
+tap 200 261
+sleep 3
+tap 344 392
+sleep 4
+picture 9b-larger
+adb shell pidof "$app" > /dev/null || fail "the app ended when it was to be drawn larger"
+# As large as before: all of it is a quarter further down now.
+tap 205 490
+sleep 4
+picture 9c-as-before
+adb shell input keyevent KEYCODE_BACK
+sleep 2
+adb shell input keyevent KEYCODE_BACK
+sleep 2
+tap $((third + third / 2)) -30
+sleep 2
 tap 150 -92
 sleep 3
 picture 10-player
