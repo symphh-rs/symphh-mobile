@@ -5,3 +5,5 @@ pub mod backdrop;
 pub mod covers;
 pub mod material;
 pub mod parts;
+pub mod ring;
+pub mod seek;
