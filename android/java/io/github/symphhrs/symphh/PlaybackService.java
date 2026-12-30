@@ -227,7 +227,7 @@ public final class PlaybackService extends Service {
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setShowWhen(false)
                 .setOngoing(now.going)
-                .setDeleteIntent(press("close"))
+                .setDeleteIntent(presses("close"))
                 // Up to Android 12 these are the buttons. Later ones go by the session.
                 .addAction(button(R.drawable.previous, "Previous", "previous"))
                 .addAction(now.going
@@ -242,11 +242,11 @@ public final class PlaybackService extends Service {
     }
 
     private Notification.Action button(int icon, String name, String action) {
-        return new Notification.Action.Builder(Icon.createWithResource(this, icon), name, press(action))
+        return new Notification.Action.Builder(Icon.createWithResource(this, icon), name, presses(action))
                 .build();
     }
 
-    private PendingIntent press(String action) {
+    private PendingIntent presses(String action) {
         return PendingIntent.getService(this, 0,
                 new Intent(this, PlaybackService.class).setAction(action),
                 PendingIntent.FLAG_IMMUTABLE);
