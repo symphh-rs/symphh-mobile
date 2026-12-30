@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow = "1.0.105"
+futures = "0.3"
 # GPUI, the toolkit the desktop app is built on, at the version it uses there.
 gpui = { version = "=0.3.0", default-features = false }
 # GPUI Kit: the buttons, text fields, switches and sliders the desktop app's
@@ -29,9 +30,16 @@ symphh-engine = { git = "https://github.com/symphh-rs/symphh-engine", rev = "f5f
 [target.'cfg(target_os = "ios")'.dependencies]
 gpui_platform = { version = "=0.3.0", default-features = false, features = ["runtime_shaders"] }
 gpui_platform_ios = "=0.3.0"
-# The phone's audio session, to say that this app plays music. The version
-# and features cpal takes, so it is built once.
+# What `src/phone` asks of the system: the audio session, the lock screen, and
+# the sleeping screen. All but the lock screen's are crates that GPUI and cpal
+# take too, in the versions they take, so nothing is built twice.
+block2 = "0.6"
+objc2 = "0.6"
 objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "AVAudioSession", "AVAudioSessionTypes"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes", "objc2"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSData", "NSDictionary", "NSError", "NSNotification", "NSOperation", "NSString", "NSValue"] }
+objc2-media-player = { version = "0.3", default-features = false, features = ["std", "block2", "MPMediaItem", "MPNowPlayingInfoCenter", "MPRemoteCommand", "MPRemoteCommandCenter", "MPRemoteCommandEvent"] }
+objc2-ui-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "UIApplication", "UIImage", "UIResponder"] }
 
 # Anywhere else the app opens as a window the size of a phone, for building
 # its screens. The features are the ones the desktop app builds GPUI with.
