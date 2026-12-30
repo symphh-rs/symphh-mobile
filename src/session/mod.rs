@@ -189,6 +189,9 @@ pub struct Session {
     told: Instant,
     /// Another app or a call took the sound, and it was playing.
     interrupted: bool,
+    /// Paused while the song was still being fetched: it is not to start when
+    /// it comes.
+    held: bool,
     dice: Dice,
     /// The queue and the place in it as they were last written down.
     saved: (u64, Option<keep::Bookmark>),
@@ -277,6 +280,7 @@ impl Session {
             reporter: Reporter::start(),
             told: Instant::now(),
             interrupted: false,
+            held: false,
             dice: Dice::new(),
             saved: (0, None),
             lyrics: Lyrics::Unloaded,
@@ -421,7 +425,7 @@ impl Session {
         match event {
             Event::Play => self.set_playing(true, cx),
             Event::Pause => self.set_playing(false, cx),
-            Event::Toggle => self.set_playing(!self.playing, cx),
+            Event::Toggle => self.toggle(cx),
             Event::Next => self.next(cx),
             Event::Previous => self.previous(cx),
             Event::SeekTo(secs) => self.seek(secs, cx),
@@ -430,7 +434,7 @@ impl Session {
             // does so with the next play: at once it would take the sound from
             // whoever has it now.
             Event::InterruptionBegan => {
-                self.interrupted |= self.playing;
+                self.interrupted |= self.is_going();
                 self.halt(cx);
                 self.deck.output_stopped();
             }

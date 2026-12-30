@@ -418,7 +418,7 @@ impl Shell {
         let session = self.hub.session.read(cx);
         let track = session.current()?;
         let part = if track.secs > 0 { (session.position() / track.secs as f32).clamp(0., 1.) } else { 0. };
-        let state = if session.playing || session.loading { Lucide::Pause } else { Lucide::Play };
+        let state = if session.is_going() { Lucide::Pause } else { Lucide::Play };
         let words = parts::two_lines(track.title.clone(), track.artist.clone(), p.on_surface, p);
         let picture = parts::cover(track.cover.as_ref(), &track.album, px(44.), px(10.));
         let mini = h_flex()

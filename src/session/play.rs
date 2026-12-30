@@ -237,16 +237,26 @@ impl Session {
 
     // ---- Transport -----------------------------------------------------
 
+    /// Whether it plays, or will as soon as the song has been fetched. What a
+    /// play button goes by.
+    pub fn is_going(&self) -> bool {
+        self.playing || (self.loading && !self.held)
+    }
+
     pub fn toggle(&mut self, cx: &mut Context<Self>) {
-        self.set_playing(!self.playing, cx);
+        self.set_playing(!self.is_going(), cx);
     }
 
     pub fn set_playing(&mut self, on: bool, cx: &mut Context<Self>) {
-        if on == self.playing || self.loading || self.current().is_none() {
+        if on == self.is_going() || self.current().is_none() {
             return;
         }
         // Asked for by hand now, whatever a call left waiting.
         self.interrupted = false;
+        if self.loading {
+            self.hold(!on, cx);
+            return;
+        }
         let fade = self.settings.playback.fade_on_pause;
         if !on {
             self.elapsed = self.position();
@@ -268,8 +278,19 @@ impl Session {
         cx.notify();
     }
 
+    /// Have the song that is on its way wait when it comes, or not after all.
+    fn hold(&mut self, held: bool, cx: &mut Context<Self>) {
+        self.held = held;
+        if held { self.deck.stop() } else { self.deck.wait_for_song() }
+        self.publish();
+        cx.notify();
+    }
+
     /// Pause at once: the sound was taken away.
     pub(super) fn halt(&mut self, cx: &mut Context<Self>) {
+        if self.loading {
+            self.hold(true, cx);
+        }
         if !self.playing {
             return;
         }
@@ -357,9 +378,10 @@ impl Session {
 
     /// Start the song at `at` in the queue, `from` this many seconds in.
     fn start_current(&mut self, from: Option<f32>, cx: &mut Context<Self>) {
-        self.deck.stop();
+        self.deck.wait_for_song();
         self.on_deck = false;
         self.playing = false;
+        self.held = false;
         self.resume_at = None;
         self.interrupted = false;
         self.begin_song(cx);
@@ -386,6 +408,7 @@ impl Session {
     /// played is given up for the song's own file, once.
     fn fetch_current(&mut self, track: Track, from: Option<f32>, cx: &mut Context<Self>) {
         let Some(source) = self.source(&track.source_id).cloned() else {
+            self.deck.stop();
             self.say("This song's source was removed.", cx);
             return;
         };
@@ -436,6 +459,11 @@ impl Session {
     /// Hand a song to the player and settle what goes with it.
     fn launch(&mut self, audio: anyhow::Result<Audio>, blend: f32, from: Option<f32>, cx: &mut Context<Self>) {
         match audio {
+            // Paused meanwhile, by hand or by a call. Play starts it.
+            Ok(_) if std::mem::take(&mut self.held) => {
+                self.elapsed = from.unwrap_or(0.);
+                self.resume_at = from;
+            }
             Ok(audio) => {
                 let gain = self.current().map_or(0., |track| self.gain_of(track));
                 self.deck.play(audio, gain, blend, from.map(Duration::from_secs_f32), false);
@@ -446,6 +474,9 @@ impl Session {
                 self.plan_next(cx);
             }
             Err(err) => {
+                self.held = false;
+                self.deck.stop();
+                self.on_deck = false;
                 self.playing = false;
                 let title = self.current().map(|track| track.title.clone()).unwrap_or_default();
                 self.say(format!("“{title}” could not be played: {err:#}"), cx);
@@ -725,7 +756,7 @@ impl Session {
             return;
         }
         let follows = self.at < self.queue.len();
-        let go_on = (self.playing || self.loading)
+        let go_on = self.is_going()
             && !self.queue.is_empty()
             && (follows || self.repeat() == Repeat::All);
         if !follows {
