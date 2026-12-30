@@ -8,7 +8,7 @@
 use super::{
     CallbackSlot,
     display::{self, AndroidDisplay},
-    events::{self, BackStep, Clock, Consumer, Key, KeyPresses, Motion, Touches},
+    events::{self, BackStep, Consumer, Key, KeyPresses, Motion, Touches},
     insets::{self, RawInsets},
     jni, keymap, platform,
     text_input::TextInputState,
@@ -321,7 +321,7 @@ impl AndroidWindowState {
         let touches = self
             .touches
             .borrow_mut()
-            .motion_events(motion, scale, &Clock::now());
+            .motion_events(motion, scale);
         let mut handled = false;
         for event in touches {
             self.mouse_position.set(event.position);

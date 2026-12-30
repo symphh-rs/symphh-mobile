@@ -2872,7 +2872,6 @@ dependencies = [
  "gpui",
  "gpui_renderer_wgpu",
  "jni",
- "libc",
  "log",
  "memmap2",
  "ndk",

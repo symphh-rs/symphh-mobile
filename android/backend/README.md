@@ -15,6 +15,10 @@ What was changed to fit it to 0.3.0:
   were gone or had other names later (menus, the clipboard, hiding, sleep and
   heat, the keyboard mapper, the background executor), and none that came later.
 - `src/android/dispatcher.rs`: `spawn_realtime` for `spawn_dedicated_thread`.
+- `src/android/queue.rs` is new: the queue of tasks. GPUI has one and leaves it
+  out on Android before that later version.
+- `src/android/events.rs`: a touch has no time of its own in 0.3.0.
+- `src/android/fonts.rs`: without the three functions 0.3.0 does not ask for.
 - `src/android/window.rs`: drawing says nothing of its outcome, the sprite
   atlas is an `Arc`, and `on_hit_test_window_control` exists.
 - `src/android/back.rs` is new: 0.3.0 never says what Back does, so the app

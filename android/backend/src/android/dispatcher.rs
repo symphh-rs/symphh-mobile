@@ -16,10 +16,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui::{
-    PlatformDispatcher, Priority, PriorityQueueReceiver, PriorityQueueSender, RunnableVariant,
-    profiler,
-};
+use super::queue::{PriorityQueueReceiver, PriorityQueueSender};
+use gpui::{PlatformDispatcher, Priority, RunnableVariant, profiler};
 use ndk::looper::{ForeignLooper, ThreadLooper};
 use parking_lot::{Condvar, Mutex};
 
@@ -78,7 +76,7 @@ impl AndroidDispatcher {
             thread::Builder::new()
                 .name(format!("Worker-{index}"))
                 .spawn(move || {
-                    for task in receiver.iter() {
+                    while let Some(task) = receiver.pop() {
                         task();
                     }
                 })
@@ -112,8 +110,8 @@ impl AndroidDispatcher {
     /// The activity's main loop calls this each time its looper wakes.
     pub(crate) fn flush_main_thread_tasks(&self) {
         let queued: Vec<Task> = {
-            let mut receiver = self.main_receiver.lock();
-            std::iter::from_fn(|| receiver.try_pop().ok().flatten()).collect()
+            let receiver = self.main_receiver.lock();
+            std::iter::from_fn(|| receiver.try_pop()).collect()
         };
         for task in queued {
             task();
@@ -127,7 +125,7 @@ impl AndroidDispatcher {
     /// when called on the main thread: a task queued while input or drawing is
     /// in progress must not wait for an unrelated wakeup.
     fn queue_main(&self, priority: Priority, task: Task) {
-        enqueue(&self.main_sender, priority, task);
+        self.main_sender.send(priority, task);
         self.wake_looper();
     }
 
@@ -138,7 +136,7 @@ impl AndroidDispatcher {
     }
 
     fn queue_background(&self, priority: Priority, task: Task) {
-        enqueue(&self.background_sender, priority, task);
+        self.background_sender.send(priority, task);
     }
 
     fn queue_after(&self, delay: Duration, task: Task) {
@@ -149,16 +147,6 @@ impl AndroidDispatcher {
 impl Drop for AndroidDispatcher {
     fn drop(&mut self) {
         self.timers.close();
-    }
-}
-
-/// Queues `task`. The queue only closes when all of its receivers are gone,
-/// and the dispatcher keeps its receivers alive, so a failed send is not
-/// expected. If it happens, the task is forgotten rather than dropped: it may
-/// wrap a future that is not `Send`, and dropping that here is unsound.
-fn enqueue(sender: &PriorityQueueSender<Task>, priority: Priority, task: Task) {
-    if let Err(error) = sender.send(priority, task) {
-        std::mem::forget(error);
     }
 }
 
@@ -230,7 +218,7 @@ impl Timers {
 
     /// Closes the timers and wakes the timer thread, so a pending wait ends.
     /// The pending tasks are forgotten rather than dropped here, because the
-    /// dispatcher may be dropped on any thread (see [`enqueue`]).
+    /// dispatcher may be dropped on any thread.
     fn close(&self) {
         {
             let mut state = self.state.lock();

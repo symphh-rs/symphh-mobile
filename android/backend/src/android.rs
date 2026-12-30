@@ -12,6 +12,7 @@ mod jni;
 mod keymap;
 mod mailbox;
 mod platform;
+mod queue;
 mod text_input;
 mod window;
 
