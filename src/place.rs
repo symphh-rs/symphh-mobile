@@ -18,6 +18,18 @@ pub struct Place {
 }
 
 impl Place {
+    /// What the folder for the phone's own songs is called where the person
+    /// sees it.
+    pub fn music_folder(&self) -> String {
+        if cfg!(target_os = "ios") {
+            "the sympHH folder in the Files app".into()
+        } else if cfg!(target_os = "android") {
+            "the phone's Music folder".into()
+        } else {
+            self.music.display().to_string()
+        }
+    }
+
     /// On an iPhone, inside the app's own folder, which the system names in
     /// `HOME`: what is in `Documents` shows in the Files app and can be read
     /// from a computer, so the log goes there, and the rest goes under

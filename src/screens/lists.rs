@@ -146,7 +146,7 @@ pub fn album_tile(
         .w(width)
         .active(|style| style.opacity(0.75))
         .on_click(move |_, window, cx| open.open(page.clone(), window, cx))
-        .on_aux_click(move |_, window, cx| album_menu(&menu, place, window, cx))
+        .map(|tile| parts::long_press(tile, move |window, cx| album_menu(&menu, place, window, cx)))
         .child(parts::cover(album.cover.as_ref(), &album.title, width, px(16.)))
         .child(
             div()
@@ -180,7 +180,7 @@ pub fn artist_row(id: impl Into<ElementId>, place: usize, hub: &Hub, cx: &App) -
     let (open, menu, name) = (hub.clone(), hub.clone(), artist.name.clone());
     parts::row(id, false, p)
         .on_click(move |_, window, cx| open.open(Page::Artist(name.clone()), window, cx))
-        .on_aux_click(move |_, window, cx| artist_menu(&menu, place, window, cx))
+        .map(|row| parts::long_press(row, move |window, cx| artist_menu(&menu, place, window, cx)))
         .child(artist_picture(library, place, px(46.)))
         .child(parts::two_lines(artist.name.clone(), under, p.on_surface, p))
         .into_any_element()
@@ -228,8 +228,10 @@ pub fn song(
                 }
             });
         })
-        .on_aux_click(move |_, window, cx| {
-            menu.sheet(Sheet::Song { track: pressed.clone(), queued: None }, window, cx);
+        .map(|row| {
+            parts::long_press(row, move |window, cx| {
+                menu.sheet(Sheet::Song { track: pressed.clone(), queued: None }, window, cx);
+            })
         })
         .into_any_element()
 }

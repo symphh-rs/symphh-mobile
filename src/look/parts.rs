@@ -202,9 +202,37 @@ pub enum Lead {
     Nothing,
 }
 
+/// A finger that rests on `row`, or the mouse's other button, does `on`.
+///
+/// `on_aux_click` alone is not enough: GPUI hands a long press on as itself,
+/// and one that nobody takes counts as a tap when the finger is lifted.
+pub fn long_press(row: Stateful<Div>, on: impl Fn(&mut Window, &mut App) + 'static) -> Stateful<Div> {
+    let on = Rc::new(on);
+    let pressed = on.clone();
+    row.on_aux_click(move |_, window, cx| on(window, cx)).child(
+        canvas(
+            |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+            move |_, hitbox, window, _| {
+                window.on_mouse_event(move |event: &LongPressEvent, phase, window, cx| {
+                    let ours = phase.bubble() && event.phase == TouchPhase::Started && hitbox.is_hovered(window);
+                    if ours && !window.default_prevented() {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        pressed(window, cx);
+                    }
+                });
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full(),
+    )
+}
+
 /// A song. `under` is the second line, mostly its artist. `on`: it is the one
-/// that plays. Give it `on_click`, and `on_aux_click` for its menu: that is
-/// what a long press arrives as. `Hub::song` does both.
+/// that plays. Give it `on_click`, and `long_press` for its menu. `Hub::song`
+/// does both.
 pub fn song_row(id: impl Into<ElementId>, track: &Track, lead: Lead, under: impl Into<SharedString>, on: bool, p: Palette) -> Stateful<Div> {
     let lead = match lead {
         Lead::Cover(path) => Some(cover(path.as_ref(), &track.album, px(46.), px(9.))),

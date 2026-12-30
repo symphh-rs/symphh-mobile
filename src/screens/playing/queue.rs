@@ -13,7 +13,7 @@ use symphh_engine::library::Track;
 use symphh_engine::words::plural;
 
 use super::NowPlaying;
-use super::touch::{Aside, Grasp, Hold, held, long_press, pulled};
+use super::touch::{Aside, Grasp, Hold, held, pulled};
 use crate::look::material::{Material as _, Palette};
 use crate::look::parts;
 use crate::look::seek::settled;
@@ -207,8 +207,8 @@ fn summary(songs: usize, seconds: u64) -> SharedString {
     let time = match (minutes / 60, minutes % 60) {
         (0, 0) => return plural(songs, "song").into(),
         (0, minutes) => format!("{minutes} min"),
-        (hours, 0) => format!("{hours} hr"),
-        (hours, minutes) => format!("{hours} hr {minutes} min"),
+        (hours, 0) => format!("{hours} h"),
+        (hours, minutes) => format!("{hours} h {minutes} min"),
     };
     format!("{} • {time}", plural(songs, "song")).into()
 }
@@ -368,7 +368,7 @@ impl NowPlaying {
                 if session.at == n { session.toggle(cx) } else { session.play_queued(n, cx) }
             });
         });
-        let row = long_press(row, move |window, cx| {
+        let row = parts::long_press(row, move |window, cx| {
             menu.sheet(Sheet::Song { track: pressed.clone(), queued: Some(n) }, window, cx);
         });
         // What comes to light behind a row that is pulled away.
@@ -500,8 +500,8 @@ mod tests {
     fn a_queue_is_summed_up() {
         assert_eq!(summary(12, 38 * 60 + 10).as_ref(), "12 songs • 38 min");
         assert_eq!(summary(1, 20).as_ref(), "1 song • 1 min");
-        assert_eq!(summary(5000, 3600 * 300).as_ref(), "5,000 songs • 300 hr");
-        assert_eq!(summary(40, 2 * 3600 + 300).as_ref(), "40 songs • 2 hr 5 min");
+        assert_eq!(summary(5000, 3600 * 300).as_ref(), "5,000 songs • 300 h");
+        assert_eq!(summary(40, 2 * 3600 + 300).as_ref(), "40 songs • 2 h 5 min");
         assert_eq!(summary(3, 0).as_ref(), "3 songs", "how long is not known");
     }
 

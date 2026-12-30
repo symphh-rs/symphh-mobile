@@ -220,11 +220,13 @@ impl Playlists {
         let (open, menu) = (self.hub.clone(), self.hub.clone());
         let row = parts::row("liked", false, p)
             .on_click(move |_, window, cx| open.open(Page::Liked, window, cx))
-            .on_aux_click(move |_, window, cx| {
-                let songs = menu.session.read(cx).liked();
-                if !songs.is_empty() {
-                    lists::songs_menu(&menu, "Liked songs".into(), plural(songs.len(), "song"), &songs, window, cx);
-                }
+            .map(|row| {
+                parts::long_press(row, move |window, cx| {
+                    let songs = menu.session.read(cx).liked();
+                    if !songs.is_empty() {
+                        lists::songs_menu(&menu, "Liked songs".into(), plural(songs.len(), "song"), &songs, window, cx);
+                    }
+                })
             })
             .child(lists::sign(Lucide::Heart, size, radius, p.primary, p.on_primary))
             .child(parts::two_lines("Liked songs", plural(songs, "song"), p.on_surface, p))
@@ -238,11 +240,13 @@ impl Playlists {
         let (menu, name, songs) = (self.hub.clone(), entry.name.clone(), entry.held.clone());
         let row = parts::row(("playlist", n), false, p)
             .on_click(move |_, window, cx| open.open(page.clone(), window, cx))
-            .on_aux_click(move |_, window, cx| {
-                // Of a server's that was never opened no songs are known.
-                if !songs.is_empty() {
-                    lists::songs_menu(&menu, name.clone(), plural(songs.len(), "song"), &songs, window, cx);
-                }
+            .map(|row| {
+                parts::long_press(row, move |window, cx| {
+                    // Of a server's that was never opened no songs are known.
+                    if !songs.is_empty() {
+                        lists::songs_menu(&menu, name.clone(), plural(songs.len(), "song"), &songs, window, cx);
+                    }
+                })
             })
             .child(lists::collage(library, &entry.faces, PICTURE.0, PICTURE.1, p))
             .child(parts::two_lines(entry.name.clone(), plural(entry.songs, "song"), p.on_surface, p))

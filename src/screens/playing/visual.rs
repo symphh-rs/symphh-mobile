@@ -166,7 +166,7 @@ impl NowPlaying {
                 true => track.artist.clone(),
                 false => format!("{} • {}", track.artist, track.album),
             };
-            let quality = session.quality().unwrap_or_default().replace(" · ", "  /  ").to_uppercase();
+            let quality = session.quality().unwrap_or_default();
             v_flex()
                 .absolute()
                 .top(parts::insets(window).top + px(12.))
@@ -176,11 +176,10 @@ impl NowPlaying {
                 .child(div().mt(px(2.)).truncate().text_size(px(13.)).text_color(p.primary).child(under))
                 .child(
                     div()
-                        .mt(px(8.))
+                        .mt(px(6.))
                         .truncate()
-                        .text_size(px(10.5))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(white().opacity(0.9))
+                        .text_size(px(12.))
+                        .text_color(white().opacity(0.72))
                         .child(quality),
                 )
         });

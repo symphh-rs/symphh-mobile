@@ -1,10 +1,10 @@
 //! What a finger does besides tapping and scrolling: it takes hold of a thing
-//! and moves it, or rests on it.
+//! and moves it.
 //!
 //! GPUI offers every finger that comes down to whoever wants to follow it
-//! (`TouchDragEvent`), and one that rests to whoever has a use for that
-//! (`LongPressEvent`). Whoever takes it keeps it from scrolling and from
-//! being a tap. A mouse does the same here, for the computer.
+//! (`TouchDragEvent`). Whoever takes it keeps it from scrolling and from
+//! being a tap. A mouse does the same here, for the computer. One that rests
+//! is `parts::long_press`.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -236,32 +236,4 @@ pub fn pulled(
         .top_0()
         .left_0()
         .size_full()
-}
-
-/// A finger that rests on `row`, or the mouse's other button, does `on`.
-///
-/// `on_aux_click` alone is not enough: GPUI hands a long press on as itself,
-/// and one that nobody takes counts as a tap when the finger is lifted.
-pub fn long_press(row: Stateful<Div>, on: impl Fn(&mut Window, &mut App) + 'static) -> Stateful<Div> {
-    let on = Rc::new(on);
-    let pressed = on.clone();
-    row.on_aux_click(move |_, window, cx| on(window, cx)).child(
-        canvas(
-            |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
-            move |_, hitbox, window, _| {
-                window.on_mouse_event(move |event: &LongPressEvent, phase, window, cx| {
-                    let ours = phase.bubble() && event.phase == TouchPhase::Started && hitbox.is_hovered(window);
-                    if ours && !window.default_prevented() {
-                        window.prevent_default();
-                        cx.stop_propagation();
-                        pressed(window, cx);
-                    }
-                });
-            },
-        )
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full(),
-    )
 }

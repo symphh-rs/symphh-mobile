@@ -479,7 +479,8 @@ impl Session {
                 self.on_deck = false;
                 self.playing = false;
                 let title = self.current().map(|track| track.title.clone()).unwrap_or_default();
-                self.say(format!("“{title}” could not be played: {err:#}"), cx);
+                log::warn!("playing {title}: {err:#}");
+                self.say(format!("“{title}” could not be played. {}", super::plainly(&format!("{err:#}"))), cx);
             }
         }
         self.publish();

@@ -114,12 +114,7 @@ impl Home {
 
     /// Nothing was added yet: what sympHH can play, to begin with either.
     fn draw_first_start(&self, p: Palette, cx: &App) -> Div {
-        let folder = self.hub.session.read(cx).place.music.display().to_string();
-        let phone = if cfg!(target_os = "ios") {
-            "Plays the songs you put in the sympHH folder in the Files app.".to_string()
-        } else {
-            format!("Plays the songs in {folder}.")
-        };
+        let phone = format!("Plays the songs in {}.", self.hub.session.read(cx).place.music_folder());
         let (server, music) = (self.hub.clone(), self.hub.clone());
         v_flex()
             .w_full()
@@ -210,10 +205,8 @@ fn no_songs(session: &Session) -> (&'static str, String) {
         ("Your music is on its way", lines())
     } else if !unread.is_empty() {
         ("Your music could not be read", lines())
-    } else if cfg!(target_os = "ios") {
-        ("No songs yet", "For music on this phone, put songs in the sympHH folder in the Files app and come back here.".into())
     } else {
-        ("No songs yet", format!("For music on this phone, put songs in {}.", session.place.music.display()))
+        ("No songs yet", format!("For music on this phone, put songs in {} and come back here.", session.place.music_folder()))
     }
 }
 
@@ -236,6 +229,7 @@ impl Render for Home {
             .size_full()
             .pb(self.hub.room_for_player(window, cx))
             .overflow_y_scroll()
+            .restrict_scroll_to_axis()
             .child(self.draw_head(cx))
             .child(body)
             .into_any_element()

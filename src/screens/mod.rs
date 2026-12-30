@@ -154,8 +154,10 @@ impl Hub {
                     }
                 });
             })
-            .on_aux_click(move |_, window, cx| {
-                menu.sheet(Sheet::Song { track: pressed.clone(), queued: None }, window, cx);
+            .map(|row| {
+                parts::long_press(row, move |window, cx| {
+                    menu.sheet(Sheet::Song { track: pressed.clone(), queued: None }, window, cx);
+                })
             })
             .into_any_element()
     }
@@ -564,7 +566,9 @@ impl Shell {
             .max_h(size.height * 0.86)
             .pb(bottom.max(px(12.)))
             .rounded_t(px(28.))
-            .bg(p.surface_container)
+            // In the black theme that is the page's own black, and the sheet
+            // would have no edge.
+            .bg(if p.surface_container == p.surface { p.surface_container_high } else { p.surface_container })
             .opacity(shown.min(1.))
             // Taps on it stay with it.
             .occlude()
@@ -573,7 +577,7 @@ impl Shell {
                     div().w(px(34.)).h(px(4.)).rounded_full().bg(p.outline),
                 ),
             )
-            .child(div().id("sheet-body").w_full().min_h_0().overflow_y_scroll().child(view));
+            .child(div().id("sheet-body").w_full().min_h_0().overflow_y_scroll().restrict_scroll_to_axis().child(view));
         Some(
             div()
                 .absolute()
@@ -640,8 +644,9 @@ impl Render for Shell {
         for slide in [&mut self.page, &mut self.playing_shown, &mut self.sheet_shown] {
             moving |= slide.step();
         }
-        if self.sheet_shown.at == 0. && self.sheet_shown.to == 0. {
-            self.sheet = None;
+        if self.sheet_shown.at == 0. && self.sheet_shown.to == 0. && self.sheet.take().is_some() {
+            // Or the keyboard of a field in it would stay.
+            window.blur(cx);
         }
         if moving {
             window.request_animation_frame();

@@ -12,6 +12,7 @@ use symphh_engine::sources::ServerKind;
 
 use super::{Hub, Page, Slide};
 use crate::look::material::{Material as _, Palette};
+use crate::session::plainly;
 use crate::look::parts::{self, SIDE};
 
 const ADDRESS: usize = 0;
@@ -126,7 +127,7 @@ impl AddServer {
             return Some((self.missing.clone(), said_missing(&self.missing).into()));
         }
         let error = self.hub.session.read(cx).connect_error.clone().filter(|_| self.tried)?;
-        Some((blamed(&error).to_vec(), error.into()))
+        Some((blamed(&error).to_vec(), plainly(&error).into()))
     }
 
     /// Scroll the field that is typed in clear of the keyboard, once for each
@@ -264,6 +265,7 @@ impl Render for AddServer {
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
+                .restrict_scroll_to_axis()
                 .track_scroll(&self.scroll)
                 .px(SIDE)
                 .pt(px(8.))

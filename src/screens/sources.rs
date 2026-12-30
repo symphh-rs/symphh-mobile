@@ -72,11 +72,7 @@ impl Render for Sources {
             parts::pill("phone-music", Some(Lucide::Folder), "Phone music", false, p)
                 .on_click(move |_, _, cx| hub.session.update(cx, |session, cx| session.add_phone_music(cx)))
         });
-        let where_to = if cfg!(target_os = "ios") {
-            "Phone music plays the songs you put in the sympHH folder in the Files app.".to_string()
-        } else {
-            format!("Phone music plays the songs in {}.", session.place.music.display())
-        };
+        let where_to = format!("Phone music plays the songs in {}.", session.place.music_folder());
         let hub = self.hub.clone();
         let note = |text: String| parts::quiet(text, p).px(SIDE).line_height(relative(1.5));
         v_flex().size_full().child(parts::page_bar(&self.hub, Some("Sources".into()), None, cx)).child(
@@ -85,6 +81,7 @@ impl Render for Sources {
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
+                .restrict_scroll_to_axis()
                 .pt(px(8.))
                 .pb(px(24.) + self.hub.room_for_player(window, cx))
                 .children(rows)

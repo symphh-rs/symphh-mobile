@@ -216,7 +216,7 @@ impl Render for SettingsPage {
         let p = cx.m3();
         let session = self.hub.session.read(cx);
         v_flex().size_full().child(parts::page_bar(&self.hub, Some("Settings".into()), None, cx)).child(
-            div().id("settings").flex_1().min_h_0().overflow_y_scroll().child(
+            div().id("settings").flex_1().min_h_0().overflow_y_scroll().restrict_scroll_to_axis().child(
                 v_flex()
                     .pt(px(6.))
                     .pb(px(16.) + self.hub.room_for_player(window, cx))

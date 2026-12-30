@@ -243,7 +243,7 @@ impl Session {
                     }
                     Err(err) => {
                         log::warn!("reading {}: {err:#}", source.label());
-                        this.status.insert(source.id.clone(), Status::Failed(format!("{err:#}")));
+                        this.status.insert(source.id.clone(), Status::Failed(super::plainly(&format!("{err:#}"))));
                     }
                 }
                 cx.notify();

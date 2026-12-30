@@ -475,9 +475,45 @@ impl Session {
 
 /// The settings kept, or a phone's own to begin with: songs from servers are
 /// kept on it after playing, since the network comes and goes.
+/// An error as the person is told it. The engine ends some with what the
+/// network library said ("io: Connection refused (os error 111)"), which is
+/// for the log.
+pub(crate) fn plainly(error: &str) -> String {
+    let cut = ["Could not reach ", "Reading the reply from ", "Download from "]
+        .iter()
+        .find_map(|start| Some(error.find(start)? + start.len()))
+        .and_then(|from| Some(from + error[from..].find(": ")?));
+    match cut {
+        Some(at) => format!("{}.", &error[..at]),
+        None => error.to_string(),
+    }
+}
+
 fn first_settings(place: &Place) -> Settings {
     if place.config.join("settings.json").exists() {
         return config::load_settings();
     }
     Settings { song_cache: true, song_cache_mb: 2048, ..Settings::default() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::plainly;
+
+    #[test]
+    fn what_the_network_library_said_is_left_out() {
+        let said = [
+            "Could not reach http://10.0.0.2:4533: io: Connection refused (os error 111)",
+            "“Burn”: Download from https://a.example failed: timeout: global",
+            "Wrong username or password.",
+            "Server error: down for repairs",
+        ];
+        let told = [
+            "Could not reach http://10.0.0.2:4533.",
+            "“Burn”: Download from https://a.example failed.",
+            "Wrong username or password.",
+            "Server error: down for repairs",
+        ];
+        assert_eq!(said.map(plainly), told);
+    }
 }

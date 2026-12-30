@@ -284,7 +284,7 @@ impl SheetView {
                     .child(parts::quiet(format!("{} • {}", track.title, track.artist), p).mt(px(2.)).truncate()),
             )
             .child(self.draw_new_playlist(p, window, cx))
-            .child(div().id("playlists").max_h(room).overflow_y_scroll().children(rows))
+            .child(div().id("playlists").max_h(room).overflow_y_scroll().restrict_scroll_to_axis().children(rows))
             .when(!typing, |sheet| {
                 sheet.child(
                     h_flex().px(SIDE).pt(px(14.)).child(parts::pill("done", None, "Done", true, p).on_click(cx.listener(

@@ -30,10 +30,6 @@ const SMALL: usize = 48;
 /// contrast of over 9 to 1.
 const BRIGHTEST: f32 = 0.058;
 
-/// The brightest a banner's backdrop gets: the page's text on it, which is
-/// lighter than 0.76, still has a contrast of over 4.5 to 1.
-pub const BANNER_BRIGHTEST: f32 = 0.12;
-
 /// Make the backdrop for the cover at `path`. Blocking.
 pub fn make(path: &Path, mood: Mood) -> Option<Arc<RenderImage>> {
     make_lit(path, mood, BRIGHTEST)
@@ -175,23 +171,6 @@ mod tests {
             let light = paint(&flat(colour), (64, 36), Mood { dark: false, grey: false }, BRIGHTEST);
             assert!(contrast(0.012, brightness(&light).0) > 7., "black on {colour:?}");
         }
-    }
-
-    #[test]
-    fn a_banner_is_brighter_and_still_carries_text() {
-        let dark = Mood { dark: true, grey: false };
-        for colour in [[1., 1., 1.], [1., 0.9, 0.], [0., 1., 0.4], [1., 0., 0.], [0.02, 0.02, 0.02], [0.5, 0.5, 0.5]] {
-            let banner = paint(&flat(colour), (64, 36), dark, BANNER_BRIGHTEST);
-            let brightest = brightness(&banner).1;
-            assert!(brightest <= 0.125, "{colour:?} reaches {brightest}");
-            // The page's text colour in a dark theme is at least this light.
-            assert!(contrast(0.76, brightest) >= 4.5, "text on {colour:?}");
-        }
-        let centre = |limit: f32| {
-            let [b, g, r, _] = paint(&flat([1., 1., 1.]), (64, 36), dark, limit).get_pixel(32, 18).0;
-            luminance([r, g, b].map(|c| f32::from(c) / 255.))
-        };
-        assert!(centre(BANNER_BRIGHTEST) > centre(BRIGHTEST) * 1.5, "{} against {}", centre(BANNER_BRIGHTEST), centre(BRIGHTEST));
     }
 
     #[test]
