@@ -17,11 +17,11 @@ use anyhow::{Context as _, Result};
 use futures::channel::oneshot;
 use gpui::{
     AnyWindowHandle, AppLifecyclePhase, Bounds, Capslock, DevicePixels, DispatchEventResult,
-    DrawOutcome, GpuSpecs, Modifiers, ModifiersChangedEvent, Pixels, PlatformAtlas,
+    GpuSpecs, Modifiers, ModifiersChangedEvent, Pixels, PlatformAtlas,
     PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point, PromptButton,
     PromptLevel, RequestFrameOptions, Scene, Size, TextInputConfiguration, TextInputStateChange,
-    WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowInsets, WindowVisibility,
-    size,
+    WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowInsets,
+    WindowVisibility, size,
 };
 use gpui_renderer_wgpu::{GpuContext, WgpuRenderer, WgpuSurfaceConfig, wgpu};
 use ndk::native_window::NativeWindow;
@@ -32,6 +32,7 @@ use raw_window_handle::{
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
+    sync::Arc,
 };
 
 /// An `ANativeWindow` as the handle that wgpu takes. The clone keeps the native
@@ -350,7 +351,8 @@ impl AndroidWindowState {
     /// is enabled and has a handler. Otherwise the system keeps the key, so the
     /// activity finishes unless the app takes it.
     fn handle_back(&self, key: &Key) -> KeyOutcome {
-        let available = self.back_enabled.get() && self.back_callback.is_set();
+        let available = super::handles_back()
+            || (self.back_enabled.get() && self.back_callback.is_set());
         let held_by = self.presses.borrow().held_by(key.key_code);
         match events::back_step(key.action, key.repeat_count, available, held_by) {
             BackStep::Take => {
@@ -413,6 +415,10 @@ impl AndroidWindowState {
 
     /// Runs the app's back handler. Called outside the input dispatch.
     pub(super) fn notify_back(&self) {
+        if super::handles_back() {
+            super::ask_to_go_back();
+            return;
+        }
         self.back_callback.with(|callback| callback());
     }
 
@@ -683,6 +689,13 @@ impl PlatformWindow for AndroidWindow {
         // The user cannot close the window. Destroying the activity closes it.
     }
 
+    fn on_hit_test_window_control(
+        &self,
+        _callback: Box<dyn FnMut() -> Option<WindowControlArea>>,
+    ) {
+        // The window has no title bar to hit.
+    }
+
     fn on_close(&self, callback: Box<dyn FnOnce()>) {
         self.state.close_callback.set(callback);
     }
@@ -691,7 +704,7 @@ impl PlatformWindow for AndroidWindow {
         self.state.appearance_changed_callback.set(callback);
     }
 
-    fn draw(&self, scene: &Scene) -> DrawOutcome {
+    fn draw(&self, scene: &Scene) {
         let mut renderer = self.state.renderer.borrow_mut();
         if renderer.device_lost() {
             if let Some(surface) = self.state.surface() {
@@ -700,24 +713,19 @@ impl PlatformWindow for AndroidWindow {
                 }
             }
             self.state.force_next_frame.set(true);
-            return DrawOutcome::Deferred;
+            return;
         }
         let presented = renderer.draw(scene);
         if renderer.needs_redraw() {
             self.state.force_next_frame.set(true);
         }
-        if presented {
-            // Logged once per window. A replaced surface keeps the window, so it does not log again.
-            if !self.state.first_frame_presented.replace(true) {
-                log::info!("the window presented its first frame");
-            }
-            DrawOutcome::Presented
-        } else {
-            DrawOutcome::Deferred
+        // Logged once per window. A replaced surface keeps the window, so it does not log again.
+        if presented && !self.state.first_frame_presented.replace(true) {
+            log::info!("the window presented its first frame");
         }
     }
 
-    fn sprite_atlas(&self) -> Rc<dyn PlatformAtlas> {
+    fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
         self.state.renderer.borrow().sprite_atlas().clone()
     }
 

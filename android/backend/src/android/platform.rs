@@ -19,9 +19,10 @@ use android_activity::AndroidApp;
 use anyhow::{Context as _, Result, anyhow, bail};
 use futures::channel::oneshot;
 use gpui::{
-    ActivityGuard, AnyWindowHandle, AppLifecyclePhase, ClipboardItem, ClipboardKind, CursorStyle,
-    ForegroundExecutor, OperatingSystem, PathPromptOptions, Platform, PlatformDisplay,
-    PlatformInfo, PlatformKeyboardLayout, PlatformTarget, PlatformTextSystem, PlatformWindow, Task,
+    Action, ActivityGuard, AnyWindowHandle, AppLifecyclePhase, BackgroundExecutor, ClipboardItem,
+    CursorStyle, DummyKeyboardMapper, ForegroundExecutor, Keymap, Menu, MenuItem, OperatingSystem,
+    PathPromptOptions, Platform, PlatformDisplay, PlatformInfo, PlatformKeyboardLayout,
+    PlatformKeyboardMapper, PlatformTarget, PlatformTextSystem, PlatformWindow, Task, ThermalState,
     WindowAppearance, WindowParams,
 };
 use gpui_renderer_wgpu::GpuContext;
@@ -53,6 +54,7 @@ pub(super) struct AndroidPlatformState {
     pub(super) app: AndroidApp,
     pub(super) dispatcher: Arc<AndroidDispatcher>,
     pub(super) foreground_executor: ForegroundExecutor,
+    background_executor: BackgroundExecutor,
     text_system: Arc<dyn PlatformTextSystem>,
     pub(super) application: AndroidApplicationState,
     displays_changed: CallbackSlot<Box<dyn FnMut()>>,
@@ -76,6 +78,7 @@ impl AndroidPlatform {
         let foreground_executor = ForegroundExecutor::new(dispatcher.clone());
         Self(Rc::new(AndroidPlatformState {
             app,
+            background_executor: BackgroundExecutor::new(dispatcher.clone()),
             dispatcher,
             foreground_executor,
             text_system: fonts::text_system(),
@@ -135,6 +138,10 @@ impl Platform for AndroidPlatform {
         self.0.displays_changed.set(callback);
     }
 
+    fn background_executor(&self) -> BackgroundExecutor {
+        self.0.background_executor.clone()
+    }
+
     fn foreground_executor(&self) -> ForegroundExecutor {
         self.0.foreground_executor.clone()
     }
@@ -145,12 +152,6 @@ impl Platform for AndroidPlatform {
 
     fn run(&self, on_finish_launching: Box<dyn 'static + FnOnce()>) {
         application::run(&self.0, on_finish_launching);
-    }
-
-    fn quits_after_last_window_by_default(&self) -> bool {
-        // Closing the last window finishes the activity, as `quit` does. This is
-        // what the default quit mode did on Android before the method existed.
-        true
     }
 
     fn quit(&self) {
@@ -175,6 +176,14 @@ impl Platform for AndroidPlatform {
     fn activate(&self, _ignoring_other_apps: bool) {
         // Android brings an activity forward when the user returns to it. There is no app-level call.
     }
+
+    fn hide(&self) {
+        // The user leaves an app by the system's own gestures.
+    }
+
+    fn hide_other_apps(&self) {}
+
+    fn unhide_other_apps(&self) {}
 
     fn displays(&self) -> Vec<Rc<dyn PlatformDisplay>> {
         self.display()
@@ -265,6 +274,10 @@ impl Platform for AndroidPlatform {
         ready_error("the save dialog is not supported on Android yet")
     }
 
+    fn can_select_mixed_files_and_dirs(&self) -> bool {
+        false
+    }
+
     fn reveal_path(&self, _path: &Path) {
         // Android has no file manager that the app can reveal a path in.
         log::warn!("reveal_path is not supported on Android");
@@ -282,6 +295,12 @@ impl Platform for AndroidPlatform {
         // Android has no reopen event for an activity that is already running.
     }
 
+    fn on_system_sleep(&self, _callback: Box<dyn FnMut()>) {
+        // The activity's lifecycle says what an app has to know of it.
+    }
+
+    fn on_system_wake(&self, _callback: Box<dyn FnMut()>) {}
+
     fn on_app_lifecycle(&self, callback: Box<dyn FnMut(AppLifecyclePhase)>) {
         self.0.application.app_lifecycle.set(callback);
     }
@@ -290,10 +309,24 @@ impl Platform for AndroidPlatform {
         self.0.application.memory_warning.set(callback);
     }
 
-    fn prevent_app_nap(&self, _reason: &str) -> ActivityGuard {
-        // Android has no App Nap. The system limits background work on its own.
-        ActivityGuard::noop()
+    fn set_menus(&self, _menus: Vec<Menu>, _keymap: &Keymap) {
+        // There is no menu bar, so nothing below is ever called back.
     }
+
+    fn set_dock_menu(&self, _menu: Vec<MenuItem>, _keymap: &Keymap) {}
+
+    fn on_app_menu_action(&self, _callback: Box<dyn FnMut(&dyn Action)>) {}
+
+    fn on_will_open_app_menu(&self, _callback: Box<dyn FnMut()>) {}
+
+    fn on_validate_app_menu_command(&self, _callback: Box<dyn FnMut(&dyn Action) -> bool>) {}
+
+    fn thermal_state(&self) -> ThermalState {
+        // Not read from the system yet.
+        ThermalState::Nominal
+    }
+
+    fn on_thermal_state_change(&self, _callback: Box<dyn FnMut()>) {}
 
     fn prevent_idle_sleep(&self, reason: &str) -> Task<Result<ActivityGuard>> {
         Task::ready(Err(anyhow!(
@@ -327,9 +360,7 @@ impl Platform for AndroidPlatform {
         true
     }
 
-    fn read_clipboard(&self, kind: ClipboardKind) -> Option<ClipboardItem> {
-        // Android has only the standard clipboard, so no other kind exists here.
-        let ClipboardKind::Standard = kind;
+    fn read_from_clipboard(&self) -> Option<ClipboardItem> {
         match read_clipboard_text() {
             Ok(text) => text.map(ClipboardItem::new_string),
             Err(error) => {
@@ -339,8 +370,7 @@ impl Platform for AndroidPlatform {
         }
     }
 
-    fn write_clipboard(&self, kind: ClipboardKind, item: ClipboardItem) {
-        let ClipboardKind::Standard = kind;
+    fn write_to_clipboard(&self, item: ClipboardItem) {
         // Only text reaches the system clipboard. An image-only item would
         // otherwise replace the clipboard's text with nothing.
         match item.text() {
@@ -367,6 +397,10 @@ impl Platform for AndroidPlatform {
 
     fn keyboard_layout(&self) -> Box<dyn PlatformKeyboardLayout> {
         Box::new(AndroidKeyboardLayout::new("android-default"))
+    }
+
+    fn keyboard_mapper(&self) -> Rc<dyn PlatformKeyboardMapper> {
+        Rc::new(DummyKeyboardMapper)
     }
 
     fn on_keyboard_layout_change(&self, _callback: Box<dyn FnMut()>) {

@@ -2,6 +2,7 @@
 //! its JNI access, system fonts, task dispatch, displays and the window.
 
 mod application;
+mod back;
 mod dispatcher;
 mod display;
 mod events;
@@ -15,6 +16,8 @@ mod text_input;
 mod window;
 
 pub use application::init;
+pub(super) use back::{ask_to_go_back, handles_back};
+pub use back::on_back;
 
 use std::{
     cell::{Cell, RefCell},

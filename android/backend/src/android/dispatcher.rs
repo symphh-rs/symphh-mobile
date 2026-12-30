@@ -18,7 +18,7 @@ use std::{
 
 use gpui::{
     PlatformDispatcher, Priority, PriorityQueueReceiver, PriorityQueueSender, RunnableVariant,
-    ThreadPriority, profiler,
+    profiler,
 };
 use ndk::looper::{ForeignLooper, ThreadLooper};
 use parking_lot::{Condvar, Mutex};
@@ -191,15 +191,10 @@ impl PlatformDispatcher for AndroidDispatcher {
         self.queue_after(duration, run_task(runnable));
     }
 
-    fn spawn_dedicated_thread(
-        &self,
-        name: String,
-        _priority: ThreadPriority,
-        body: Box<dyn FnOnce() + Send>,
-    ) -> anyhow::Result<()> {
-        // Thread priorities are not applied on Android yet.
-        thread::Builder::new().name(name).spawn(body)?;
-        Ok(())
+    fn spawn_realtime(&self, body: Box<dyn FnOnce() + Send>) {
+        // An app may not ask Android for realtime scheduling, so this is a thread
+        // like any other.
+        thread::spawn(body);
     }
 }
 
