@@ -1,19 +1,22 @@
 //! The Playlists tab: the liked songs, your own playlists, and those your
 //! servers keep.
 
+use std::collections::HashMap;
+
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use symphh_engine::config::Playlist;
 use symphh_engine::library::TrackKey;
+use symphh_engine::sources::subsonic::PlaylistInfo;
 use symphh_engine::words::plural;
 
 use super::lists::{self, length, secs_of};
 use super::{Hub, Page};
 use crate::look::material::{Material as _, Palette};
 use crate::look::parts::{self, SIDE};
-use crate::session::Session;
+use crate::session::{ServerPlaylists, Session};
 
 /// The size and the rounding of the picture in a row.
 const PICTURE: (Pixels, Pixels) = (px(46.), px(9.));
@@ -59,31 +62,51 @@ pub struct Playlists {
 
 /// What the page was made from. Likes and playlists have no number that goes
 /// up with them, so they are compared as they are.
-#[derive(PartialEq)]
 struct Made {
     rev: u64,
     liked: Vec<TrackKey>,
     own: Vec<Playlist>,
-    /// For each server its name, its playlists with how many songs of each
-    /// were fetched, and why they could not be loaded.
-    servers: Vec<(String, Vec<(String, String, usize, Option<usize>)>, Option<String>)>,
+    servers: Vec<Server>,
+}
+
+/// What one server keeps, by the id of its source.
+struct Server {
+    id: String,
+    lists: Vec<PlaylistInfo>,
+    songs: HashMap<String, Vec<TrackKey>>,
+    error: Option<String>,
+}
+
+/// The servers that are on, with what is known of their playlists.
+fn servers(session: &Session) -> impl Iterator<Item = (&str, &ServerPlaylists)> {
+    session.sources_on().filter_map(|source| Some((source.id.as_str(), session.playlists.get(&source.id)?)))
 }
 
 impl Made {
     fn of(session: &Session) -> Self {
-        let servers = session.sources_on().filter_map(|source| {
-            let kept = session.playlists.get(&source.id)?;
-            let lists = kept.lists.iter().map(|list| {
-                (list.id.clone(), list.name.clone(), list.songs, kept.songs.get(&list.id).map(Vec::len))
-            });
-            Some((source.id.clone(), lists.collect(), kept.error.clone()))
-        });
+        let server = |(id, kept): (&str, &ServerPlaylists)| Server {
+            id: id.into(),
+            lists: kept.lists.clone(),
+            songs: kept.songs.clone(),
+            error: kept.error.clone(),
+        };
         Self {
             rev: session.library_rev,
             liked: session.collections.liked.clone(),
             own: session.collections.playlists.clone(),
-            servers: servers.collect(),
+            servers: servers(session).map(server).collect(),
         }
+    }
+
+    /// Whether it would come out the same now.
+    fn still_fits(&self, session: &Session) -> bool {
+        self.rev == session.library_rev
+            && self.liked == session.collections.liked
+            && self.own == session.collections.playlists
+            && servers(session).count() == self.servers.len()
+            && servers(session).zip(&self.servers).all(|((id, kept), was)| {
+                was.id == id && was.lists == kept.lists && was.songs == kept.songs && was.error == kept.error
+            })
     }
 }
 
@@ -107,10 +130,10 @@ impl Playlists {
             return;
         }
         let session = self.hub.session.read(cx);
-        let made = Made::of(session);
-        if self.made.as_ref() == Some(&made) {
+        if self.made.as_ref().is_some_and(|made| made.still_fits(session)) {
             return;
         }
+        let made = Made::of(session);
         let library = &session.library;
         let liked = session.liked();
         self.liked = (liked.len(), secs_of(library, &liked));
@@ -131,23 +154,23 @@ impl Playlists {
                 held,
             });
         }
-        for (source, server_lists, error) in &made.servers {
-            if server_lists.is_empty() && error.is_none() {
+        for server in &made.servers {
+            if server.lists.is_empty() && server.error.is_none() {
                 continue;
             }
-            self.lines.push(Line::Server(session.name_of(source)));
-            if let Some(reason) = error {
+            self.lines.push(Line::Server(session.name_of(&server.id)));
+            if let Some(reason) = &server.error {
                 self.lines.push(Line::Note(format!("Its playlists could not be loaded. {reason}")));
             }
-            for (id, name, songs, _) in server_lists {
-                let held = session.server_playlist(source, id).unwrap_or_default();
+            for list in &server.lists {
+                let held = session.server_playlist(&server.id, &list.id).unwrap_or_default();
                 self.lines.push(Line::List(self.entries.len()));
                 self.entries.push(Entry {
-                    page: Page::ServerPlaylist { source: source.clone(), id: id.clone() },
-                    name: name.clone(),
-                    songs: *songs,
+                    page: Page::ServerPlaylist { source: server.id.clone(), id: list.id.clone() },
+                    name: list.name.clone(),
+                    songs: list.songs,
                     // Of a part of its songs the length would be wrong.
-                    secs: if held.len() == *songs { secs_of(library, &held) } else { 0 },
+                    secs: if held.len() == list.songs { secs_of(library, &held) } else { 0 },
                     // Drawn with one cover, to tell them from your own.
                     faces: held.first().copied().into_iter().collect(),
                     held,
