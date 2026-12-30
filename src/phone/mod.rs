@@ -18,11 +18,23 @@ mod system;
 #[path = "ios.rs"]
 mod system;
 
+/// What the sound goes to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "android"), allow(dead_code, reason = "only Android tells of them"))]
+pub enum Ears {
+    /// The phone's own speaker, or a loudspeaker.
+    #[default]
+    None,
+    Cable,
+    Bluetooth,
+}
+
 /// What the phone asks of the app or tells it.
 ///
 /// The system stops the output at an interruption, and may when what it went
 /// to is gone. On a stopped output nothing is heard, and the engine's `play`
-/// and `seek` wait for ever. So after any of the last four, call
+/// and `seek` wait for ever. So after `InterruptionBegan`,
+/// `InterruptionEnded`, `OutputGone` and `OutputChanged`, call
 /// `prepare_sound` and open the output again before playing or seeking.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code, reason = "only a phone sends them"))]
@@ -46,6 +58,14 @@ pub enum Event {
     /// any more: open the output again. Not sent when the sound merely goes
     /// somewhere else, which the output follows by itself.
     OutputChanged,
+    /// Headphones came or went. Told once at the start too.
+    Headphones(Ears),
+    /// Whether the network is mobile data, or another that is paid for by the
+    /// megabyte. Told once at the start too.
+    Metered(bool),
+    /// The buttons of the notification.
+    Like,
+    Shuffle,
 }
 
 /// The song, for the lock screen.
@@ -64,6 +84,10 @@ pub struct NowPlaying<'a> {
     pub speed: f32,
     /// The picture's file, which need not be there yet.
     pub cover: Option<&'a Path>,
+    /// Whether it is liked. `None`: there is to be no button for it.
+    pub liked: Option<bool>,
+    /// The same for the queue being shuffled.
+    pub shuffled: Option<bool>,
 }
 
 /// Register with the system. Call once, on the main thread, after the app has
@@ -95,6 +119,28 @@ pub fn keep_awake(on: bool) {
 /// Whether the clock and battery over the app are drawn light. Main thread.
 pub fn light_clock(light: bool) {
     system::light_clock(light);
+}
+
+/// Whether it says when the network is paid for by the megabyte.
+pub const CAN_METER: bool = cfg!(not(target_os = "ios"));
+
+/// The name of the headphones that are in or connected, where they have one.
+pub fn headphones() -> Option<String> {
+    system::headphones()
+}
+
+/// Whether files can be picked, for `save_text` and `open_text`.
+pub const CAN_PICK: bool = cfg!(not(target_os = "ios"));
+
+/// Ask where to and write a file there. The answer is whether it was written.
+pub fn save_text(name: &str, text: String) -> oneshot::Receiver<bool> {
+    system::save_text(name, text)
+}
+
+/// Ask for a file and read it. The answer is empty if none was picked, or it
+/// could not be read.
+pub fn open_text() -> oneshot::Receiver<Option<String>> {
+    system::open_text()
 }
 
 /// Whether the app can be drawn larger or smaller than the phone's own scale.

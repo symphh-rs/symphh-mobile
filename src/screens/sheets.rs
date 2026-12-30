@@ -14,7 +14,7 @@ use symphh_engine::library::{Library, Track, TrackKey};
 
 use super::add_server::Field;
 use super::sources::{self, songs};
-use super::{Hub, Page, Sheet};
+use super::{Hub, Page, Sheet, settings};
 use crate::look::material::{Material as _, Palette};
 use crate::look::parts::{self, SIDE};
 use crate::look::typing;
@@ -165,6 +165,14 @@ impl SheetView {
             action("artist", Lucide::MicVocal, "Go to artist", p)
                 .on_click(cx.listener(move |this, _, window, cx| this.open(page.clone(), window, cx)))
         }));
+        // Of the song that is on: when the music is to stop.
+        if session.is_current(track) {
+            rows.push(action("sleep", Lucide::Moon, "Sleep timer", p).on_click(cx.listener(|this, _, window, cx| {
+                if !std::mem::replace(&mut this.done, true) {
+                    settings::away::pick_sleep(&this.hub, window, cx);
+                }
+            })));
+        }
         v_flex().child(head(Some(picture), track.title.clone(), track.artist.clone(), p)).child(rule(p)).children(rows)
     }
 

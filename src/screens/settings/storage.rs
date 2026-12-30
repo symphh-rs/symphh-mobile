@@ -7,6 +7,7 @@ use symphh_engine::config::{STREAMING_BITRATES, StreamingFormat};
 
 use super::Card;
 use crate::look::material::Palette;
+use crate::phone;
 use crate::screens::Sheet;
 use crate::screens::setting::Rows;
 use crate::session::Session;
@@ -27,9 +28,10 @@ pub fn cards(rows: &Rows, session: &Session, p: Palette) -> Vec<Card> {
     let most = settings.song_cache.then_some(settings.song_cache_mb);
     let (sizes, chosen) = rooms(most);
     let hub = rows.hub.clone();
+    let mobile = on_mobile(rows, session, p);
     let copies = settings.streaming_format != StreamingFormat::Original;
-    vec![
-        Card::named("From your servers")
+    let mut cards = vec![
+        Card::named(if phone::CAN_METER { "On Wi-Fi" } else { "From your servers" })
             .line(
                 "Quality format original Opus AAC MP3 streaming transcode",
                 rows.pick("streaming-format", "Quality", formats, &settings.streaming_format, p, |session, format, cx| {
@@ -43,6 +45,7 @@ pub fn cards(rows: &Rows, session: &Session, p: Palette) -> Vec<Card> {
                 })
                 .into_any_element()
             }),
+        mobile,
         Card::named("On this phone")
             .line(
                 "Keep played songs storage cache offline",
@@ -80,7 +83,35 @@ pub fn cards(rows: &Rows, session: &Session, p: Palette) -> Vec<Card> {
                 )
                 .into_any_element()
             }),
-    ]
+    ];
+    // Without what only some phones say, there may be nothing in one.
+    cards.retain(|card| !card.lines.is_empty());
+    cards
+}
+
+/// What they are fetched as on mobile data.
+fn on_mobile(rows: &Rows, session: &Session, p: Palette) -> Card {
+    let own = &session.own;
+    let mut formats = vec![("As on Wi-Fi".into(), None)];
+    formats.extend(FORMATS.iter().map(|&(name, format)| (name.into(), Some(format))));
+    let rates = STREAMING_BITRATES.iter().map(|&rate| (format!("{rate} kbps").into(), rate)).collect();
+    let copies = own.mobile_format.is_some_and(|format| format != StreamingFormat::Original);
+    let card = Card::named("On mobile data");
+    if !phone::CAN_METER {
+        return card;
+    }
+    card.line(
+        "Quality format original Opus AAC MP3 streaming transcode cellular metered",
+        rows.pick("mobile-format", "Quality", formats, &own.mobile_format, p, |session, format, cx| {
+            session.stream_mobile(|own| own.mobile_format = format, cx)
+        }),
+    )
+    .line_if(copies, "Bitrate kbps streaming cellular", || {
+        rows.pick("mobile-bitrate", "Bitrate", rates, &own.mobile_bitrate, p, |session, rate, cx| {
+            session.stream_mobile(|own| own.mobile_bitrate = rate, cx)
+        })
+        .into_any_element()
+    })
 }
 
 /// The sizes to choose from, with what is set now among them, and its place.

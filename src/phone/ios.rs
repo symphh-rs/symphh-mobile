@@ -185,6 +185,20 @@ pub fn prepare_sound() -> Result<(), String> {
     Ok(())
 }
 
+/// Not looked at yet: `Event::Headphones` is never sent here.
+pub fn headphones() -> Option<String> {
+    None
+}
+
+/// Not offered yet, see `CAN_PICK`.
+pub fn save_text(_: &str, _: String) -> oneshot::Receiver<bool> {
+    oneshot::channel().1
+}
+
+pub fn open_text() -> oneshot::Receiver<Option<String>> {
+    oneshot::channel().1
+}
+
 /// GPUI takes the scale from the screen here.
 pub fn set_scale(_: f32) {}
 

@@ -6,14 +6,15 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui_kit::Context;
 use symphh_engine::audio_info::{self, Converted};
-use symphh_engine::config::{self, Playback, Repeat, Settings, SourceKind};
+use symphh_engine::config::{self, Playback, Repeat, Settings, SourceKind, StreamingFormat};
 use symphh_engine::library::{Locator, Track, TrackKey};
 use symphh_engine::player::Audio;
 use symphh_engine::scrobble::Listening;
-use symphh_engine::sources::{self, Conversion};
+use symphh_engine::sources::{self, Codec, Conversion};
 
 use super::keep::Bookmark;
-use super::{Lyrics, Session, TapPlays, Translation};
+use super::own::Own;
+use super::{Lyrics, Session, Sleep, TapPlays, Translation};
 use crate::deck::Deck;
 use crate::look::material;
 use crate::look::skip::To;
@@ -60,6 +61,16 @@ fn open(track: &Track, fetched: sources::Fetched) -> Opened {
 /// copy of this song was no use earlier in this run.
 fn copy_to_ask(wanted: Option<Conversion>, track: &Track, server: bool, failed: bool) -> Option<Conversion> {
     wanted.filter(|copy| server && !failed && copy.wanted_for(track))
+}
+
+fn conversion(format: StreamingFormat, kbps: u32) -> Option<Conversion> {
+    let codec = match format {
+        StreamingFormat::Original => return None,
+        StreamingFormat::Opus => Codec::Opus,
+        StreamingFormat::Aac => Codec::Aac,
+        StreamingFormat::Mp3 => Codec::Mp3,
+    };
+    Some(Conversion { codec, kbps })
 }
 
 impl Session {
@@ -257,6 +268,7 @@ impl Session {
     pub fn toggle_shuffle(&mut self, cx: &mut Context<Self>) {
         self.shuffle = !self.shuffle;
         self.plan_next(cx);
+        self.publish();
         cx.notify();
     }
 
@@ -278,6 +290,7 @@ impl Session {
         }
         // Asked for by hand now, whatever a call left waiting.
         self.interrupted = false;
+        self.hearing.stopped = false;
         if self.loading {
             self.hold(!on, cx);
             return;
@@ -436,6 +449,7 @@ impl Session {
         self.held = false;
         self.resume_at = None;
         self.interrupted = false;
+        self.hearing.stopped = false;
         self.begin_song(cx);
         self.elapsed = from.unwrap_or(0.);
         let Some(track) = self.current().cloned() else { return };
@@ -564,7 +578,23 @@ impl Session {
     }
 
     fn conversion_for(&self, track: &Track) -> Option<Conversion> {
-        copy_to_ask(self.settings.conversion(), track, self.is_server(track), self.unconvertible.contains(&track.key()))
+        self.conversion_on(self.metered, track)
+    }
+
+    /// What it is asked for as on that kind of network.
+    fn conversion_on(&self, metered: bool, track: &Track) -> Option<Conversion> {
+        let mobile = self.own.mobile_format.filter(|_| metered);
+        let wanted = match mobile {
+            Some(format) => conversion(format, self.own.mobile_bitrate),
+            None => self.settings.conversion(),
+        };
+        copy_to_ask(wanted, track, self.is_server(track), self.unconvertible.contains(&track.key()))
+    }
+
+    /// Whether what was fetched as `asked` will do. Fetched before the network
+    /// was another, it does: it is here, and to fetch it again would cost more.
+    fn will_do(&self, asked: Option<Conversion>, track: &Track) -> bool {
+        asked == self.conversion_on(false, track) || asked == self.conversion_on(true, track)
     }
 
     fn gain_of(&self, track: &Track) -> f32 {
@@ -575,6 +605,7 @@ impl Session {
     pub(super) fn playback_changed(&mut self, before: &Playback, cx: &mut Context<Self>) {
         let now = self.settings.playback.clone();
         if now.effects != before.effects {
+            self.note_tuning();
             self.deck.set_effects(now.effects.clone());
         }
         if now.speed != before.speed {
@@ -601,6 +632,12 @@ impl Session {
         self.plan_next(cx);
     }
 
+    /// The same for mobile data.
+    pub fn stream_mobile(&mut self, change: impl FnOnce(&mut Own), cx: &mut Context<Self>) {
+        self.change_own(change, cx);
+        self.plan_next(cx);
+    }
+
     fn cache_limit(&self) -> Option<u32> {
         self.settings.song_cache.then_some(self.settings.song_cache_mb)
     }
@@ -623,7 +660,7 @@ impl Session {
             _ => self
                 .preloaded
                 .as_ref()
-                .is_some_and(|(key, asked, _)| *key == track.key() && *asked == self.conversion_for(track)),
+                .is_some_and(|(key, asked, _)| *key == track.key() && self.will_do(*asked, track)),
         })
     }
 
@@ -663,8 +700,9 @@ impl Session {
             return;
         }
         let wanted = (track.key(), self.conversion_for(&track));
-        let here = self.preloaded.as_ref().is_some_and(|(key, asked, _)| (key, asked) == (&wanted.0, &wanted.1));
-        if here || self.preloading.as_ref() == Some(&wanted) {
+        let fits = |key: &TrackKey, asked: Option<Conversion>| *key == wanted.0 && self.will_do(asked, &track);
+        let here = self.preloaded.as_ref().is_some_and(|(key, asked, _)| fits(key, *asked));
+        if here || self.preloading.as_ref().is_some_and(|(key, asked)| fits(key, *asked)) {
             return;
         }
         let Some(source) = self.source(&track.source_id).cloned() else { return };
@@ -691,7 +729,7 @@ impl Session {
                 this.preloading = None;
                 let (key, copy): (TrackKey, _) = wanted;
                 match result {
-                    _ if copy != this.conversion_for(&track) => {}
+                    _ if !this.will_do(copy, &track) => {}
                     // The size was a guess from the bitrate; this is the real one.
                     Ok(sources::Fetched { song: sources::Song::Memory(bytes), .. })
                         if this.playing_bytes + bytes.len() > sources::SONG_MEMORY_BUDGET => {}
@@ -727,6 +765,7 @@ impl Session {
 
     pub(super) fn tick(&mut self, cx: &mut Context<Self>) {
         self.follow_sound(cx);
+        self.look_at_clock(cx);
         self.save_queue(cx);
         if self.told.elapsed() >= STILL_PLAYING_EVERY {
             let jellyfin = self.listening.as_ref().filter(|l| matches!(l.track.locator, Locator::Jellyfin(_)));
@@ -765,6 +804,10 @@ impl Session {
             self.tell_paused(true);
             self.publish();
             cx.notify();
+            if self.moves_on() {
+                self.deck.output_stopped();
+                self.set_playing(true, cx);
+            }
             return;
         }
         // The song lined up behind the last one is now the one that sounds.
@@ -781,11 +824,20 @@ impl Session {
                 // Its source may have been switched off once it was lined up.
                 self.drop_hidden_songs(cx);
             }
+            if self.sleep == Sleep::AfterSong {
+                // It was lined up before there was a timer.
+                self.sleep = Sleep::Never;
+                self.set_playing(false, cx);
+            }
             return;
         }
         if said.finished {
             self.song_ended();
-            self.move_on(cx);
+            if self.sleep == Sleep::AfterSong {
+                self.rest_at_next(cx);
+            } else {
+                self.move_on(cx);
+            }
             return;
         }
         let position = said.position();
@@ -796,7 +848,8 @@ impl Session {
         }
 
         let secs = self.length();
-        let Some(next) = self.next_up.filter(|_| secs > 0.) else { return };
+        // Nothing is to follow a song that the music ends with.
+        let Some(next) = self.next_up.filter(|_| secs > 0. && self.sleep != Sleep::AfterSong) else { return };
         let playback = &self.settings.playback;
         let left = (secs - self.elapsed) / playback.speed.max(0.25);
         let crossfade = playback.crossfade;
@@ -837,6 +890,17 @@ impl Session {
         self.tell_paused(true);
         self.publish();
         cx.notify();
+    }
+
+    /// The song has ended, and the music with it. The next is there for when
+    /// it is to go on.
+    fn rest_at_next(&mut self, cx: &mut Context<Self>) {
+        self.sleep = Sleep::Never;
+        self.at = self.next_up.take().or_else(|| self.follower(true)).unwrap_or(0);
+        self.stop();
+        self.resume_at = None;
+        self.begin_song(cx);
+        self.publish();
     }
 
     /// The song has ended: go to the one planned, or rest at the queue's end.
@@ -968,7 +1032,9 @@ impl Session {
             going: self.is_going(),
             playing: self.playing,
             speed: self.settings.playback.speed,
-            cover: track.cover.as_deref().filter(|cover| cover.exists()),
+            cover: track.cover.as_deref().filter(|cover| self.own.notice_cover && cover.exists()),
+            liked: self.own.notice_like.then(|| self.is_liked(&track.key())),
+            shuffled: self.own.notice_shuffle.then_some(self.shuffle),
         }));
     }
 

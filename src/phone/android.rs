@@ -14,17 +14,30 @@ use std::{
 use futures::channel::{mpsc::UnboundedSender, oneshot};
 use jni::{
     Env, EnvUnowned, JavaVM, NativeMethod, jni_sig, jni_str,
-    objects::{JClass, JObject, JValue},
+    objects::{JClass, JObject, JString, JValue},
     refs::Global,
 };
 
-use super::{Event, NowPlaying};
+use super::{Ears, Event, NowPlaying};
 
 const PHONE: &str = "io.github.symphhrs.symphh.Phone";
 
 static EVENTS: OnceLock<UnboundedSender<Event>> = OnceLock::new();
 /// Who waits to hear whether the app may read the phone's music.
 static ASKED: Mutex<Option<oneshot::Sender<bool>>> = Mutex::new(None);
+/// Who waits for a file to be picked.
+static PICKING: Mutex<Option<Picking>> = Mutex::new(None);
+
+enum Picking {
+    Save(oneshot::Sender<bool>),
+    Open(oneshot::Sender<Option<String>>),
+}
+
+/// What `Phone.show` takes for its buttons.
+const CAN_LIKE: i32 = 1;
+const LIKED: i32 = 2;
+const CAN_SHUFFLE: i32 = 4;
+const SHUFFLED: i32 = 8;
 
 /// Run `call` with the class `Phone`, on any thread.
 fn phone<T>(call: impl FnOnce(&mut Env<'_>, &JClass<'_>) -> jni::errors::Result<T>) -> Result<T, String> {
@@ -94,6 +107,23 @@ extern "system" fn event(_: EnvUnowned<'_>, _: JClass<'_>, what: i32, value: f32
             }
             return;
         }
+        10 => Event::Like,
+        11 => Event::Shuffle,
+        12 => Event::Headphones(match value as i32 {
+            1 => Ears::Cable,
+            2 => Ears::Bluetooth,
+            _ => Ears::None,
+        }),
+        13 => Event::Metered(value > 0.),
+        14 => {
+            // Nobody hears it only where the app has let go of the other end.
+            match PICKING.lock().unwrap_or_else(PoisonError::into_inner).take() {
+                Some(Picking::Save(done)) => drop(done.send(value > 0.)),
+                Some(Picking::Open(done)) => drop(done.send(text_of("takeText").filter(|_| value > 0.))),
+                None => {}
+            }
+            return;
+        }
         _ => return,
     };
     log::info!("the phone: {event:?}");
@@ -105,9 +135,55 @@ extern "system" fn event(_: EnvUnowned<'_>, _: JClass<'_>, what: i32, value: f32
 
 pub fn start(events: UnboundedSender<Event>) {
     let _ = EVENTS.set(events);
-    if let Err(error) = phone(|_, _| Ok(())) {
+    let listens = phone(|env, class| env.call_static_method(class, jni_str!("listen"), jni_sig!("()V"), &[])?.v());
+    if let Err(error) = listens {
         log::error!("the app's Java side can't be reached: {error}");
     }
+}
+
+/// What a method of `Phone` that takes nothing and returns a string says.
+fn text_of(method: &'static str) -> Option<String> {
+    let text = phone(|env, class| {
+        let text = env.call_static_method(class, jni::strings::JNIString::from(method), jni_sig!("()Ljava/lang/String;"), &[])?.l()?;
+        if text.is_null() {
+            return Ok(None);
+        }
+        let text = env.cast_local::<JString>(text)?;
+        text.try_to_string(env).map(Some)
+    });
+    text.unwrap_or_else(|error| {
+        log::warn!("no answer from {method}: {error}");
+        None
+    })
+}
+
+pub fn headphones() -> Option<String> {
+    text_of("headphones")
+}
+
+/// One asked for before this one hears that it came to nothing.
+fn pick(picking: Picking) {
+    *PICKING.lock().unwrap_or_else(PoisonError::into_inner) = Some(picking);
+}
+
+pub fn save_text(name: &str, text: String) -> oneshot::Receiver<bool> {
+    let (done, answer) = oneshot::channel();
+    pick(Picking::Save(done));
+    tell("save a file", |env, class| {
+        let (name, text) = (env.new_string(name)?, env.new_string(text)?);
+        let words = [JValue::Object(&name), JValue::Object(&text)];
+        env.call_static_method(class, jni_str!("saveText"), jni_sig!("(Ljava/lang/String;Ljava/lang/String;)V"), &words)?.v()
+    });
+    answer
+}
+
+pub fn open_text() -> oneshot::Receiver<Option<String>> {
+    let (done, answer) = oneshot::channel();
+    pick(Picking::Open(done));
+    tell("open a file", |env, class| {
+        env.call_static_method(class, jni_str!("openText"), jni_sig!("()V"), &[])?.v()
+    });
+    answer
 }
 
 pub fn prepare_sound() -> Result<(), String> {
@@ -180,6 +256,13 @@ struct About {
     playing: bool,
     speed: f32,
     cover: Option<PathBuf>,
+    buttons: i32,
+}
+
+/// The buttons there are, and whether each is on.
+fn buttons(now: &NowPlaying) -> i32 {
+    let bits = |state: Option<bool>, there: i32, on: i32| state.map_or(0, |is| there | if is { on } else { 0 });
+    bits(now.liked, CAN_LIKE, LIKED) | bits(now.shuffled, CAN_SHUFFLE, SHUFFLED)
 }
 
 impl Told {
@@ -208,6 +291,7 @@ pub fn show(now: Option<NowPlaying>) {
             playing: now.playing,
             speed: now.speed,
             cover: now.cover.map(Path::to_path_buf),
+            buttons: buttons(&now),
         };
         let known = |told: &Told| told.about == about && (told.position() - now.position).abs() < DRIFT;
         if shown.as_ref().is_some_and(known) {
@@ -222,7 +306,7 @@ pub fn show(now: Option<NowPlaying>) {
             env.call_static_method(
                 class,
                 jni_str!("show"),
-                jni_sig!("(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JJZZFLjava/lang/String;)V"),
+                jni_sig!("(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JJZZFLjava/lang/String;I)V"),
                 &[
                     JValue::Object(&title),
                     JValue::Object(&artist),
@@ -233,6 +317,7 @@ pub fn show(now: Option<NowPlaying>) {
                     JValue::Bool(now.playing),
                     JValue::Float(now.speed),
                     JValue::Object(&cover),
+                    JValue::Int(about.buttons),
                 ],
             )?
             .v()

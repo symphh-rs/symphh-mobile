@@ -15,7 +15,8 @@ use crate::look::material::Palette;
 use crate::look::parts;
 use crate::look::slider::Scale;
 use crate::screens::Sheet;
-use crate::screens::setting::Rows;
+use crate::phone;
+use crate::screens::setting::{Rows, row};
 use crate::session::{Curve, Session};
 
 const PREAMP: Scale = Scale::new(-12., 12., 0.5);
@@ -55,6 +56,16 @@ pub fn cards(rows: &Rows, session: &Session, p: Palette) -> Vec<Card> {
                     session.change_settings(|settings| settings.playback.effects.eq_on = on, cx)
                 }),
             )
+            .line_if(phone::CAN_METER, "Remember for these headphones each per device", || {
+                let about = SharedString::from(session.ears());
+                let state = parts::toggle(session.own.per_ears, p).into_any_element();
+                let on = !session.own.per_ears;
+                row("One for each pair of headphones", Some(about), Some(state), p)
+                    .id("per-ears")
+                    .active(|row| row.opacity(0.7))
+                    .on_click(rows.tapped(move |session, cx| session.tune_each(on, cx)))
+                    .into_any_element()
+            })
             .line("Equaliser bands bass treble hertz", bars.pt(px(4.)).pb(px(2.))),
         Card::named("Curves")
             .line("Presets flat bass boost cut treble vocal rock pop jazz classical electronic", draw_curves(rows, session, p))

@@ -563,6 +563,8 @@ impl Session {
             None => self.collections.liked.push(key),
         }
         self.save_collections(cx);
+        // The lock screen has a heart too.
+        self.publish();
     }
 
     fn save_collections(&mut self, cx: &mut Context<Self>) {

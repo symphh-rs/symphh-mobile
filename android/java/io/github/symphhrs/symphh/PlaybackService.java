@@ -18,6 +18,7 @@ import android.media.MediaMetadata;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.IBinder;
 import android.os.PowerManager;
 import android.util.Log;
@@ -169,15 +170,18 @@ public final class PlaybackService extends Service {
             coverIsNew = false;
         }
         told = now;
-        session.setPlaybackState(new PlaybackState.Builder()
+        PlaybackState.Builder state = new PlaybackState.Builder()
                 .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE
                         | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_SKIP_TO_NEXT
                         | PlaybackState.ACTION_SKIP_TO_PREVIOUS | PlaybackState.ACTION_SEEK_TO
                         | PlaybackState.ACTION_STOP)
                 .setState(now.playing ? PlaybackState.STATE_PLAYING
                                 : now.going ? PlaybackState.STATE_BUFFERING : PlaybackState.STATE_PAUSED,
-                        now.positionMs, now.playing ? now.speed : 0, now.at)
-                .build());
+                        now.positionMs, now.playing ? now.speed : 0, now.at);
+        // From Android 13 on the notification has its buttons from here too.
+        if (now.has(Phone.CAN_LIKE)) state.addCustomAction("like", likes(now), heart(now));
+        if (now.has(Phone.CAN_SHUFFLE)) state.addCustomAction("shuffle", shuffles(now), arrows(now));
+        session.setPlaybackState(state.build());
         session.setActive(true);
 
         Phone.MAIN.removeCallbacks(sleep);
@@ -237,8 +241,26 @@ public final class PlaybackService extends Service {
                 .setStyle(new Notification.MediaStyle()
                         .setMediaSession(session.getSessionToken())
                         .setShowActionsInCompactView(0, 1, 2));
+        if (now.has(Phone.CAN_LIKE)) builder.addAction(button(heart(now), likes(now), "like"));
+        if (now.has(Phone.CAN_SHUFFLE)) builder.addAction(button(arrows(now), shuffles(now), "shuffle"));
         if (cover != null) builder.setLargeIcon(cover);
         return builder.build();
+    }
+
+    private static String likes(Phone.Song now) {
+        return now.has(Phone.LIKED) ? "Unlike" : "Like";
+    }
+
+    private static int heart(Phone.Song now) {
+        return now.has(Phone.LIKED) ? R.drawable.liked : R.drawable.like;
+    }
+
+    private static String shuffles(Phone.Song now) {
+        return now.has(Phone.SHUFFLED) ? "Play in order" : "Shuffle";
+    }
+
+    private static int arrows(Phone.Song now) {
+        return now.has(Phone.SHUFFLED) ? R.drawable.shuffled : R.drawable.shuffle;
     }
 
     private Notification.Action button(int icon, String name, String action) {
@@ -311,6 +333,12 @@ public final class PlaybackService extends Service {
             case "previous":
                 Phone.tell(Phone.PREVIOUS, 0);
                 break;
+            case "like":
+                Phone.tell(Phone.LIKE, 0);
+                break;
+            case "shuffle":
+                Phone.tell(Phone.SHUFFLE, 0);
+                break;
             default:
                 break;
         }
@@ -336,6 +364,10 @@ public final class PlaybackService extends Service {
 
         @Override public void onSkipToPrevious() {
             Phone.tell(Phone.PREVIOUS, 0);
+        }
+
+        @Override public void onCustomAction(String action, Bundle extras) {
+            press(action);
         }
 
         @Override public void onSeekTo(long positionMs) {

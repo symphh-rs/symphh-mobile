@@ -3,7 +3,9 @@
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
+use symphh_engine::config::StreamingFormat;
 
+use super::away::Tuned;
 use super::keep;
 use crate::place::Place;
 
@@ -107,6 +109,9 @@ pub struct Own {
     pub visual_awake: bool,
 
     pub curves: Vec<Curve>,
+    /// Each pair of headphones has an equaliser of its own.
+    pub per_ears: bool,
+    pub tuned: Vec<Tuned>,
 
     pub mini_buttons: MiniButtons,
     /// The small player goes to another song when it is swiped sideways, and
@@ -137,6 +142,23 @@ pub struct Own {
     pub lyrics_awake: bool,
     /// Lyrics in another language are translated without being asked for.
     pub lyrics_translate: bool,
+
+    /// What songs from servers are fetched as on mobile data. `None`: as on
+    /// Wi-Fi.
+    pub mobile_format: Option<StreamingFormat>,
+    pub mobile_bitrate: u32,
+
+    /// The music stops when headphones come out, starts again when some go in,
+    /// and starts when any connect by Bluetooth.
+    pub unplug_pauses: bool,
+    pub plug_plays: bool,
+    pub bluetooth_plays: bool,
+    /// What the notification and the lock screen have besides the usual.
+    pub notice_cover: bool,
+    pub notice_like: bool,
+    pub notice_shuffle: bool,
+    /// The sleep timer lets the song play to its end.
+    pub sleep_finishes: bool,
 }
 
 impl Default for Own {
@@ -151,6 +173,8 @@ impl Default for Own {
             visual_hides_after: 5,
             visual_awake: true,
             curves: Vec::new(),
+            per_ears: false,
+            tuned: Vec::new(),
             mini_buttons: MiniButtons::PlayNext,
             mini_swipe: true,
             cover_swipe: true,
@@ -168,6 +192,15 @@ impl Default for Own {
             lyrics_tap: true,
             lyrics_awake: true,
             lyrics_translate: false,
+            mobile_format: None,
+            mobile_bitrate: 128,
+            unplug_pauses: true,
+            plug_plays: false,
+            bluetooth_plays: false,
+            notice_cover: true,
+            notice_like: true,
+            notice_shuffle: false,
+            sleep_finishes: true,
         }
     }
 }

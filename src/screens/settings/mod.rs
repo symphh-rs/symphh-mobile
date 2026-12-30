@@ -5,6 +5,8 @@
 //! can be set right there.
 
 mod about;
+pub mod away;
+mod backup;
 mod equaliser;
 mod library;
 mod look;
@@ -26,6 +28,7 @@ use super::{Hub, Page, visual_sheet};
 use crate::look::material::{Material as _, Palette};
 use crate::look::parts;
 use crate::look::typing;
+use crate::phone;
 use crate::session::Session;
 
 /// What the settings are sorted into.
@@ -42,6 +45,9 @@ pub enum Group {
     Lyrics,
     Library,
     Storage,
+    /// Headphones, the lock screen, the sleep timer.
+    Away,
+    Backup,
     About,
 }
 
@@ -56,11 +62,12 @@ impl Group {
             Group::Lyrics,
             Group::Library,
             Group::Storage,
+            Group::Away,
         ],
-        &[Group::About],
+        &[Group::Backup, Group::About],
     ];
     /// All, in the order the search goes through them.
-    const ALL: [Group; 10] = [
+    const ALL: [Group; 12] = [
         Group::Sound,
         Group::Equaliser,
         Group::Player,
@@ -70,8 +77,15 @@ impl Group {
         Group::Lyrics,
         Group::Library,
         Group::Storage,
+        Group::Away,
+        Group::Backup,
         Group::About,
     ];
+
+    /// Whether this phone can do anything of what is in it.
+    fn is_shown(self) -> bool {
+        self != Group::Backup || phone::CAN_PICK
+    }
 
     pub fn name(self) -> &'static str {
         match self {
@@ -84,6 +98,8 @@ impl Group {
             Group::Lyrics => "Lyrics",
             Group::Library => "Library",
             Group::Storage => "Streaming and storage",
+            Group::Away => "Headphones and lock screen",
+            Group::Backup => "Backup",
             Group::About => "About",
         }
     }
@@ -99,6 +115,8 @@ impl Group {
             Group::Lyrics => "Size, furigana, reading, dictionary",
             Group::Library => "Sources, scrobbling, missing covers",
             Group::Storage => "Quality from servers, kept songs",
+            Group::Away => "Plugging in, notification, sleep timer",
+            Group::Backup => "Save your settings, and bring them back",
             Group::About => concat!("Version ", env!("CARGO_PKG_VERSION"), ", licence, source code"),
         }
     }
@@ -112,6 +130,8 @@ impl Group {
             Group::Lyrics => Lucide::TextQuote,
             Group::Library => Lucide::Library,
             Group::Storage => Lucide::CloudDownload,
+            Group::Away => Lucide::Headphones,
+            Group::Backup => Lucide::ArchiveRestore,
             Group::About => Lucide::Info,
         }
     }
@@ -127,6 +147,8 @@ impl Group {
             Group::Lyrics => lyrics::cards(rows, session, p),
             Group::Library => library::cards(rows, session, p),
             Group::Storage => storage::cards(rows, session, p),
+            Group::Away => away::cards(rows, session, p),
+            Group::Backup => backup::cards(rows, p),
             Group::About => about::cards(rows, p),
         }
     }
@@ -320,7 +342,7 @@ impl SettingsPage {
                 )
                 .child(parts::icon(Lucide::ChevronRight, 20., p.on_surface_variant))
         };
-        Group::FIRST.iter().map(|groups| parts::card(p).py(px(6.)).children(groups.iter().map(group)).into_any_element()).collect()
+        Group::FIRST.iter().map(|groups| parts::card(p).py(px(6.)).children(groups.iter().filter(|group| group.is_shown()).map(group)).into_any_element()).collect()
     }
 
     /// The rows that what is typed finds, under the names of their groups.

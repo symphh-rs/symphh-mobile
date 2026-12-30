@@ -8,6 +8,8 @@
 //!
 //! The rules are the desktop app's. Where a phone differs, it says so.
 
+pub mod away;
+mod backup;
 mod forms;
 mod keep;
 pub mod own;
@@ -15,6 +17,7 @@ mod play;
 mod shelf;
 mod words;
 
+pub use away::Sleep;
 pub use own::{AlbumsAs, Curve, MiniButtons, OpensOn, TapPlays, Tab, Twice};
 
 use std::collections::{HashMap, HashSet};
@@ -203,6 +206,10 @@ pub struct Session {
     told: Instant,
     /// Another app or a call took the sound, and it was playing.
     interrupted: bool,
+    hearing: away::Hearing,
+    sleep: Sleep,
+    /// The network is mobile data, or another that is paid for by the megabyte.
+    metered: bool,
     /// Paused while the song was still being fetched: it is not to start when
     /// it comes.
     held: bool,
@@ -308,6 +315,9 @@ impl Session {
             reporter: Reporter::start(),
             told: Instant::now(),
             interrupted: false,
+            hearing: Default::default(),
+            sleep: Sleep::Never,
+            metered: false,
             held: false,
             on_its_own: false,
             failed: 0,
@@ -411,6 +421,8 @@ impl Session {
     pub fn try_own(&mut self, change: impl FnOnce(&mut own::Own), cx: &mut Context<Self>) {
         change(&mut self.own);
         parts::set_rows(self.own.compact, self.own.row_covers);
+        // Its buttons and its picture are among them.
+        self.publish();
         cx.notify();
     }
 
@@ -525,11 +537,25 @@ impl Session {
                     self.set_playing(true, cx);
                 }
             }
-            Event::OutputGone | Event::OutputChanged => {
+            Event::OutputGone => self.ears_went(cx),
+            Event::OutputChanged => {
                 self.interrupted = false;
                 self.halt(cx);
                 self.deck.output_stopped();
             }
+            Event::Headphones(ears) => self.ears_are(ears, cx),
+            Event::Metered(on) => {
+                self.metered = on;
+                // What is here or on its way in the other quality will do.
+                self.plan_next(cx);
+                cx.notify();
+            }
+            Event::Like => {
+                if let Some(key) = self.current().map(Track::key) {
+                    self.toggle_like(key, cx);
+                }
+            }
+            Event::Shuffle => self.toggle_shuffle(cx),
         }
     }
 
