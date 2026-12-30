@@ -63,7 +63,7 @@ impl Sources {
 }
 
 impl Render for Sources {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.m3();
         let session = self.hub.session.read(cx);
         let rows: Vec<_> = session.sources.iter().enumerate().map(|(n, source)| self.draw_source(n, source, p, cx)).collect();
@@ -86,7 +86,7 @@ impl Render for Sources {
                 .min_h_0()
                 .overflow_y_scroll()
                 .pt(px(8.))
-                .pb(px(24.))
+                .pb(px(24.) + self.hub.room_for_player(window, cx))
                 .children(rows)
                 .child(
                     h_flex()

@@ -267,7 +267,7 @@ impl Render for AddServer {
                 .track_scroll(&self.scroll)
                 .px(SIDE)
                 .pt(px(8.))
-                .pb(px(16.))
+                .pb(px(16.) + self.hub.room_for_player(window, cx))
                 .children(parts_of_it),
         )
     }

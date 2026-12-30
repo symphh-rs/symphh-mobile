@@ -212,14 +212,14 @@ impl SettingsPage {
 }
 
 impl Render for SettingsPage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.m3();
         let session = self.hub.session.read(cx);
         v_flex().size_full().child(parts::page_bar(&self.hub, Some("Settings".into()), None, cx)).child(
             div().id("settings").flex_1().min_h_0().overflow_y_scroll().child(
                 v_flex()
                     .pt(px(6.))
-                    .pb(px(16.))
+                    .pb(px(16.) + self.hub.room_for_player(window, cx))
                     .gap(px(10.))
                     .child(self.draw_look(&session.settings, p))
                     .child(self.draw_lyrics(session, p))
