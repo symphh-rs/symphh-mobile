@@ -42,8 +42,11 @@ jobs:
       - name: Build
         run: cargo build --locked
 
-  ipa:
-    name: Build the IPA
+  # One Mac for everything: they are scarce, and a job that waits too long
+  # for one is cancelled. The simulator comes first, so that an app that goes
+  # down at launch is found out before anybody installs it.
+  iphone:
+    name: Build for iPhone and try it in a simulator
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v5
@@ -53,49 +56,19 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-ios
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Build and put the app together
-        run: ios/bundle.sh aarch64-apple-ios
-
-      - name: Say what is in it
-        run: |
-          file dist/sympHH.app/symphh
-          ls -la dist/sympHH.app
-          plutil -p dist/sympHH.app/Info.plist | head -40
-
-      - name: Keep the IPA
-        uses: actions/upload-artifact@v7
-        with:
-          name: sympHH-unsigned-ipa
-          path: dist/sympHH-unsigned.ipa
-          if-no-files-found: error
-
-  simulator:
-    name: Start it in a simulator
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-ios-sim
-
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Build and put the app together
+      - name: Build for the simulator
         run: ios/bundle.sh aarch64-apple-ios-sim
 
       # The first iPhone the machine has. The app is told to press Play by
-      # itself, since nobody is there to; the picture and the app's own log
+      # itself, since nobody is there to; the pictures and the app's own log
       # then show whether it drew and whether the sound output opened. A
       # simulator on a machine with no speakers proves little about sound,
-      # but a crash on the way there would show.
-      - name: Start it and take a picture
+      # but an app that goes down on the way there fails this step.
+      - name: Start it and take pictures
         run: |
           mkdir -p seen
           device="$(xcrun simctl list devices available --json | python3 -c '
@@ -122,8 +95,18 @@ jobs:
           cp "$container/Documents/symphh.log" seen/symphh.log || echo "the app wrote no log" > seen/symphh.log
           echo "----- the app's log -----"
           cat seen/symphh.log
-          # Whether it is still running, or went down on the way.
-          xcrun simctl spawn "$device" launchctl list | grep -i symphh || echo "the app is not running any more"
+          if grep -q '^PANIC' seen/symphh.log; then
+            echo "::error::The app panicked in the simulator. Its log is above and among the artifacts."
+            exit 1
+          fi
+          if ! grep -q 'the window is open' seen/symphh.log; then
+            echo "::error::The app never said its window was open."
+            exit 1
+          fi
+          if ! xcrun simctl spawn "$device" launchctl list | grep -qi symphh; then
+            echo "::error::The app is not running any more."
+            exit 1
+          fi
 
       - name: Keep what was seen
         if: always()
@@ -132,21 +115,23 @@ jobs:
           name: simulator
           path: seen/
 
-  # A question the app does not depend on: see trials/kit-on-ios/Cargo.toml.
-  kit:
-    name: Does GPUI Kit compile for an iPhone?
-    runs-on: macos-15
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v5
+      # The phone's build is made even when the simulator's went wrong, so
+      # that there is something to compare with; the job still fails.
+      - name: Build the IPA
+        if: always()
+        run: ios/bundle.sh aarch64-apple-ios
 
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Say what is in it
+        if: always()
+        run: |
+          file dist/sympHH.app/symphh
+          ls -la dist/sympHH.app
+          plutil -p dist/sympHH.app/Info.plist | head -40
+
+      - name: Keep the IPA
+        if: always()
+        uses: actions/upload-artifact@v7
         with:
-          targets: aarch64-apple-ios
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: trials/kit-on-ios
-
-      - name: Compile it
-        run: IPHONEOS_DEPLOYMENT_TARGET=15.0 cargo check --manifest-path trials/kit-on-ios/Cargo.toml --target aarch64-apple-ios
+          name: sympHH-unsigned-ipa
+          path: dist/sympHH-unsigned.ipa
+          if-no-files-found: error

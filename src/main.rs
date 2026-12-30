@@ -40,19 +40,34 @@ fn main() {
         #[cfg(target_os = "ios")]
         gpui_platform_ios::ios::set_status_bar_style(gpui_platform_ios::StatusBarContentStyle::Light);
 
-        // GPUI Kit's parts need setting up once, and its theme told to be dark.
-        gpui_kit::init(cx);
-        gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
-
-        // The desktop app's fonts. Without them the system's own is used.
+        // The app brings every font it draws with, and they go in first.
+        //
+        // On an iPhone GPUI cannot use the system's own fonts (it fails to
+        // read them, and says so in the log), and it panics when a font is
+        // asked for that neither exists nor has a stand-in among the names it
+        // falls back to. GPUI Kit asks for a fixed-width font as it starts,
+        // "DejaVu Sans Mono" on anything that is not a Mac or Windows, which
+        // stopped the app at launch. So: the desktop app's Rubik and
+        // Gabarito for the screens, DejaVu Sans Mono for the Kit, and DejaVu
+        // Sans because it is one of the names GPUI falls back to, so that a
+        // font nobody brought ends in a plain letter and not in a panic.
         let fonts = cx.text_system().add_fonts(vec![
             include_bytes!("../assets/fonts/Rubik-Regular.ttf").as_slice().into(),
             include_bytes!("../assets/fonts/Rubik-Medium.ttf").as_slice().into(),
             include_bytes!("../assets/fonts/Gabarito-Medium.ttf").as_slice().into(),
+            include_bytes!("../assets/fonts/DejaVuSans.ttf").as_slice().into(),
+            include_bytes!("../assets/fonts/DejaVuSansMono.ttf").as_slice().into(),
         ]);
         if let Err(error) = fonts {
             log::warn!("the app's fonts could not be loaded: {error:#}");
         }
+
+        // GPUI Kit's parts need setting up once, its theme told to be dark,
+        // and its text set in the app's font, not the system's.
+        gpui_kit::init(cx);
+        gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+        gpui_kit::component::Theme::global_mut(cx).font_family = "Rubik".into();
+        log::info!("GPUI Kit is set up");
 
         let options = window_options(cx);
         // Through the Kit, which puts its own root around the screen: its
