@@ -46,9 +46,15 @@ jobs:
   # for one is cancelled. The simulator comes first, so that an app that goes
   # down at launch is found out before anybody installs it.
   #
-  # It is asked of two kinds of Mac, because GitHub's Apple-silicon ones are
-  # often all taken and its Intel ones are a different lot. Either makes the
-  # same IPA for a phone; they differ only in which simulator they can run.
+  # It is asked of two kinds of Mac. Either makes the same IPA for a phone;
+  # they differ only in which simulator they can run.
+  #
+  # Which Macs to ask for matters. Through December 2026 jobs asking for
+  # `macos-15` (GitHub's older Apple-silicon image) were often never given a
+  # machine and cancelled after a quarter of an hour
+  # (github.com/actions/runner-images/issues/15291), while `macos-26`, the
+  # one `macos-latest` means, was picked up. The Intel Mac is a second lot to
+  # draw from when the first is short.
   iphone:
     name: Build for iPhone and try it in a simulator (${{ matrix.mac }} Mac)
     runs-on: ${{ matrix.runner }}
@@ -57,7 +63,7 @@ jobs:
       matrix:
         include:
           - mac: Apple silicon
-            runner: macos-15
+            runner: macos-26
             simulator: aarch64-apple-ios-sim
           - mac: Intel
             runner: macos-15-intel
