@@ -56,7 +56,7 @@ pub fn cards(rows: &Rows, session: &Session, p: Palette) -> Vec<Card> {
                     session.change_settings(|settings| settings.playback.effects.eq_on = on, cx)
                 }),
             )
-            .line_if(phone::CAN_METER, "Remember for these headphones each per device", || {
+            .line_if(phone::HAS_MORE, "Remember for these headphones each per device", || {
                 let about = SharedString::from(session.ears());
                 let state = parts::toggle(session.own.per_ears, p).into_any_element();
                 let on = !session.own.per_ears;

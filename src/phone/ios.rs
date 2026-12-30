@@ -190,7 +190,7 @@ pub fn headphones() -> Option<String> {
     None
 }
 
-/// Not offered yet, see `CAN_PICK`.
+/// Not offered yet, see `HAS_MORE`.
 pub fn save_text(_: &str, _: String) -> oneshot::Receiver<bool> {
     oneshot::channel().1
 }

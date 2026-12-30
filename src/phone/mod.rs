@@ -121,16 +121,16 @@ pub fn light_clock(light: bool) {
     system::light_clock(light);
 }
 
-/// Whether it says when the network is paid for by the megabyte.
-pub const CAN_METER: bool = cfg!(not(target_os = "ios"));
+/// Whether there is what only Android has so far: word of headphones and of
+/// mobile data, files to pick, buttons of our own on the lock screen. Settings
+/// about them are left out elsewhere, but not on a computer, where the app is
+/// tried out.
+pub const HAS_MORE: bool = cfg!(not(target_os = "ios"));
 
 /// The name of the headphones that are in or connected, where they have one.
 pub fn headphones() -> Option<String> {
     system::headphones()
 }
-
-/// Whether files can be picked, for `save_text` and `open_text`.
-pub const CAN_PICK: bool = cfg!(not(target_os = "ios"));
 
 /// Ask where to and write a file there. The answer is whether it was written.
 pub fn save_text(name: &str, text: String) -> oneshot::Receiver<bool> {

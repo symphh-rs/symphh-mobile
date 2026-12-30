@@ -84,7 +84,7 @@ impl Group {
 
     /// Whether this phone can do anything of what is in it.
     fn is_shown(self) -> bool {
-        self != Group::Backup || phone::CAN_PICK
+        self != Group::Backup || phone::HAS_MORE
     }
 
     pub fn name(self) -> &'static str {

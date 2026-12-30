@@ -6,6 +6,7 @@ use gpui_kit::*;
 
 use super::Card;
 use crate::look::material::Palette;
+use crate::phone;
 use crate::screens::setting::Rows;
 use crate::screens::{Hub, Sheet};
 use crate::session::away::said_sleep;
@@ -16,7 +17,7 @@ const MINUTES: [u64; 6] = [15, 30, 45, 60, 90, 120];
 
 pub fn cards(rows: &Rows, session: &Session, p: Palette) -> Vec<Card> {
     let own = &session.own;
-    let hub = rows.hub.clone();
+    let (hub, more) = (rows.hub.clone(), phone::HAS_MORE);
     let sleep = SharedString::from(said_sleep(session.sleep(), Instant::now()));
     vec![
         Card::named("Headphones")
@@ -26,27 +27,29 @@ pub fn cards(rows: &Rows, session: &Session, p: Palette) -> Vec<Card> {
                     session.change_own(|own| own.unplug_pauses = on, cx)
                 }),
             )
-            .line(
+            .line_if(
+                more,
                 "Play when they go in plug resume",
-                rows.switch(
+                || rows.switch(
                     "plug-plays",
                     "Play when they go back in",
                     Some("Only what stopped when they came out"),
                     own.plug_plays,
                     p,
                     |session, on, cx| session.change_own(|own| own.plug_plays = on, cx),
-                ),
+                ).into_any_element(),
             )
-            .line(
+            .line_if(
+                more,
                 "Play when Bluetooth connects car speaker autoplay",
-                rows.switch(
+                || rows.switch(
                     "bluetooth-plays",
                     "Play when Bluetooth connects",
                     Some("As long as sympHH is open"),
                     own.bluetooth_plays,
                     p,
                     |session, on, cx| session.change_own(|own| own.bluetooth_plays = on, cx),
-                ),
+                ).into_any_element(),
             ),
         Card::named("Notification and lock screen")
             .line(
@@ -55,17 +58,19 @@ pub fn cards(rows: &Rows, session: &Session, p: Palette) -> Vec<Card> {
                     session.change_own(|own| own.notice_cover = on, cx)
                 }),
             )
-            .line(
+            .line_if(
+                more,
                 "Like button heart",
-                rows.switch("notice-like", "Like button", None, own.notice_like, p, |session, on, cx| {
+                || rows.switch("notice-like", "Like button", None, own.notice_like, p, |session, on, cx| {
                     session.change_own(|own| own.notice_like = on, cx)
-                }),
+                }).into_any_element(),
             )
-            .line(
+            .line_if(
+                more,
                 "Shuffle button",
-                rows.switch("notice-shuffle", "Shuffle button", None, own.notice_shuffle, p, |session, on, cx| {
+                || rows.switch("notice-shuffle", "Shuffle button", None, own.notice_shuffle, p, |session, on, cx| {
                     session.change_own(|own| own.notice_shuffle = on, cx)
-                }),
+                }).into_any_element(),
             ),
         Card::named("Sleep timer")
             .line(

@@ -31,7 +31,7 @@ pub fn cards(rows: &Rows, session: &Session, p: Palette) -> Vec<Card> {
     let mobile = on_mobile(rows, session, p);
     let copies = settings.streaming_format != StreamingFormat::Original;
     let mut cards = vec![
-        Card::named(if phone::CAN_METER { "On Wi-Fi" } else { "From your servers" })
+        Card::named(if phone::HAS_MORE { "On Wi-Fi" } else { "From your servers" })
             .line(
                 "Quality format original Opus AAC MP3 streaming transcode",
                 rows.pick("streaming-format", "Quality", formats, &settings.streaming_format, p, |session, format, cx| {
@@ -97,7 +97,7 @@ fn on_mobile(rows: &Rows, session: &Session, p: Palette) -> Card {
     let rates = STREAMING_BITRATES.iter().map(|&rate| (format!("{rate} kbps").into(), rate)).collect();
     let copies = own.mobile_format.is_some_and(|format| format != StreamingFormat::Original);
     let card = Card::named("On mobile data");
-    if !phone::CAN_METER {
+    if !phone::HAS_MORE {
         return card;
     }
     card.line(
