@@ -32,7 +32,8 @@ its owner's direction. Every commit says so in a co-author line.
 
 Every push is built on GitHub: open the newest run under
 [Actions](https://github.com/symphh-rs/symphh-mobile/actions), and take
-`sympHH-unsigned-ipa` from its artifacts. The IPA is not signed. Install it
+`sympHH-unsigned-ipa-…` from its artifacts (there can be two, built on two
+kinds of Mac; they are the same app). The IPA is not signed. Install it
 with a tool that signs with your own Apple ID as it installs (iloader,
 AltStore, SideStore). With a free Apple ID the app has to be signed again
 every seven days.

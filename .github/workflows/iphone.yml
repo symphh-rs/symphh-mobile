@@ -45,9 +45,23 @@ jobs:
   # One Mac for everything: they are scarce, and a job that waits too long
   # for one is cancelled. The simulator comes first, so that an app that goes
   # down at launch is found out before anybody installs it.
+  #
+  # It is asked of two kinds of Mac, because GitHub's Apple-silicon ones are
+  # often all taken and its Intel ones are a different lot. Either makes the
+  # same IPA for a phone; they differ only in which simulator they can run.
   iphone:
-    name: Build for iPhone and try it in a simulator
-    runs-on: macos-15
+    name: Build for iPhone and try it in a simulator (${{ matrix.mac }} Mac)
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mac: Apple silicon
+            runner: macos-15
+            simulator: aarch64-apple-ios-sim
+          - mac: Intel
+            runner: macos-15-intel
+            simulator: x86_64-apple-ios
     steps:
       - uses: actions/checkout@v5
         with:
@@ -56,12 +70,12 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+          targets: aarch64-apple-ios,${{ matrix.simulator }}
 
       - uses: Swatinem/rust-cache@v2
 
       - name: Build for the simulator
-        run: ios/bundle.sh aarch64-apple-ios-sim
+        run: ios/bundle.sh ${{ matrix.simulator }}
 
       # The first iPhone the machine has. The app is told to press Play by
       # itself, since nobody is there to; the pictures and the app's own log
@@ -112,7 +126,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: simulator
+          name: simulator-${{ matrix.runner }}
           path: seen/
 
       # The phone's build is made even when the simulator's went wrong, so
@@ -132,6 +146,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: sympHH-unsigned-ipa
+          name: sympHH-unsigned-ipa-${{ matrix.runner }}
           path: dist/sympHH-unsigned.ipa
           if-no-files-found: error

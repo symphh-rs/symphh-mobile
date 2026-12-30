@@ -5,6 +5,7 @@
 #                                          dist/sympHH-unsigned.ipa
 #   ios/bundle.sh aarch64-apple-ios-sim    the simulator on an Apple-silicon
 #                                          Mac: dist/sympHH.app
+#   ios/bundle.sh x86_64-apple-ios         the simulator on an Intel Mac
 #
 # Needs a Mac with Xcode and the Rust target named. There is no Xcode
 # project: the app is the Rust program, Info.plist and two icon pictures in a
@@ -15,13 +16,13 @@
 
 set -euo pipefail
 
-target="${1:?give the target: aarch64-apple-ios or aarch64-apple-ios-sim}"
+target="${1:?give the target: aarch64-apple-ios, aarch64-apple-ios-sim or x86_64-apple-ios}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 
 case "$target" in
     aarch64-apple-ios) platform=iPhoneOS ;;
-    aarch64-apple-ios-sim) platform=iPhoneSimulator ;;
+    aarch64-apple-ios-sim | x86_64-apple-ios) platform=iPhoneSimulator ;;
     *) echo "unknown target: $target" >&2; exit 2 ;;
 esac
 
