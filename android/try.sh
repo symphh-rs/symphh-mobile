@@ -25,7 +25,7 @@ keep_logs() {
     adb logcat -d > "$seen/logcat.txt" 2>/dev/null || true
     adb exec-out cat "/sdcard/Android/data/$app/files/symphh.log" > "$seen/symphh.log" 2>/dev/null || true
     echo "----- the app's log -----"
-    cat "$seen/symphh.log"
+    cat "$seen/symphh.log" || true
     echo "----- what Android says of it -----"
     grep -E "$app|sympHH|AndroidRuntime|DEBUG +:|RustStdoutStderr" "$seen/logcat.txt" | tail -80 || true
 }
@@ -75,7 +75,12 @@ tap() {
     adb shell input tap "$x" "$y"
 }
 
-"$here/songs.sh" "$seen/songs" && adb shell mkdir -p /sdcard/Music
+"$here/songs.sh" "$seen/songs"
+# A phone that has just started does not take files yet.
+for _ in $(seq 60); do
+    adb shell 'mkdir -p /sdcard/Music && touch /sdcard/Music/.try && rm /sdcard/Music/.try' > /dev/null 2>&1 && break
+    sleep 1
+done
 adb push "$seen"/songs/*.flac /sdcard/Music/ > /dev/null
 rm -r "$seen/songs"
 
