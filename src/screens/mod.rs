@@ -86,6 +86,10 @@ pub enum Sheet {
     },
 }
 
+/// The small player's height, and how far it floats from what is around it.
+const MINI: Pixels = px(60.);
+const MINI_GAP: Pixels = px(8.);
+
 /// What each screen is given: the session, and the way to other screens.
 #[derive(Clone)]
 pub struct Hub {
@@ -115,6 +119,15 @@ impl Hub {
     /// Bring the player up over everything, or put it away.
     pub fn now_playing(&self, open: bool, window: &mut Window, cx: &mut App) {
         self.shell.update(cx, |shell, cx| shell.show_playing(open, window, cx)).ok();
+    }
+
+    /// How much of a page's end the small player floats over. A page that
+    /// scrolls leaves this much free after its last line, and draws on behind
+    /// the player: `list(..).pb(..)`. (A `uniform_list` draws nothing in its
+    /// padding, so it leaves a hole there.)
+    pub fn room_for_player(&self, window: &Window, cx: &App) -> Pixels {
+        let shown = self.session.read(cx).current().is_some() && parts::keyboard(window) == px(0.);
+        if shown { MINI + MINI_GAP * 2. } else { px(0.) }
     }
 
     /// A row for the song at `n` of `list`, which holds places in the
@@ -414,6 +427,7 @@ impl Shell {
             .child(layer(under(pages.len())).left(shift).when(!swiping, |top| top.opacity(1. - coming)))
     }
 
+    /// The small player. It floats over the page, which goes on behind it.
     fn draw_mini(&self, p: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
         let session = self.hub.session.read(cx);
         let track = session.current()?;
@@ -421,17 +435,22 @@ impl Shell {
         let state = if session.is_going() { Lucide::Pause } else { Lucide::Play };
         let words = parts::two_lines(track.title.clone(), track.artist.clone(), p.on_surface, p);
         let picture = parts::cover(track.cover.as_ref(), &track.album, px(44.), px(10.));
+        let shadow = BoxShadow::new(px(0.), px(4.), black().opacity(0.3)).blur_radius(px(16.));
         let mini = h_flex()
             .id("mini")
-            .relative()
-            .mx(px(8.))
-            .mb(px(6.))
-            .h(px(60.))
+            .absolute()
+            .left(MINI_GAP)
+            .right(MINI_GAP)
+            .bottom(MINI_GAP)
+            .h(MINI)
             .px(px(8.))
             .gap(px(11.))
             .rounded(px(18.))
             .overflow_hidden()
             .bg(p.surface_container_highest)
+            .shadow(vec![shadow])
+            // What is behind it gets neither taps nor drags through it.
+            .occlude()
             .on_click(cx.listener(|this, _, window, cx| this.show_playing(true, window, cx)))
             .child(picture)
             .child(words)
@@ -472,6 +491,7 @@ impl Shell {
         Some(mini.into_any_element())
     }
 
+    /// The four tabs along the bottom.
     fn draw_dock(&self, bottom: Pixels, p: Palette, cx: &mut Context<Self>) -> Div {
         let tabs = Tab::ALL.iter().map(|&(tab, name, picture)| {
             let on = self.tab == tab;
@@ -502,11 +522,10 @@ impl Shell {
         v_flex()
             .flex_none()
             .w_full()
-            .pt(px(6.))
+            .pt(px(4.))
             // The line at an iPhone's bottom has room to spare around it.
             .pb((bottom - px(12.)).max(px(6.)))
             .bg(p.surface_container)
-            .children(self.draw_mini(p, cx))
             .child(h_flex().w_full().h(px(58.)).items_start().pt(px(4.)).children(tabs))
     }
 
@@ -648,7 +667,7 @@ impl Render for Shell {
                         .size_full()
                         .pt(insets.top)
                         .when(typing, |page| page.pb(keyboard))
-                        .child(self.draw_pages(size.width))
+                        .child(self.draw_pages(size.width).when(!typing, |pages| pages.children(self.draw_mini(p, cx))))
                         .when(!typing, |page| page.child(self.draw_dock(insets.bottom, p, cx))),
                 )
             })
