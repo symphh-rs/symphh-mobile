@@ -6,6 +6,7 @@ mod album;
 mod artist;
 mod home;
 mod library;
+mod lists;
 mod playing;
 mod playlist;
 mod playlists;

@@ -1,0 +1,412 @@
+//! What the browsing screens share: the lines of facts under a name, albums
+//! in a row and in a grid, people, and the head of a page that is about a
+//! number of songs.
+
+use std::ops::Range;
+use std::rc::Rc;
+
+use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+use symphh_engine::library::{Album, Library, Track, hue_of};
+use symphh_engine::words::plural;
+
+use super::{Hub, Page, Sheet};
+use crate::look::material::{Material as _, Palette, art};
+use crate::look::parts::{self, Lead, SIDE};
+
+/// How wide an album is in a row of them.
+pub const TILE: Pixels = px(132.);
+/// The room between two albums, in a row and in a grid.
+pub const GAP: Pixels = px(12.);
+/// The height of a song's row with its number in place of a cover.
+const NUMBERED: Pixels = px(52.);
+/// The room under the last line of a page.
+pub const END: Pixels = px(14.);
+
+// ---- Words --------------------------------------------------------------
+
+/// Facts on one line, with a dot between them. Empty ones are left out.
+pub fn facts(of: impl IntoIterator<Item = String>) -> String {
+    of.into_iter().filter(|fact| !fact.is_empty()).collect::<Vec<_>>().join(" • ")
+}
+
+/// How long songs take together, to the minute: "7 h 34 min". Empty when no
+/// length is known.
+pub fn length(secs: u32) -> String {
+    if secs == 0 {
+        return String::new();
+    }
+    // Never "0 min" for a few seconds of music.
+    let minutes = ((secs + 30) / 60).max(1);
+    match (minutes / 60, minutes % 60) {
+        (0, minutes) => format!("{minutes} min"),
+        (hours, 0) => format!("{hours} h"),
+        (hours, minutes) => format!("{hours} h {minutes} min"),
+    }
+}
+
+pub fn secs_of(library: &Library, songs: &[usize]) -> u32 {
+    songs.iter().filter_map(|&song| library.tracks.get(song)).map(|track| track.secs).sum()
+}
+
+// ---- Lists --------------------------------------------------------------
+
+/// A list that draws only what can be seen, for a page whose head scrolls
+/// along with its rows.
+pub fn new_list() -> ListState {
+    ListState::new(0, ListAlignment::Top, px(240.))
+}
+
+/// Give a list another number of lines, and leave it scrolled to where it is.
+pub fn resize(list: &ListState, lines: usize) {
+    let now = list.item_count();
+    if lines > now {
+        list.splice(now..now, lines - now);
+    } else {
+        list.splice(lines..now, 0);
+    }
+    list.remeasure_items(0..lines);
+}
+
+/// The tiles of a row that can be seen, with one more on either side, when it
+/// was scrolled so far on a screen this wide.
+fn in_sight(scrolled: f32, width: f32, count: usize) -> Range<usize> {
+    let step = f32::from(TILE + GAP);
+    let from = scrolled - f32::from(SIDE);
+    let first = (from / step).floor().max(1.) as usize - 1;
+    let last = ((from + width) / step).ceil().max(0.) as usize + 1;
+    first.min(count)..last.min(count)
+}
+
+/// Albums in a row that a finger moves sideways. Only those in sight are
+/// drawn: a search can find hundreds. `under` says the second line of each.
+pub fn album_strip(
+    id: &'static str,
+    places: &[usize],
+    scroll: &ScrollHandle,
+    hub: &Hub,
+    under: impl Fn(&Album) -> String,
+    window: &Window,
+    cx: &App,
+) -> AnyElement {
+    let seen = in_sight(-f32::from(scroll.offset().x), f32::from(window.viewport_size().width), places.len());
+    let step = TILE + GAP;
+    let (before, after) = (step * seen.start as f32, step * (places.len() - seen.end) as f32);
+    let library = &hub.session.read(cx).library;
+    let tiles = seen.filter_map(|n| {
+        let (place, album) = (places[n], library.albums.get(places[n])?);
+        Some(album_tile((id, n), album, place, under(album), TILE, hub, cx).mr(GAP))
+    });
+    h_flex()
+        .id(id)
+        .w_full()
+        .items_start()
+        .overflow_x_scroll()
+        // Or a finger moving up the page would move the row sideways.
+        .restrict_scroll_to_axis()
+        .track_scroll(scroll)
+        .child(div().flex_none().w(SIDE + before).h(px(1.)))
+        .children(tiles)
+        .child(div().flex_none().w(after + SIDE - GAP).h(px(1.)))
+        .into_any_element()
+}
+
+/// An album as its cover with two lines under it. A tap opens its page, a
+/// long press its menu.
+pub fn album_tile(
+    id: impl Into<ElementId>,
+    album: &Album,
+    place: usize,
+    under: String,
+    width: Pixels,
+    hub: &Hub,
+    cx: &App,
+) -> Stateful<Div> {
+    let p = cx.m3();
+    let page = Page::Album { artist: album.artist.clone(), title: album.title.clone() };
+    let (open, menu) = (hub.clone(), hub.clone());
+    v_flex()
+        .id(id)
+        .flex_none()
+        .w(width)
+        .active(|style| style.opacity(0.75))
+        .on_click(move |_, window, cx| open.open(page.clone(), window, cx))
+        .on_aux_click(move |_, window, cx| album_menu(&menu, place, window, cx))
+        .child(parts::cover(album.cover.as_ref(), &album.title, width, px(16.)))
+        .child(
+            div()
+                .mt(px(7.))
+                .truncate()
+                .text_size(px(14.))
+                .line_height(relative(1.4))
+                .font_weight(FontWeight::MEDIUM)
+                .child(album.title.clone()),
+        )
+        .child(small(under, p))
+}
+
+/// How high an album is with its two lines.
+pub fn tile_height(width: Pixels) -> Pixels {
+    width + px(7.) + px(14. * 1.4) + px(12.5 * 1.4)
+}
+
+/// The smaller text under a name, on one line.
+pub fn small(text: impl Into<SharedString>, p: Palette) -> Div {
+    div().truncate().text_size(px(12.5)).line_height(relative(1.4)).text_color(p.on_surface_variant).child(text.into())
+}
+
+/// An artist as a row: a round picture, and how much there is of them.
+pub fn artist_row(id: impl Into<ElementId>, place: usize, hub: &Hub, cx: &App) -> AnyElement {
+    let p = cx.m3();
+    let library = &hub.session.read(cx).library;
+    let Some(artist) = library.artists.get(place) else { return div().h(parts::ROW).into_any_element() };
+    let songs = artist.albums.iter().filter_map(|&album| library.albums.get(album)).map(|album| album.tracks.len()).sum();
+    let under = facts([plural(artist.albums.len(), "album"), plural(songs, "track")]);
+    let (open, menu, name) = (hub.clone(), hub.clone(), artist.name.clone());
+    parts::row(id, false, p)
+        .on_click(move |_, window, cx| open.open(Page::Artist(name.clone()), window, cx))
+        .on_aux_click(move |_, window, cx| artist_menu(&menu, place, window, cx))
+        .child(artist_picture(library, place, px(46.)))
+        .child(parts::two_lines(artist.name.clone(), under, p.on_surface, p))
+        .into_any_element()
+}
+
+/// An artist's picture. Most sources have none; then it is a cover of theirs.
+pub fn artist_picture(library: &Library, place: usize, size: Pixels) -> AnyElement {
+    let Some(artist) = library.artists.get(place) else { return div().size(size).into_any_element() };
+    let cover = || artist.albums.iter().rev().find_map(|&album| library.albums.get(album)?.cover.as_ref());
+    parts::cover(artist.picture.as_ref().or_else(cover), &artist.name, size, size / 2.)
+}
+
+/// `Hub::song`, for a song whose second line is not its artist, or whose
+/// number stands before it.
+pub fn song(
+    id: impl Into<ElementId>,
+    list: &Rc<Vec<usize>>,
+    n: usize,
+    lead: impl FnOnce(&Track) -> Option<Lead>,
+    under: impl FnOnce(&Track) -> String,
+    hub: &Hub,
+    cx: &App,
+) -> AnyElement {
+    let session = hub.session.read(cx);
+    let Some((place, track)) = list.get(n).and_then(|&place| Some((place, session.library.tracks.get(place)?))) else {
+        return div().h(parts::ROW).into_any_element();
+    };
+    let lead = lead(track).unwrap_or_else(|| Lead::Cover(session.library.cover_of(place).cloned()));
+    let numbered = matches!(lead, Lead::Number(_));
+    let (player, list, menu) = (hub.clone(), list.clone(), hub.clone());
+    let pressed = Box::new(track.clone());
+    parts::song_row(id, track, lead, under(track), session.is_current(track), cx.m3())
+        .when(numbered, |row| row.h(NUMBERED))
+        .on_click(move |_, _, cx| {
+            player.session.update(cx, |session, cx| {
+                let on = list.get(n).and_then(|&place| session.library.tracks.get(place));
+                if on.is_some_and(|track| session.is_current(track)) {
+                    session.toggle(cx);
+                } else {
+                    session.play(list.to_vec(), n, cx);
+                }
+            });
+        })
+        .on_aux_click(move |_, window, cx| {
+            menu.sheet(Sheet::Song { track: pressed.clone(), queued: None }, window, cx);
+        })
+        .into_any_element()
+}
+
+// ---- Menus --------------------------------------------------------------
+
+/// Bring up what can be done with these songs together.
+pub fn songs_menu(hub: &Hub, title: String, under: String, songs: &[usize], window: &mut Window, cx: &mut App) {
+    let library = &hub.session.read(cx).library;
+    let songs = songs.iter().filter_map(|&song| library.tracks.get(song)).map(Track::key).collect();
+    hub.sheet(Sheet::Songs { title: title.into(), under: under.into(), songs: Rc::new(songs) }, window, cx);
+}
+
+pub fn album_menu(hub: &Hub, place: usize, window: &mut Window, cx: &mut App) {
+    let Some(album) = hub.session.read(cx).library.albums.get(place).cloned() else { return };
+    songs_menu(hub, album.title, album.artist, &album.tracks, window, cx);
+}
+
+pub fn artist_menu(hub: &Hub, place: usize, window: &mut Window, cx: &mut App) {
+    let library = &hub.session.read(cx).library;
+    let Some(artist) = library.artists.get(place) else { return };
+    let songs = symphh_engine::artist::songs(library, &symphh_engine::artist::albums_newest_first(library, artist));
+    let under = facts([plural(artist.albums.len(), "album"), plural(songs.len(), "track")]);
+    songs_menu(hub, artist.name.clone(), under, &songs, window, cx);
+}
+
+// ---- The head of a page -------------------------------------------------
+
+/// The picture at the head of an album's or a playlist's page.
+pub const HEAD_PICTURE: Pixels = px(132.);
+
+/// The picture beside the name and what is said of it.
+pub fn head(picture: AnyElement, words: Div) -> Div {
+    h_flex().w_full().px(SIDE).pt(px(6.)).gap(px(14.)).items_end().child(picture).child(words.flex_1().min_w_0())
+}
+
+/// The name in a head. A long one goes over several lines.
+pub fn head_name(name: impl Into<SharedString>, size: f32) -> Div {
+    parts::headline(name, size).line_height(relative(1.15)).line_clamp(4)
+}
+
+/// Play and Shuffle, for all songs of the page.
+pub fn play_buttons(hub: &Hub, songs: &Rc<Vec<usize>>, p: Palette) -> Div {
+    let (play, all) = (hub.clone(), songs.clone());
+    let (mix, any) = (hub.clone(), songs.clone());
+    h_flex()
+        .w_full()
+        .px(SIDE)
+        .pt(px(14.))
+        .pb(px(8.))
+        .gap(px(10.))
+        .child(parts::pill("play", Some(Lucide::Play), "Play", true, p).on_click(move |_, _, cx| {
+            play.session.update(cx, |session, cx| session.play(all.to_vec(), 0, cx));
+        }))
+        .child(parts::pill("shuffle", Some(Lucide::Shuffle), "Shuffle", false, p).on_click(move |_, _, cx| {
+            mix.session.update(cx, |session, cx| session.play_mixed(any.to_vec(), cx));
+        }))
+}
+
+/// The three dots at the top of a page.
+pub fn more_button(p: Palette, on_click: impl Fn(&mut Window, &mut App) + 'static) -> AnyElement {
+    parts::icon_button("more", Lucide::EllipsisVertical, p.on_surface, p)
+        .on_click(move |_, window, cx| on_click(window, cx))
+        .into_any_element()
+}
+
+// ---- The picture of a playlist ------------------------------------------
+
+/// The songs whose covers make up the picture of a list: the first of each
+/// of its first four albums.
+pub fn faces(library: &Library, songs: &[usize]) -> Vec<usize> {
+    let mut faces: Vec<usize> = Vec::with_capacity(4);
+    for &song in songs {
+        let Some(album) = library.album_of.get(song) else { continue };
+        if faces.iter().all(|&face| library.album_of.get(face) != Some(album)) {
+            faces.push(song);
+            if faces.len() == 4 {
+                break;
+            }
+        }
+    }
+    faces
+}
+
+/// Four covers in one picture. With fewer albums than that it is the first
+/// one's cover, and with none a sign for a list.
+pub fn collage(library: &Library, faces: &[usize], size: Pixels, radius: Pixels, p: Palette) -> AnyElement {
+    let face = |song: usize| Some((library.tracks.get(song)?, library.cover_of(song)));
+    let faces: Vec<_> = faces.iter().filter_map(|&song| face(song)).collect();
+    match faces.as_slice() {
+        [] => sign(Lucide::ListMusic, size, radius, p.surface_container_highest, p.primary),
+        four if four.len() == 4 => {
+            let half = size / 2.;
+            let quarters = four.iter().enumerate().map(|(n, (track, cover))| {
+                // The rounding is each quarter's own: a round frame would not
+                // cut them.
+                let round = move |part: Div| match n {
+                    0 => part.rounded_tl(radius),
+                    1 => part.rounded_tr(radius),
+                    2 => part.rounded_bl(radius),
+                    _ => part.rounded_br(radius),
+                };
+                let hue = hue_of(&track.album);
+                let blank = move || round(art(hue, half, px(0.))).into_any_element();
+                let Some(cover) = cover else { return blank() };
+                let picture = img(cover.to_path_buf()).flex_none().size(half).object_fit(ObjectFit::Cover);
+                match n {
+                    0 => picture.rounded_tl(radius),
+                    1 => picture.rounded_tr(radius),
+                    2 => picture.rounded_bl(radius),
+                    _ => picture.rounded_br(radius),
+                }
+                .with_loading(blank)
+                .with_fallback(blank)
+                .into_any_element()
+            });
+            div().flex().flex_wrap().flex_none().size(size).children(quarters).into_any_element()
+        }
+        [(track, cover), ..] => parts::cover(*cover, &track.album, size, radius),
+    }
+}
+
+/// An icon on a square, where there is no cover.
+pub fn sign(name: Lucide, size: Pixels, radius: Pixels, back: Hsla, front: Hsla) -> AnyElement {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(size)
+        .rounded(radius)
+        .bg(back)
+        .child(parts::icon(name, (f32::from(size) * 0.36).max(22.), front))
+        .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{facts, faces, in_sight, length};
+    use symphh_engine::library::{Library, Locator, Track};
+
+    #[test]
+    fn a_length_reads_as_drawn() {
+        assert_eq!(length(0), "");
+        assert_eq!(length(12), "1 min");
+        assert_eq!(length(41 * 60 + 10), "41 min");
+        assert_eq!(length(3600), "1 h");
+        assert_eq!(length(7 * 3600 + 34 * 60 + 29), "7 h 34 min");
+    }
+
+    #[test]
+    fn what_is_not_known_leaves_no_dot() {
+        assert_eq!(facts(["2026".into(), "6 songs".into(), "19 min".into()]), "2026 • 6 songs • 19 min");
+        assert_eq!(facts([String::new(), "6 songs".into(), String::new()]), "6 songs");
+    }
+
+    #[test]
+    fn a_row_draws_only_what_is_in_sight() {
+        // Tiles begin at 18 and every 144 after that.
+        assert_eq!(in_sight(0., 414., 500), 0..4);
+        assert_eq!(in_sight(0., 414., 2), 0..2);
+        let middle = in_sight(18. + 144. * 10., 414., 500);
+        assert!(middle.contains(&9) && middle.contains(&13) && middle.len() <= 6, "{middle:?}");
+        // Pulled past either end.
+        assert_eq!(in_sight(-60., 414., 500).start, 0);
+        assert_eq!(in_sight(90_000., 414., 20), 20..20);
+    }
+
+    #[test]
+    fn a_lists_picture_is_made_of_four_albums() {
+        let track = |album: &str, number: u32| Track {
+            source_id: "s".into(),
+            locator: Locator::Subsonic(format!("{album}{number}")),
+            title: format!("{album}{number}"),
+            artist: "x".into(),
+            album: album.into(),
+            album_artist: "x".into(),
+            disc: 1,
+            number,
+            secs: 60,
+            added: 0,
+            cover: None,
+            cover_id: None,
+            bitrate: None,
+            format: None,
+            bit_depth: None,
+            sample_rate: None,
+            gain_track: None,
+            gain_album: None,
+            year: None,
+        };
+        let library = Library::build(["a", "b", "c", "d", "e"].iter().flat_map(|a| [track(a, 1), track(a, 2)]).collect());
+        // Places are by album and number: a1 a2 b1 b2 c1 c2 d1 d2 e1 e2.
+        assert_eq!(faces(&library, &[3, 2, 0, 1, 8, 5, 6]), [3, 0, 8, 5]);
+        assert_eq!(faces(&library, &[3, 2, 99]), [3], "a place that is gone is passed over");
+    }
+}
