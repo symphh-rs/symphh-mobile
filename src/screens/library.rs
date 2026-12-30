@@ -1,6 +1,7 @@
 //! The Library tab: every song, album and artist of the sources that are on.
 
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::{h_flex, v_flex};
@@ -10,7 +11,7 @@ use symphh_engine::library::Library;
 use symphh_engine::words::plural;
 
 use super::lists::{self, GAP};
-use super::{Hub, Sheet};
+use super::{Hub, Sheet, Slide};
 use crate::look::material::{Material as _, Palette};
 use crate::look::parts::{self, SIDE};
 use crate::session::{AlbumSort, TrackSort};
@@ -26,6 +27,41 @@ const TRACK_SORTS: [(TrackSort, &str); 3] =
 const ALBUM_SORTS: [(AlbumSort, &str); 3] =
     [(AlbumSort::Added, "Recently added"), (AlbumSort::Title, "Title"), (AlbumSort::Artist, "Artist")];
 const ARTIST_SORTS: [&str; 2] = ["Name", "Recently added"];
+
+/// How high the heading is: the title, the switcher, and the line that counts.
+const HEAD: Pixels = px(144.);
+
+/// The heading, which moves out of the way of the list. It goes up with the
+/// list, comes back as soon as the list is moved down again, and does not
+/// stop half way.
+struct Heading {
+    /// How much of it is out of sight, 0..=1.
+    gone: Slide,
+    /// Which way the list goes, and how far it went that way.
+    leaving: bool,
+    run: f32,
+    settling: Option<Task<()>>,
+}
+
+impl Heading {
+    fn shown() -> Self {
+        Self { gone: Slide::resting(0.), leaving: false, run: 0., settling: None }
+    }
+
+    /// The list was moved by this many pixels, up being less than 0.
+    fn moved(&mut self, by: f32) {
+        self.run = if self.run * by < 0. { by } else { self.run + by };
+        // A finger trembles a little.
+        if self.run.abs() > 6. {
+            self.leaving = self.run < 0.;
+        }
+        self.gone = Slide::resting((self.gone.at - by / f32::from(HEAD)).clamp(0., 1.));
+    }
+
+    fn settle(&mut self) {
+        self.gone.go(if self.leaving { 1. } else { 0. });
+    }
+}
 
 /// One of the three lists: what is in it, and how far it is scrolled.
 struct Shelf {
@@ -47,11 +83,12 @@ pub struct LibraryTab {
     hub: Hub,
     shown: usize,
     shelves: [Shelf; 3],
+    heading: Heading,
 }
 
 impl LibraryTab {
     pub fn new(hub: Hub, _: &mut Window, _: &mut Context<Self>) -> Self {
-        Self { hub, shown: ALBUMS, shelves: std::array::from_fn(|_| Shelf::new()) }
+        Self { hub, shown: ALBUMS, shelves: std::array::from_fn(|_| Shelf::new()), heading: Heading::shown() }
     }
 
     fn refresh(&mut self, cx: &App) {
@@ -68,7 +105,8 @@ impl LibraryTab {
             _ => artists_by(&session.library, shelf.sort == 1),
         });
         let lines = if self.shown == ALBUMS { shelf.places.len().div_ceil(2) } else { shelf.places.len() };
-        lists::resize(&shelf.scroll, lines);
+        // The first line is the room the heading takes.
+        lists::resize(&shelf.scroll, 1 + lines);
     }
 
     /// The names of the orders of what is shown.
@@ -93,6 +131,7 @@ impl LibraryTab {
                         shelf.sort = sort;
                         // Where it was scrolled to means nothing in another order.
                         shelf.scroll.scroll_to(ListOffset::default());
+                        this.heading = Heading::shown();
                     }
                     cx.notify();
                 })
@@ -111,8 +150,9 @@ impl LibraryTab {
         let this = cx.entity().downgrade();
         v_flex()
             .w_full()
-            .flex_none()
+            .h(HEAD)
             .pt(px(6.))
+            .bg(p.surface)
             .child(
                 h_flex()
                     .w_full()
@@ -132,6 +172,7 @@ impl LibraryTab {
                 move |shown, _, cx| {
                     this.update(cx, |this, cx| {
                         this.shown = shown;
+                        this.heading = Heading::shown();
                         cx.notify();
                     })
                     .ok();
@@ -150,16 +191,34 @@ impl LibraryTab {
             )
     }
 
+    fn scrolled(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let by = f32::from(event.delta.pixel_delta(px(20.)).y);
+        if by == 0. {
+            return;
+        }
+        self.heading.moved(by);
+        self.heading.settling = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(140)).await;
+            this.update(cx, |this, cx| {
+                this.heading.settle();
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
     fn line(&mut self, n: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let Some(n) = n.checked_sub(1) else { return div().h(HEAD).into_any_element() };
         let places = &self.shelves[self.shown].places;
         match self.shown {
-            TRACKS => self.hub.song(("track", n), places, n, None, cx),
+            TRACKS => div().w_full().child(self.hub.song(("track", n), places, n, None, cx)).into_any_element(),
             ALBUMS => {
                 let width = (window.viewport_size().width - SIDE * 2. - GAP) / 2.;
                 draw_pair(&self.hub, places, n, width, cx).into_any_element()
             }
             _ => match places.get(n) {
-                Some(&place) => lists::artist_row(("artist", n), place, &self.hub, cx).into_any_element(),
+                Some(&place) => div().w_full().child(lists::artist_row(("artist", n), place, &self.hub, cx)).into_any_element(),
                 None => div().into_any_element(),
             },
         }
@@ -193,21 +252,67 @@ impl Render for LibraryTab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.refresh(cx);
         let p = cx.m3();
-        let empty = self.shelves[self.shown].places.is_empty();
-        v_flex().size_full().child(self.draw_head(p, cx)).child(div().w_full().flex_1().min_h_0().map(|body| {
-            if empty {
-                body.child(parts::empty(Lucide::Library, "Nothing here yet", "The music of your sources shows here.", p))
-            } else {
-                body.child(lists::draw(&self.shelves[self.shown].scroll, &self.hub, Self::line, window, cx))
-            }
-        }))
+        let shelf = &self.shelves[self.shown];
+        if shelf.places.is_empty() {
+            return v_flex()
+                .size_full()
+                .child(self.draw_head(p, cx))
+                .child(parts::empty(Lucide::Library, "Nothing here yet", "The music of your sources shows here.", p))
+                .into_any_element();
+        }
+        if self.heading.gone.step() {
+            window.request_animation_frame();
+        }
+        // Near its beginning the list still has the heading's room in sight,
+        // and the heading goes no faster than that.
+        let top = shelf.scroll.logical_scroll_top();
+        let room = if top.item_ix > 0 { 1. } else { f32::from(top.offset_in_item) / f32::from(HEAD) };
+        let gone = self.heading.gone.at.min(room);
+        let list = lists::draw(&shelf.scroll, &self.hub, Self::line, window, cx);
+        div()
+            .id("library")
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .on_scroll(cx.listener(Self::scrolled))
+            .child(list)
+            .when(gone < 1., |page| {
+                page.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top(-HEAD * gone)
+                        .w_full()
+                        // Taps stay with it, and the list can be moved by it.
+                        .block_mouse_except_scroll()
+                        .child(self.draw_head(p, cx)),
+                )
+            })
+            .into_any_element()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::artists_by;
+    use super::{Heading, artists_by};
     use symphh_engine::library::{Library, Locator, Track};
+
+    #[test]
+    fn the_heading_leaves_with_the_list_and_comes_back_at_once() {
+        let mut heading = Heading::shown();
+        for _ in 0..5 {
+            heading.moved(-40.);
+        }
+        assert_eq!(heading.gone.at, 1.);
+        // A tremble as the finger lifts does not bring it back,
+        heading.moved(2.);
+        heading.settle();
+        assert_eq!(heading.gone.to, 1.);
+        // and a short move the other way brings back all of it.
+        heading.moved(20.);
+        heading.settle();
+        assert_eq!(heading.gone.to, 0.);
+    }
 
     #[test]
     fn whoever_has_something_new_comes_first() {
