@@ -8,8 +8,9 @@ on:
   push:
   workflow_dispatch:
 
+# A newer push stops the build of an older one.
 concurrency:
-  group: iphone-${{ github.ref }}
+  group: ipa-${{ github.ref }}
   cancel-in-progress: true
 
 env:
