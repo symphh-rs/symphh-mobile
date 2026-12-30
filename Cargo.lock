@@ -5291,6 +5291,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
 
 [[package]]
+name = "opus1"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8371789de09e00d6805166461224f024848c1fd155c6df28da8c19eebcc3650d"
+
+[[package]]
 name = "ordered-float"
 version = "5.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7097,8 +7103,8 @@ dependencies = [
 
 [[package]]
 name = "symphh-engine"
-version = "0.1.0"
-source = "git+https://github.com/symphh-rs/symphh-engine?rev=e985a9b27a0710d9f7faec778176ea7e820b1816#e985a9b27a0710d9f7faec778176ea7e820b1816"
+version = "0.2.0"
+source = "git+https://github.com/symphh-rs/symphh-engine?rev=f5f3b48ba633047349ad9004d0b8f0102d5bb7eb#f5f3b48ba633047349ad9004d0b8f0102d5bb7eb"
 dependencies = [
  "anyhow",
  "dirs 7.0.0",
@@ -7134,12 +7140,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "symphh-opus"
+version = "0.1.0"
+source = "git+https://github.com/symphh-rs/symphh-engine?rev=f5f3b48ba633047349ad9004d0b8f0102d5bb7eb#f5f3b48ba633047349ad9004d0b8f0102d5bb7eb"
+dependencies = [
+ "opus1",
+ "symphonia-core",
+]
+
+[[package]]
 name = "symphonia"
 version = "0.5.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5773a4c030a19d9bfaa090f49746ff35c75dfddfa700df7a5939d5e076a57039"
+source = "git+https://github.com/symphh-rs/symphh-engine?rev=f5f3b48ba633047349ad9004d0b8f0102d5bb7eb#f5f3b48ba633047349ad9004d0b8f0102d5bb7eb"
 dependencies = [
  "lazy_static",
+ "symphh-opus",
  "symphonia-bundle-flac",
  "symphonia-bundle-mp3",
  "symphonia-codec-aac",
@@ -7179,7 +7194,7 @@ dependencies = [
 [[package]]
 name = "symphonia-codec-aac"
 version = "0.5.5"
-source = "git+https://github.com/symphh-rs/symphh-engine?rev=e985a9b27a0710d9f7faec778176ea7e820b1816#e985a9b27a0710d9f7faec778176ea7e820b1816"
+source = "git+https://github.com/symphh-rs/symphh-engine?rev=f5f3b48ba633047349ad9004d0b8f0102d5bb7eb#f5f3b48ba633047349ad9004d0b8f0102d5bb7eb"
 dependencies = [
  "lazy_static",
  "log",

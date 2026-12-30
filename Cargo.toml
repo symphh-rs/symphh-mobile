@@ -21,8 +21,8 @@ gpui = { version = "=0.3.0", default-features = false }
 gpui-kit = "=1.2.0"
 log = "0.4.35"
 # Everything sympHH does without a window. The same commit is named below
-# for the AAC decoder; move both together.
-symphh-engine = { git = "https://github.com/symphh-rs/symphh-engine", rev = "e985a9b27a0710d9f7faec778176ea7e820b1816" }
+# for the two Symphonia crates; move all three together.
+symphh-engine = { git = "https://github.com/symphh-rs/symphh-engine", rev = "f5f3b48ba633047349ad9004d0b8f0102d5bb7eb" }
 
 # On a phone the app brings GPUI's backend for that phone. Shaders are
 # compiled when the app starts, so that building needs no Metal compiler.
@@ -40,6 +40,10 @@ gpui = { version = "=0.3.0", default-features = false, features = ["font-kit", "
 gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit", "wayland", "x11", "runtime_shaders"] }
 
 # The engine plays AAC songs with more than two channels by a changed copy of
-# Symphonia's decoder, and a patch counts only in the package being built.
+# Symphonia's decoder, and Opus by a changed copy of Symphonia's own crate
+# that has a decoder for it on its list. A patch counts only in the package
+# being built, so both are named here as well as in the engine. Without the
+# second, Opus is not played: neither a file nor the copy a server is asked for.
 [patch.crates-io]
-symphonia-codec-aac = { git = "https://github.com/symphh-rs/symphh-engine", rev = "e985a9b27a0710d9f7faec778176ea7e820b1816" }
+symphonia-codec-aac = { git = "https://github.com/symphh-rs/symphh-engine", rev = "f5f3b48ba633047349ad9004d0b8f0102d5bb7eb" }
+symphonia = { git = "https://github.com/symphh-rs/symphh-engine", rev = "f5f3b48ba633047349ad9004d0b8f0102d5bb7eb" }
