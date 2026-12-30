@@ -7,7 +7,6 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use symphh_engine::config::{ColorStyle, Settings, ThemeChoice};
-use symphh_engine::dictionary::Dictionary;
 
 use super::sheets::{self, Held};
 use super::{Hub, Sheet};
