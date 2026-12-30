@@ -173,7 +173,7 @@ pub(super) fn songs(count: usize) -> String {
     let digits = count.to_string();
     let mut said = String::new();
     for (n, digit) in digits.chars().enumerate() {
-        if n > 0 && (digits.len() - n) % 3 == 0 {
+        if n > 0 && (digits.len() - n).is_multiple_of(3) {
             said.push(',');
         }
         said.push(digit);

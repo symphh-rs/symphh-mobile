@@ -532,7 +532,8 @@ impl InputHandler for Typed {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    // By name: all of GPUI would bring its own `test` along.
+    use super::{ADDRESS, NAME, PASSWORD, blamed, full_address, lacking, said_missing};
 
     #[test]
     fn what_is_missing_is_named() {

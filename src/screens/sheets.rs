@@ -688,7 +688,8 @@ fn sample(p: Palette) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    // By name: all of GPUI would bring its own `test` along.
+    use super::{Held, answers, next_place};
     use crate::order;
 
     #[test]

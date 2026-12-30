@@ -310,7 +310,8 @@ fn megabytes(size: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    // By name: all of GPUI would bring its own `test` along.
+    use super::{ROOM, kept, rooms};
 
     #[test]
     fn a_size_from_elsewhere_is_among_those_to_choose_from() {
