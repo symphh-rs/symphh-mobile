@@ -196,7 +196,7 @@ impl Render for LibraryTab {
         let empty = self.shelves[self.shown].places.is_empty();
         v_flex().size_full().child(self.draw_head(p, cx)).child(div().w_full().flex_1().min_h_0().map(|body| {
             if empty {
-                body.child(parts::empty(Lucide::Library, "Nothing here yet", "The songs of your sources show here once they were read.", p))
+                body.child(parts::empty(Lucide::Library, "Nothing here yet", "The music of your sources shows here.", p))
             } else {
                 body.child(self.draw_list(window))
             }
