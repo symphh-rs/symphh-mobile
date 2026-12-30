@@ -145,8 +145,10 @@ adb shell input keyevent KEYCODE_HOME
 sleep 5
 becomes PLAYING || fail "the music stopped behind another app"
 adb shell cmd statusbar expand-notifications
-sleep 2
+sleep 6
 picture 8-notification
+adb shell dumpsys media_session | grep -A12 "package=$app" | grep "mName='Like" > /dev/null ||
+    echo "::warning::Android was given no button to like the song with"
 adb shell cmd statusbar collapse
 adb shell cmd media_session dispatch pause
 becomes PAUSED || fail "pause did not pause"
