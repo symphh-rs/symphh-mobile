@@ -17,6 +17,10 @@ use symphh_engine::player::{Audio, Effects, Player};
 /// How long pausing fades the sound out, and resuming in.
 const FADE: f32 = 0.15;
 
+/// How long nothing has to play before the output is closed. Not at once, so
+/// that seeking about in a paused song does not open and close it each time.
+const REST: Duration = Duration::from_millis(400);
+
 enum Order {
     Play { audio: Audio, gain: f32, blend: f32, at: Option<Duration>, paused: bool },
     LineUp { audio: Audio, gain: f32 },
@@ -42,7 +46,8 @@ pub struct Said {
     done: u64,
     /// Whether there is an output to play on. False until the first song.
     pub open: bool,
-    /// The output went away: nothing is heard until it is opened again.
+    /// The output went away, or was closed in a pause: nothing is heard until
+    /// it is opened again.
     pub lost: bool,
     /// The songs it holds: the playing one, and one lined up behind it.
     pub loaded: usize,
@@ -117,6 +122,8 @@ impl Deck {
             stopped: false,
             lost_since: None,
             seek_to: None,
+            awaits: false,
+            rests: None,
             done: 0,
             said: said.clone(),
             troubles: troubles.clone(),
@@ -162,7 +169,7 @@ impl Deck {
     }
 
     /// Stop, with another song to follow once it has been fetched. The output
-    /// is opened now if it is not open yet: an app that makes no sound is put
+    /// stays open for it, or is opened now: an app that makes no sound is put
     /// to sleep behind a locked screen, and the song would never arrive.
     pub fn wait_for_song(&mut self) {
         self.order(Order::Await);
@@ -262,6 +269,10 @@ struct Runner {
     lost_since: Option<Instant>,
     /// Where in the song to go once it sounds again.
     seek_to: Option<Duration>,
+    /// A song is on its way, so the output stays open.
+    awaits: bool,
+    /// Since when nothing has played on an open output.
+    rests: Option<Instant>,
     done: u64,
     said: Arc<Mutex<Said>>,
     troubles: Arc<Mutex<Vec<String>>>,
@@ -370,9 +381,31 @@ impl Runner {
         }
     }
 
+    /// Close the output once nothing has played for a moment. An open one is
+    /// fed silence, and to an iPhone that is an app that plays: the lock
+    /// screen would go on offering to pause, and the phone would never let
+    /// the app sleep. The next play opens it again, see `ready`.
+    fn rest(&mut self) {
+        let Some(player) = self.player.as_ref().filter(|player| !player.output_lost()) else {
+            self.rests = None;
+            return;
+        };
+        if !self.paused || self.pause_at.is_some() || self.awaits {
+            self.rests = None;
+        } else if self.rests.get_or_insert_with(Instant::now).elapsed() >= REST || self.stopped {
+            match player.close_output() {
+                Ok(()) => log::info!("nothing plays: the output is closed"),
+                Err(err) => log::warn!("closing the output: {err:#}"),
+            }
+            self.rests = None;
+        }
+    }
+
     fn carry_out(&mut self, order: Order) {
+        self.rests = None;
         match order {
             Order::Play { audio, gain, blend, at, paused } => {
+                self.awaits = false;
                 self.pause_at = None;
                 self.paused = true;
                 self.seek_to = None;
@@ -400,6 +433,7 @@ impl Runner {
                 }
             }
             Order::Pause { fade } => {
+                self.awaits = false;
                 let Some(player) = &self.player else { return };
                 if fade && !self.paused && !player.output_lost() {
                     // Dip the level, then pause once it is down.
@@ -432,9 +466,7 @@ impl Runner {
                 if let Some(player) = &self.player {
                     player.stop();
                 }
-                if matches!(order, Order::Await) {
-                    self.ready();
-                }
+                self.awaits = matches!(order, Order::Await) && self.ready();
             }
             // At rest another app may have the sound, and is to keep it.
             Order::Seek(to) if self.paused && self.is_cut_off() => self.seek_to = Some(to),
@@ -488,6 +520,8 @@ impl Runner {
             player.pause();
             self.pause_at = None;
         }
+        self.rest();
+        let Some(player) = &self.player else { return };
         let finished = player.finished();
         let lost = player.output_lost();
         let now = Said {
