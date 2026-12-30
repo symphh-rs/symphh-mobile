@@ -105,7 +105,7 @@ impl Artist {
 }
 
 impl Render for Artist {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.refresh(cx);
         let p = cx.m3();
         let more = self.place.map(|place| {
@@ -113,7 +113,7 @@ impl Render for Artist {
             lists::more_button(p, move |window, cx| lists::artist_menu(&hub, place, window, cx))
         });
         let body = match self.place {
-            Some(_) => list(self.scroll.clone(), cx.processor(Self::line)).size_full().into_any_element(),
+            Some(_) => lists::draw(&self.scroll, &self.hub, Self::line, window, cx),
             None => {
                 let text = format!("No album of your sources is by {}. Search finds songs they are only part of.", self.name);
                 parts::empty(Lucide::MicVocal, "This artist is not here", text, p).into_any_element()

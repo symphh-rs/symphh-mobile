@@ -144,7 +144,7 @@ impl Album {
 }
 
 impl Render for Album {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.refresh(cx);
         let p = cx.m3();
         let more = self.place.map(|place| {
@@ -152,7 +152,7 @@ impl Render for Album {
             lists::more_button(p, move |window, cx| lists::album_menu(&hub, place, window, cx))
         });
         let body = match self.place {
-            Some(_) => list(self.scroll.clone(), cx.processor(Self::line)).size_full().into_any_element(),
+            Some(_) => lists::draw(&self.scroll, &self.hub, Self::line, window, cx),
             None => parts::empty(Lucide::Disc3, "This album is not here", "Its source may be off, or no longer have it.", p)
                 .into_any_element(),
         };

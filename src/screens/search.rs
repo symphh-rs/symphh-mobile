@@ -258,7 +258,7 @@ impl Search {
 }
 
 impl Render for Search {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.m3();
         let rev = self.hub.session.read(cx).library_rev;
         if self.asked.0.is_empty() {
@@ -279,7 +279,7 @@ impl Render for Search {
                         window.blur(cx);
                     }
                 }))
-                .child(list(self.scroll.clone(), cx.processor(Self::line)).size_full())
+                .child(lists::draw(&self.scroll, &self.hub, Self::line, window, cx))
                 .into_any_element()
         } else if self.asked.0.is_empty() {
             parts::quiet("Songs, albums and artists, by any part of their names.", p)

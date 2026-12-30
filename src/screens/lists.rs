@@ -59,6 +59,19 @@ pub fn new_list() -> ListState {
     ListState::new(0, ListAlignment::Top, px(240.))
 }
 
+/// The list of a page, going on behind the small player and ending clear of
+/// it. `line` draws the nth one.
+pub fn draw<V: Render>(
+    list: &ListState,
+    hub: &Hub,
+    line: impl Fn(&mut V, usize, &mut Window, &mut Context<V>) -> AnyElement + 'static,
+    window: &Window,
+    cx: &mut Context<V>,
+) -> AnyElement {
+    let room = hub.room_for_player(window, cx);
+    gpui_kit::list(list.clone(), cx.processor(line)).size_full().pb(room).into_any_element()
+}
+
 /// Give a list another number of lines, and leave it scrolled to where it is.
 pub fn resize(list: &ListState, lines: usize) {
     let now = list.item_count();

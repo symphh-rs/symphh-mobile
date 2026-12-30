@@ -257,8 +257,8 @@ fn time(secs: u32, p: Palette) -> Div {
 }
 
 impl Render for Playlists {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.refresh(cx);
-        v_flex().size_full().child(list(self.scroll.clone(), cx.processor(Self::line)).size_full())
+        v_flex().size_full().child(lists::draw(&self.scroll, &self.hub, Self::line, window, cx))
     }
 }

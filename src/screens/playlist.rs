@@ -147,7 +147,7 @@ fn nothing_text(page: &Page, kept: Option<usize>, loading: bool) -> &'static str
 }
 
 impl Render for Playlist {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.refresh(cx);
         let p = cx.m3();
         let name = name_of(self.hub.session.read(cx), &self.page);
@@ -158,7 +158,7 @@ impl Render for Playlist {
             })
         });
         let body = match name {
-            Some(_) => list(self.scroll.clone(), cx.processor(Self::line)).size_full().into_any_element(),
+            Some(_) => lists::draw(&self.scroll, &self.hub, Self::line, window, cx),
             None => parts::empty(Lucide::ListMusic, "This playlist is not here", "It may have been deleted, or its source is off.", p)
                 .into_any_element(),
         };

@@ -1,6 +1,5 @@
 //! The Library tab: every song, album and artist of the sources that are on.
 
-use std::ops::Range;
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName as Lucide;
@@ -29,14 +28,19 @@ const ALBUM_SORTS: [(AlbumSort, &str); 3] =
 const ARTIST_SORTS: [&str; 2] = ["Name", "Recently added"];
 
 /// One of the three lists: what is in it, and how far it is scrolled.
-#[derive(Default)]
 struct Shelf {
     /// Which of its orders it is in.
     sort: usize,
     /// The state of the library and the order that `places` was made from.
     made: Option<(u64, usize)>,
     places: Rc<Vec<usize>>,
-    scroll: UniformListScrollHandle,
+    scroll: ListState,
+}
+
+impl Shelf {
+    fn new() -> Self {
+        Self { sort: 0, made: None, places: Rc::default(), scroll: lists::new_list() }
+    }
 }
 
 pub struct LibraryTab {
@@ -47,7 +51,7 @@ pub struct LibraryTab {
 
 impl LibraryTab {
     pub fn new(hub: Hub, _: &mut Window, _: &mut Context<Self>) -> Self {
-        Self { hub, shown: ALBUMS, shelves: Default::default() }
+        Self { hub, shown: ALBUMS, shelves: std::array::from_fn(|_| Shelf::new()) }
     }
 
     fn refresh(&mut self, cx: &App) {
@@ -63,6 +67,8 @@ impl LibraryTab {
             ALBUMS => session.albums_by(ALBUM_SORTS[shelf.sort].0),
             _ => artists_by(&session.library, shelf.sort == 1),
         });
+        let lines = if self.shown == ALBUMS { shelf.places.len().div_ceil(2) } else { shelf.places.len() };
+        lists::resize(&shelf.scroll, lines);
     }
 
     /// The names of the orders of what is shown.
@@ -86,7 +92,7 @@ impl LibraryTab {
                     if shelf.sort != sort {
                         shelf.sort = sort;
                         // Where it was scrolled to means nothing in another order.
-                        shelf.scroll.0.borrow().base_handle.set_offset(Point::default());
+                        shelf.scroll.scroll_to(ListOffset::default());
                     }
                     cx.notify();
                 })
@@ -144,25 +150,19 @@ impl LibraryTab {
             )
     }
 
-    fn draw_list(&self, window: &Window) -> UniformList {
-        let (hub, places) = (self.hub.clone(), self.shelves[self.shown].places.clone());
-        let list = match self.shown {
-            TRACKS => uniform_list("tracks", places.len(), move |range: Range<usize>, _, cx| {
-                range.map(|n| div().w_full().child(hub.song(("track", n), &places, n, None, cx))).collect::<Vec<_>>()
-            }),
+    fn line(&mut self, n: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let places = &self.shelves[self.shown].places;
+        match self.shown {
+            TRACKS => self.hub.song(("track", n), places, n, None, cx),
             ALBUMS => {
                 let width = (window.viewport_size().width - SIDE * 2. - GAP) / 2.;
-                uniform_list("albums", places.len().div_ceil(2), move |range: Range<usize>, _, cx| {
-                    range.map(|row| draw_pair(&hub, &places, row, width, cx)).collect::<Vec<_>>()
-                })
+                draw_pair(&self.hub, places, n, width, cx).into_any_element()
             }
-            _ => uniform_list("artists", places.len(), move |range: Range<usize>, _, cx| {
-                range
-                    .map(|n| div().w_full().child(lists::artist_row(("artist", n), places[n], &hub, cx)))
-                    .collect::<Vec<_>>()
-            }),
-        };
-        list.track_scroll(&self.shelves[self.shown].scroll).size_full()
+            _ => match places.get(n) {
+                Some(&place) => lists::artist_row(("artist", n), place, &self.hub, cx).into_any_element(),
+                None => div().into_any_element(),
+            },
+        }
     }
 }
 
@@ -198,7 +198,7 @@ impl Render for LibraryTab {
             if empty {
                 body.child(parts::empty(Lucide::Library, "Nothing here yet", "The music of your sources shows here.", p))
             } else {
-                body.child(self.draw_list(window))
+                body.child(lists::draw(&self.shelves[self.shown].scroll, &self.hub, Self::line, window, cx))
             }
         }))
     }

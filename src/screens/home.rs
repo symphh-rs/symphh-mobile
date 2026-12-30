@@ -218,12 +218,12 @@ fn no_songs(session: &Session) -> (&'static str, String) {
 }
 
 impl Render for Home {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.refresh(cx);
         let p = cx.m3();
         let session = self.hub.session.read(cx);
         if session.library.shown_tracks > 0 {
-            return list(self.scroll.clone(), cx.processor(Self::line)).size_full().into_any_element();
+            return lists::draw(&self.scroll, &self.hub, Self::line, window, cx);
         }
         let body = if session.sources.is_empty() {
             self.draw_first_start(p, cx)
@@ -234,6 +234,7 @@ impl Render for Home {
         div()
             .id("home")
             .size_full()
+            .pb(self.hub.room_for_player(window, cx))
             .overflow_y_scroll()
             .child(self.draw_head(cx))
             .child(body)
