@@ -12,11 +12,12 @@ use symphh_engine::config::SourceKind;
 use symphh_engine::dictionary::Dictionary;
 use symphh_engine::library::{Library, Track, TrackKey};
 
-use super::add_server::{self, Field};
+use super::add_server::Field;
 use super::sources::{self, songs};
 use super::{Hub, Page, Sheet};
 use crate::look::material::{Material as _, Palette};
 use crate::look::parts::{self, SIDE};
+use crate::look::typing;
 use crate::session::Session;
 
 pub struct SheetView {
@@ -198,7 +199,7 @@ impl SheetView {
                 this.make_playlist(window, cx);
             }
         });
-        add_server::focus(&name, window, cx);
+        typing::focus(&name, window, cx);
         self.name = Some((name, entered));
         cx.notify();
     }
@@ -207,7 +208,7 @@ impl SheetView {
         let (Sheet::AddTo(track), Some((field, _))) = (&self.sheet, &self.name) else { return };
         let (key, name) = (track.key(), field.read(cx).value().trim().to_string());
         if name.is_empty() {
-            add_server::focus(field, window, cx);
+            typing::focus(field, window, cx);
             return;
         }
         window.blur(cx);

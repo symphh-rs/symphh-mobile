@@ -7,3 +7,4 @@ pub mod material;
 pub mod parts;
 pub mod ring;
 pub mod seek;
+pub mod typing;
