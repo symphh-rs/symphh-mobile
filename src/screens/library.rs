@@ -30,6 +30,10 @@ const ARTIST_SORTS: [&str; 2] = ["Name", "Recently added"];
 
 /// How high the heading is: the title, the switcher, and the line that counts.
 const HEAD: Pixels = px(144.);
+/// It reaches this far over the page's edge, where it is cut off. On many
+/// phones the edge falls between two pixels, and a line of the list would show
+/// over a heading that ends there too.
+const OVER: Pixels = px(4.);
 
 /// The heading, which moves out of the way of the list. It goes up with the
 /// list, comes back as soon as the list is moved down again, and does not
@@ -150,8 +154,8 @@ impl LibraryTab {
         let this = cx.entity().downgrade();
         v_flex()
             .w_full()
-            .h(HEAD)
-            .pt(px(6.))
+            .h(HEAD + OVER)
+            .pt(OVER + px(6.))
             .bg(p.surface)
             .child(
                 h_flex()
@@ -256,7 +260,7 @@ impl Render for LibraryTab {
         if shelf.places.is_empty() {
             return v_flex()
                 .size_full()
-                .child(self.draw_head(p, cx))
+                .child(self.draw_head(p, cx).mt(-OVER))
                 .child(parts::empty(Lucide::Library, "Nothing here yet", "The music of your sources shows here.", p))
                 .into_any_element();
         }
@@ -281,7 +285,7 @@ impl Render for LibraryTab {
                     div()
                         .absolute()
                         .left_0()
-                        .top(-HEAD * gone)
+                        .top(-HEAD * gone - OVER)
                         .w_full()
                         // Taps stay with it, and the list can be moved by it.
                         .block_mouse_except_scroll()

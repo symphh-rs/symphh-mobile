@@ -32,6 +32,7 @@ pub struct SheetView {
     picked: Dictionary,
     /// Your playlists, for a sheet that shows them.
     lists: Vec<Listed>,
+    lists_scroll: ScrollHandle,
     /// The covers at the top of a sheet for several songs.
     covers: Vec<PathBuf>,
     /// The name of a new playlist, once one is to be made.
@@ -56,7 +57,7 @@ impl SheetView {
             _ => Vec::new(),
         };
         let picked = session.settings.japanese_dictionary.unwrap_or(Dictionary::Ipadic);
-        let mut this = Self { hub, sheet, done: false, sure: false, picked, lists: Vec::new(), covers, name: None };
+        let mut this = Self { hub, sheet, done: false, sure: false, picked, lists: Vec::new(), lists_scroll: ScrollHandle::new(), covers, name: None };
         this.list_playlists(cx);
         this
     }
@@ -285,7 +286,7 @@ impl SheetView {
                     .child(parts::quiet(format!("{} • {}", track.title, track.artist), p).mt(px(2.)).truncate()),
             )
             .child(self.draw_new_playlist(p, window, cx))
-            .child(div().id("playlists").max_h(room).overflow_y_scroll().restrict_scroll_to_axis().children(rows))
+            .child(self.draw_scrolled(room, rows))
             .when(!typing, |sheet| {
                 sheet.child(
                     h_flex().px(SIDE).pt(px(14.)).child(parts::pill("done", None, "Done", true, p).on_click(cx.listener(
@@ -295,6 +296,28 @@ impl SheetView {
                     ))),
                 )
             })
+    }
+
+    /// The playlists, which scroll in their own room. While there are more of
+    /// them above, a finger going down scrolls them and does not pull the sheet.
+    fn draw_scrolled(&self, room: Pixels, rows: Vec<Stateful<Div>>) -> Stateful<Div> {
+        let scroll = self.lists_scroll.clone();
+        div()
+            .id("playlists-room")
+            .on_scroll(move |event, _, cx| {
+                if event.touch_phase == TouchPhase::Started && scroll.offset().y < px(-1.) {
+                    cx.stop_propagation();
+                }
+            })
+            .child(
+                div()
+                    .id("playlists")
+                    .max_h(room)
+                    .overflow_y_scroll()
+                    .restrict_scroll_to_axis()
+                    .track_scroll(&self.lists_scroll)
+                    .children(rows),
+            )
     }
 
     // ---- A source -------------------------------------------------------

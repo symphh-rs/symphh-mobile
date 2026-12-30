@@ -21,6 +21,8 @@ What was changed to fit it to 0.3.0:
 - `src/android/fonts.rs`: without the three functions 0.3.0 does not ask for.
 - `src/android/window.rs`: drawing says nothing of its outcome, the sprite
   atlas is an `Arc`, and `on_hit_test_window_control` exists.
+- `src/android/platform.rs`: lists glide as Android's own do, and not as an
+  iPhone's, GPUI's default.
 - `src/android/back.rs` is new: 0.3.0 never says what Back does, so the app
   does, through `on_back`.
 

@@ -59,12 +59,18 @@ struct Made {
     readings: bool,
     english: bool,
     width: Pixels,
+    /// Room over the first line, and under the last, so that the sung one is
+    /// in the middle from the first to the last. Nothing where no line is sung.
+    room: Pixels,
+    lacks: bool,
 }
 
 pub struct LyricsPane {
     list: ListState,
     lines: Rc<Vec<Line>>,
     made: Option<Made>,
+    /// It has yet to go anywhere, and goes there without gliding.
+    at_once: bool,
     /// The line it last went to, or the top. `None`: it has yet to go.
     line: Option<Option<usize>>,
     /// Where it is gliding to, in points from the top.
@@ -87,6 +93,7 @@ impl LyricsPane {
             list,
             lines: Rc::default(),
             made: None,
+            at_once: true,
             line: None,
             target: None,
             held,
@@ -98,6 +105,7 @@ impl LyricsPane {
     /// Go to the sung line at once when it is next drawn.
     pub fn opened(&mut self) {
         self.held.set(None);
+        self.at_once = true;
         self.line = None;
         self.target = None;
     }
@@ -124,6 +132,11 @@ impl LyricsPane {
             readings: session.settings.romanize_lyrics,
             english: session.show_english,
             width,
+            room: match lines.iter().any(|line| line.at.is_some()) {
+                true => self.list.viewport_bounds().size.height / 2.,
+                false => px(0.),
+            },
+            lacks: session.lacks_dictionary(),
         };
         if self.made == Some(made) {
             return;
@@ -141,13 +154,14 @@ impl LyricsPane {
         };
         self.lines = Rc::new(lines.iter().enumerate().map(ready).collect());
         // The same lines, only taller or less so: it stays where it is.
-        let same = self.made.is_some_and(|before| before.song == made.song) && self.list.item_count() == lines.len() + 1;
+        let same = self.made.is_some_and(|before| before.song == made.song) && self.list.item_count() == lines.len() + 2;
         self.made = Some(made);
         if same {
             self.list.remeasure();
         } else {
-            // One more at the end, for room under the last line.
-            self.list.reset(lines.len() + 1);
+            // One more at each end, for the room there.
+            self.list.reset(lines.len() + 2);
+            self.at_once = true;
         }
         self.line = None;
         self.target = None;
@@ -167,20 +181,16 @@ impl LyricsPane {
             self.held.set(None);
             self.line = None;
         }
-        let first = self.line.is_none();
         let mut waits = false;
         match lyric_move(lines, session.lyric_position(), self.line) {
             None => {}
-            Some(None) => {
-                self.target = Some(0.);
-                self.line = Some(None);
-            }
-            Some(Some(line)) => match place_of(&self.list, line) {
+            // Before the first line is sung, that one waits in the middle.
+            Some(line) => match place_of(&self.list, line.unwrap_or(0) + 1) {
                 Some((top, height)) => {
                     let room = f32::from(self.list.viewport_bounds().size.height);
                     let most = f32::from(self.list.max_offset_for_scrollbar().y);
                     self.target = Some((top + height / 2. - room / 2.).clamp(0., most));
-                    self.line = Some(Some(line));
+                    self.line = Some(line);
                 }
                 // Not laid out yet: the next frame knows.
                 None => waits = true,
@@ -188,9 +198,7 @@ impl LyricsPane {
         }
         let Some(target) = self.target else { return waits };
         let at = -f32::from(self.list.scroll_px_offset_for_scrollbar().y);
-        // Just opened it is there at once, from close by it glides.
-        let far = (target - at).abs() > f32::from(self.list.viewport_bounds().size.height);
-        let next = if first && far { target } else { settled(at, target, seconds, 7.) };
+        let next = if std::mem::take(&mut self.at_once) { target } else { settled(at, target, seconds, 7.) };
         if next < 0.5 {
             // Lines that are not laid out yet have no height, and nothing far
             // down a list without any is taken for its end.
@@ -205,7 +213,7 @@ impl LyricsPane {
     }
 }
 
-/// How far down the line `n` begins and how high it is, in points. Nothing
+/// How far down the item `n` begins and how high it is, in points. Nothing
 /// before the lines have been laid out.
 fn place_of(list: &ListState, n: usize) -> Option<(f32, f32)> {
     // A list tells only of what is on the screen or below. So it is sent
@@ -328,6 +336,25 @@ fn ruby_line(parts: &[Vec<Piece>]) -> Div {
         .children(parts.iter().map(|part| h_flex().flex_none().items_end().children(part.iter().map(piece))))
 }
 
+/// The room over the first line, with the way to a dictionary where the kanji
+/// can't be read without one.
+fn draw_top(hub: &Hub, room: Pixels, lacks: bool, p: Palette) -> AnyElement {
+    let hub = hub.clone();
+    h_flex()
+        .w_full()
+        .h(if lacks { room.max(px(72.)) } else { room })
+        .px(px(SIDE))
+        .justify_center()
+        .when(lacks, |top| {
+            top.child(
+                parts::pill("dictionary", None, "Get a dictionary for the kanji", false, p)
+                    .flex_none()
+                    .on_click(move |_, window, cx| hub.sheet(Sheet::Dictionary, window, cx)),
+            )
+        })
+        .into_any_element()
+}
+
 fn draw_line(hub: &Hub, held: &Rc<Cell<Option<Instant>>>, line: &Line, n: usize, colour: Hsla) -> AnyElement {
     let words = match &line.ruby {
         Some(parts) => ruby_line(parts),
@@ -427,8 +454,11 @@ impl NowPlaying {
         };
         let (hub, held) = (self.hub.clone(), self.lyrics.held.clone());
         let scrolled = self.lyrics.list.scroll_px_offset_for_scrollbar().y < px(-1.);
-        let list = list(self.lyrics.list.clone(), move |n, _, _| match lines.get(n) {
-            Some(line) => {
+        let made = self.lyrics.made;
+        let (room, lacks) = made.map_or((px(0.), false), |made| (made.room, made.lacks));
+        let list = list(self.lyrics.list.clone(), move |n, _, _| match n.checked_sub(1).map(|n| (n, lines.get(n))) {
+            None => draw_top(&hub, room, lacks, p),
+            Some((n, Some(line))) => {
                 let colour = match timed {
                     true if sung == Some(n) => p.primary,
                     true => p.on_surface_variant.opacity(0.78),
@@ -436,9 +466,8 @@ impl NowPlaying {
                 };
                 draw_line(&hub, &held, line, n, colour)
             }
-            // Room for the last line to come up out of the fade, and nearly
-            // to the middle where the lines follow the song.
-            None => div().h(px(if timed { 220. } else { 72. })).into_any_element(),
+            // The last line has to come up out of the fade at least.
+            Some((_, None)) => div().h(room.max(px(72.))).into_any_element(),
         });
         // Lines dissolve at the edges: the page's colour laid over them.
         let fade = |angle: f32| {

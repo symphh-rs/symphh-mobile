@@ -35,7 +35,8 @@ const QUIET_ENERGY: f32 = 0.33;
 /// The switcher with the room over it. Under it is what the phone keeps for
 /// itself, or this much where that is nothing.
 const FOOT: Pixels = px(54.);
-const UNDER: Pixels = px(10.);
+/// The row at the top, with the arrow and the three dots.
+const HEAD: Pixels = px(52.);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Shows {
@@ -209,6 +210,15 @@ impl NowPlaying {
         }
     }
 
+    /// Whether a finger that came down here pulls the player down. Where there
+    /// is a list, that is the header over it.
+    pub fn can_be_pulled(&self, at: Point<Pixels>, window: &Window) -> bool {
+        match self.shows {
+            Shows::Player | Shows::Visual => true,
+            Shows::Lyrics | Shows::Queue => at.y < parts::insets(window).top + HEAD,
+        }
+    }
+
     fn draw_switcher(&self, p: Palette, cx: &mut Context<Self>) -> Div {
         parts::track(p).children(Shows::ALL.map(|(shows, name, icon)| {
             let on = self.shows == shows;
@@ -247,7 +257,7 @@ impl Render for NowPlaying {
 
         let screen = window.viewport_size();
         let insets = parts::insets(window);
-        let foot = FOOT + insets.bottom.max(UNDER);
+        let foot = FOOT + parts::above_line(insets.bottom, false);
         let room = size(screen.width, screen.height - insets.top - foot);
         let p = if visual { self.colours_on_backdrop(theme, dark, cx) } else { theme };
         let body = match self.shows {

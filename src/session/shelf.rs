@@ -36,12 +36,18 @@ impl Session {
         self.synced.get(id).map(Vec::len)
     }
 
-    /// What to call a source: a server by its address, the phone by what it is.
+    /// What to call a source. A server's address is only for telling two of a
+    /// kind apart.
     pub fn name_of(&self, id: &str) -> String {
-        match self.source(id) {
-            Some(source) => source.host().unwrap_or_else(|| "Phone music".into()),
-            None => String::new(),
-        }
+        let Some(source) = self.source(id) else { return String::new() };
+        let kind = std::mem::discriminant(&source.kind);
+        let alone = self.sources.iter().filter(|other| std::mem::discriminant(&other.kind) == kind).count() < 2;
+        let name = match source.kind {
+            SourceKind::Local { .. } => return "Phone music".into(),
+            SourceKind::Subsonic { .. } => "Subsonic",
+            SourceKind::Jellyfin { .. } => "Jellyfin",
+        };
+        if alone { name.into() } else { source.host().unwrap_or_else(|| name.into()) }
     }
 
     // ---- Adding and removing -------------------------------------------

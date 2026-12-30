@@ -20,10 +20,10 @@ use anyhow::{Context as _, Result, anyhow, bail};
 use futures::channel::oneshot;
 use gpui::{
     Action, ActivityGuard, AnyWindowHandle, AppLifecyclePhase, BackgroundExecutor, ClipboardItem,
-    CursorStyle, DummyKeyboardMapper, ForegroundExecutor, Keymap, Menu, MenuItem, OperatingSystem,
-    PathPromptOptions, Platform, PlatformDisplay, PlatformInfo, PlatformKeyboardLayout,
-    PlatformKeyboardMapper, PlatformTarget, PlatformTextSystem, PlatformWindow, Task, ThermalState,
-    WindowAppearance, WindowParams,
+    CursorStyle, DummyKeyboardMapper, ForegroundExecutor, GestureTuning, Keymap, Menu, MenuItem,
+    OperatingSystem, PathPromptOptions, Platform, PlatformDisplay, PlatformGestures, PlatformInfo,
+    PlatformKeyboardLayout, PlatformKeyboardMapper, PlatformTarget, PlatformTextSystem,
+    PlatformWindow, ScrollPhysics, Task, ThermalState, WindowAppearance, WindowParams,
 };
 use gpui_renderer_wgpu::GpuContext;
 use jni::{
@@ -132,6 +132,21 @@ impl Platform for AndroidPlatform {
             os: OperatingSystem::Android,
             target: PlatformTarget::Native,
         }
+    }
+
+    /// Lists glide as Android's own do. GPUI's default is the iPhone's, which
+    /// creeps on for seconds, and a tap meanwhile only stops it.
+    fn gestures(&self) -> Option<Rc<dyn PlatformGestures>> {
+        struct Android;
+        impl PlatformGestures for Android {
+            fn tuning(&self) -> GestureTuning {
+                GestureTuning {
+                    scroll_physics: ScrollPhysics::android(),
+                    ..GestureTuning::default()
+                }
+            }
+        }
+        Some(Rc::new(Android))
     }
 
     fn on_displays_changed(&self, callback: Box<dyn FnMut()>) {

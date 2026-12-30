@@ -32,6 +32,19 @@ pub fn insets(window: &Window) -> Edges<Pixels> {
     window.insets().safe_area
 }
 
+/// The room to leave under what stands at the screen's bottom, of which the
+/// phone keeps `bottom` for the line to swipe. `snug`: it may reach a little
+/// into that on an iPhone, which has room to spare around its line. Android's
+/// line fills its place, and wants a gap besides.
+pub fn above_line(bottom: Pixels, snug: bool) -> Pixels {
+    match (cfg!(target_os = "ios"), snug) {
+        (true, true) => (bottom - px(12.)).max(px(6.)),
+        (true, false) => bottom.max(px(12.)),
+        (false, true) => bottom + px(6.),
+        (false, false) => bottom + px(12.),
+    }
+}
+
 /// How much of the screen the keyboard covers, from the bottom up.
 pub fn keyboard(window: &Window) -> Pixels {
     #[cfg(debug_assertions)]

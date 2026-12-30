@@ -69,7 +69,54 @@ pub fn draw<V: Render>(
     cx: &mut Context<V>,
 ) -> AnyElement {
     let room = hub.room_for_player(window, cx);
-    gpui_kit::list(list.clone(), cx.processor(line)).size_full().pb(room).into_any_element()
+    div()
+        .relative()
+        .size_full()
+        .child(end_glides(list))
+        .child(gpui_kit::list(list.clone(), cx.processor(line)).size_full().pb(room))
+        .into_any_element()
+}
+
+/// Draws nothing. After a flick GPUI goes on scrolling a list that is at its
+/// end already, for seconds, and takes the next tap for a finger that stops
+/// it. So that tap would do nothing, with nothing seen to move. Here such a
+/// glide is stopped when it gets the list no further.
+fn end_glides(list: &ListState) -> impl IntoElement {
+    let list = list.clone();
+    canvas(
+        |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+        move |_, hitbox, window, _| {
+            let mut before = None;
+            // Painted before the list, this hears of a scroll first on the way
+            // in and last on the way out, when the list has moved.
+            window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                if event.touch_phase != TouchPhase::Moved || !hitbox.should_handle_scroll(window) {
+                    return;
+                }
+                let top = list.logical_scroll_top();
+                let at = (top.item_ix, top.offset_in_item);
+                if phase == DispatchPhase::Capture {
+                    before = Some(at);
+                } else if before.take() == Some(at) && event.delta.pixel_delta(px(20.)).y != px(0.) {
+                    let position = event.position;
+                    window.defer(cx, move |window, cx| stop_gliding(position, window, cx));
+                }
+            });
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
+/// A finger that comes and is gone again stops a glide, and is no tap. While
+/// another finger is on the screen it counts for nothing.
+pub(super) fn stop_gliding(position: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    for phase in [TouchPhase::Started, TouchPhase::Cancelled] {
+        let touch = TouchEvent { id: TouchId(u64::MAX), phase, position, ..Default::default() };
+        window.dispatch_event(PlatformInput::Touch(touch), cx);
+    }
 }
 
 /// Give a list another number of lines, and leave it scrolled to where it is.

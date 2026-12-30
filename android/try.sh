@@ -106,6 +106,10 @@ picture 3-back-again
 
 measure
 
+# The dictionary for Japanese lyrics is offered at the first start: not now.
+tap 100 -52
+sleep 2
+
 # The phone's own music, which Android asks the person about first.
 tap 200 480
 sleep 3

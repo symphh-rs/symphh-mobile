@@ -25,7 +25,7 @@ pub fn lit(on: bool, p: Palette) -> Hsla {
 impl NowPlaying {
     /// The row at the top of Lyrics and Queue.
     pub(super) fn head(&self) -> Div {
-        h_flex().flex_none().w_full().h(px(52.)).px(px(6.)).gap_1()
+        h_flex().flex_none().w_full().h(super::HEAD).px(px(6.)).gap_1()
     }
 
     /// The arrow that puts the whole of it away.

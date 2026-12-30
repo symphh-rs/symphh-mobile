@@ -10,6 +10,7 @@ mod lists;
 mod playing;
 mod playlist;
 mod playlists;
+mod pull;
 mod search;
 mod settings;
 mod sheets;
@@ -29,6 +30,7 @@ use crate::look::material::{self, Material as _, Palette, TEXT_FONT};
 use crate::look::parts::{self, Lead};
 use crate::phone;
 use crate::session::Session;
+use self::pull::{Pull, Pulled};
 
 /// How long a line of news stays on the screen.
 const NOTICE: Duration = Duration::from_secs(5);
@@ -210,6 +212,13 @@ pub struct Shell {
     playing_shown: Slide,
     sheet: Option<AnyView>,
     sheet_shown: Slide,
+    /// A finger pulls the sheet down.
+    pull: Pull,
+    sheet_scroll: ScrollHandle,
+    /// And the player.
+    player_pull: Pull,
+    /// The finger that swiped the player open is still on the screen.
+    swiped_open: bool,
     /// How far a swipe back from the screen's edge has got.
     swipe: f32,
     focus: FocusHandle,
@@ -281,6 +290,10 @@ impl Shell {
             playing_shown: Slide::resting(0.),
             sheet: None,
             sheet_shown: Slide::resting(0.),
+            pull: Pull::none(),
+            player_pull: Pull::none(),
+            swiped_open: false,
+            sheet_scroll: ScrollHandle::new(),
             swipe: 0.,
             focus: cx.focus_handle(),
             noticed: None,
@@ -399,6 +412,51 @@ impl Shell {
         let hub = self.hub.clone();
         self.sheet = Some(cx.new(|cx| sheets::SheetView::new(hub, sheet, window, cx)).into());
         self.sheet_shown.go(1.);
+        self.pull = Pull::none();
+        self.sheet_scroll = ScrollHandle::new();
+        cx.notify();
+    }
+
+    /// A finger pulls the sheet along where what is in the sheet can't be
+    /// scrolled up any further.
+    fn pull_sheet(&mut self, event: &ScrollEvent, on_it: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let at_top = self.sheet_scroll.offset().y > px(-1.);
+        let pulled = self.pull.follow(event, on_it && at_top && self.sheet_shown.to > 0.);
+        if pulled == Pulled::Nothing {
+            return;
+        }
+        if pulled == Pulled::Closes {
+            self.close_sheet(cx);
+        }
+        if event.touch_phase == TouchPhase::Ended {
+            end_glide(event, window, cx);
+        }
+        // Or both would move.
+        self.sheet_scroll.set_offset(Point::default());
+        cx.notify();
+    }
+
+    /// The player goes down to the small one with a finger.
+    fn pull_player(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let may = self.playing_shown.at > 0.9
+            && self.playing_shown.to > 0.
+            && self.sheet_shown.to == 0.
+            && self.playing.read(cx).can_be_pulled(event.position, window);
+        if event.touch_phase == TouchPhase::Ended && (std::mem::take(&mut self.swiped_open) || may) {
+            end_glide(event, window, cx);
+        }
+        match self.player_pull.follow(event, may) {
+            Pulled::Nothing => return,
+            Pulled::Moved => {}
+            Pulled::Closes => {
+                // From where the finger left it.
+                let height = f32::from(window.viewport_size().height);
+                self.playing_shown = Slide::resting((1. - self.player_pull.down.at / height).clamp(0., 1.));
+                self.playing_shown.to = 1.;
+                self.player_pull = Pull::none();
+                self.show_playing(false, window, cx);
+            }
+        }
         cx.notify();
     }
 
@@ -477,6 +535,14 @@ impl Shell {
             // What is behind it gets neither taps nor drags through it.
             .occlude()
             .on_click(cx.listener(|this, _, window, cx| this.show_playing(true, window, cx)))
+            // Swiped up it opens too, as it closes when pulled down.
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
+                let up = event.delta.pixel_delta(px(20.)).y < px(0.);
+                if up && event.source == ScrollSource::Touch && event.touch_phase == TouchPhase::Started {
+                    this.swiped_open = true;
+                    this.show_playing(true, window, cx);
+                }
+            }))
             .child(picture)
             .child(words)
             .child(
@@ -548,8 +614,7 @@ impl Shell {
             .flex_none()
             .w_full()
             .pt(px(4.))
-            // The line at an iPhone's bottom has room to spare around it.
-            .pb((bottom - px(12.)).max(px(6.)))
+            .pb(parts::above_line(bottom, true))
             .bg(p.surface_container)
             .child(h_flex().w_full().h(px(58.)).items_start().pt(px(4.)).children(tabs))
     }
@@ -557,12 +622,14 @@ impl Shell {
     fn draw_sheet(&self, size: Size<Pixels>, bottom: Pixels, p: Palette, cx: &mut Context<Self>) -> Option<Div> {
         let view = self.sheet.clone()?;
         let shown = self.sheet_shown.at * (1. - self.swipe * 0.4);
+        let down = self.pull.down.at;
+        let dim = 0.6 * shown * (1. - down / f32::from(size.height)).max(0.);
         let panel = v_flex()
             .id("sheet")
             .absolute()
             .left_0()
             .right_0()
-            .bottom(-size.height * 0.5 * (1. - shown))
+            .bottom(-size.height * 0.5 * (1. - shown) - px(down))
             .max_h(size.height * 0.86)
             .pb(bottom.max(px(12.)))
             .rounded_t(px(28.))
@@ -572,12 +639,24 @@ impl Shell {
             .opacity(shown.min(1.))
             // Taps on it stay with it.
             .occlude()
+            .child(pull::listen(cx.entity().downgrade(), |this, event, on_it, window, cx| {
+                this.pull_sheet(event, on_it, window, cx)
+            }))
             .child(
                 div().w_full().h(px(22.)).flex_none().flex().items_center().justify_center().child(
                     div().w(px(34.)).h(px(4.)).rounded_full().bg(p.outline),
                 ),
             )
-            .child(div().id("sheet-body").w_full().min_h_0().overflow_y_scroll().restrict_scroll_to_axis().child(view));
+            .child(
+                div()
+                    .id("sheet-body")
+                    .w_full()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .restrict_scroll_to_axis()
+                    .track_scroll(&self.sheet_scroll)
+                    .child(view),
+            );
         Some(
             div()
                 .absolute()
@@ -592,7 +671,7 @@ impl Shell {
                         .left_0()
                         .size_full()
                         .occlude()
-                        .bg(black().opacity(0.6 * shown))
+                        .bg(black().opacity(dim))
                         .on_click(cx.listener(|this, _, _, cx| this.close_sheet(cx))),
                 )
                 .child(panel),
@@ -631,6 +710,13 @@ impl Shell {
     }
 }
 
+/// Nothing glides on after a finger that moved a whole sheet or the player.
+/// Going on unseen, the glide would take the next tap.
+fn end_glide(event: &ScrollEvent, window: &mut Window, cx: &mut App) {
+    let position = event.position;
+    window.defer(cx, move |window, cx| lists::stop_gliding(position, window, cx));
+}
+
 impl Focusable for Shell {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
@@ -641,7 +727,7 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.covers.update(cx, |covers, cx| covers.redrawn(cx.entity_id()));
         let mut moving = material::animate(cx);
-        for slide in [&mut self.page, &mut self.playing_shown, &mut self.sheet_shown] {
+        for slide in [&mut self.page, &mut self.playing_shown, &mut self.sheet_shown, &mut self.pull.down, &mut self.player_pull.down] {
             moving |= slide.step();
         }
         if self.sheet_shown.at == 0. && self.sheet_shown.to == 0. && self.sheet.take().is_some() {
@@ -659,6 +745,7 @@ impl Render for Shell {
         let typing = keyboard > px(0.);
         // Nothing under the player is drawn once it covers everything.
         let playing = self.playing_shown.at * if self.sheet.is_none() { 1. - self.swipe * 0.3 } else { 1. };
+        let playing = (playing - self.player_pull.down.at / f32::from(size.height)).max(0.);
         let covered = playing >= 1.;
         let notice_above = if covered || typing { keyboard.max(insets.bottom) + px(16.) } else { insets.bottom + px(140.) };
 
@@ -699,6 +786,9 @@ impl Render for Shell {
                         .size_full()
                         .occlude()
                         .bg(p.surface)
+                        .child(pull::listen(cx.entity().downgrade(), |this, event, _, window, cx| {
+                            this.pull_player(event, window, cx)
+                        }))
                         .child(self.playing.clone()),
                 )
             })

@@ -128,7 +128,7 @@ pub(super) fn square(name: Lucide, back: Hsla, front: Hsla) -> Div {
 pub(super) fn kind_of(source: &SourceConfig) -> &'static str {
     match source.kind {
         SourceKind::Local { .. } => "This phone",
-        SourceKind::Subsonic { .. } => "Navidrome",
+        SourceKind::Subsonic { .. } => "Subsonic",
         SourceKind::Jellyfin { .. } => "Jellyfin",
     }
 }

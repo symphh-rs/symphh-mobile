@@ -201,7 +201,7 @@ impl Render for AddServer {
         let switcher = {
             let this = this.clone();
             let chosen = if self.kind == ServerKind::Subsonic { 0 } else { 1 };
-            parts::switcher("server-kind", &["Navidrome", "Jellyfin"], Some(chosen), p, move |picked, _, cx| {
+            parts::switcher("server-kind", &["Subsonic", "Jellyfin"], Some(chosen), p, move |picked, _, cx| {
                 this.update(cx, |this, cx| {
                     if this.hub.session.read(cx).connecting {
                         return;
@@ -214,7 +214,7 @@ impl Render for AddServer {
             })
         };
         let about = match self.kind {
-            ServerKind::Subsonic => "Navidrome is for any other Subsonic server too.",
+            ServerKind::Subsonic => "Navidrome is a Subsonic server too.",
             ServerKind::Jellyfin => "Sign in with your name and password there.",
         };
         // Said where it is typed, since it is about what is typed next.

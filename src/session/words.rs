@@ -193,6 +193,17 @@ impl Session {
         }
     }
 
+    /// Whether kanji in the lyrics go unread because there is no dictionary.
+    pub fn lacks_dictionary(&self) -> bool {
+        let wanted = self.settings.furigana || self.settings.romanize_lyrics;
+        let Lyrics::Ready(lines) = &self.lyrics else { return false };
+        let texts = || lines.iter().map(|line| line.text.as_str());
+        wanted
+            && self.settings.japanese_dictionary.is_none()
+            && texts().any(|text| text.contains(|c| matches!(c, '\u{4e00}'..='\u{9fff}')))
+            && romanize::looks_japanese(texts())
+    }
+
     pub fn has_dictionary(&self, dictionary: Dictionary) -> bool {
         dictionary::root().is_ok_and(|root| dictionary::is_installed(&root, dictionary))
     }
