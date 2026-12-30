@@ -9,8 +9,8 @@ use symphh_engine::config::Repeat;
 use symphh_engine::library::format_time;
 
 use super::NowPlaying;
-use super::touch::{Hold, held};
 use crate::look::material::Palette;
+use crate::look::touch::{Hold, held};
 use crate::look::{parts, seek};
 
 /// Room at the sides of the cover, the seek bar and the buttons.

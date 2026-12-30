@@ -15,13 +15,15 @@ What is in it:
 - songs, albums, artists, playlists and a search over everything;
 - lyrics that follow the song, with furigana and a reading in Latin letters
   over and under Japanese, and a translation;
-- a queue you can rearrange, a visualiser, colours taken from the cover;
+- a queue you can rearrange, colours taken from the cover;
+- a visualiser over the whole screen, with the desktop app's twelve styles, two
+  of the phone's own, and lyrics above or below;
 - playing with the screen off, and the lock screen's controls;
 - songs from servers kept on the phone after playing, up to a size you set,
   so that they play again without the network.
 
 What the desktop app has and this has not yet: the equaliser and the other
-sound settings, eleven of the twelve visualisers, renaming and deleting
+sound settings, renaming and deleting
 playlists, artist biographies.
 
 It is written in Rust with [GPUI](https://github.com/zed-industries/gpui), on

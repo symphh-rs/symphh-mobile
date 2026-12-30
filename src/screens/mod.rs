@@ -12,10 +12,13 @@ mod playlist;
 mod playlists;
 mod pull;
 mod search;
+mod setting;
 mod settings;
 mod sheets;
 mod sources;
+mod visual_sheet;
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -81,6 +84,8 @@ pub enum Sheet {
     Source(String),
     /// Which Japanese dictionary to get.
     Dictionary,
+    /// The visualiser's settings, under the picture they change.
+    Visual,
     /// One of a few.
     Pick {
         title: SharedString,
@@ -99,6 +104,17 @@ const MINI_GAP: Pixels = px(8.);
 pub struct Hub {
     pub session: Entity<Session>,
     shell: WeakEntity<Shell>,
+    pub over: Rc<Over>,
+}
+
+/// What the visualiser's settings take of the screen while they show, so that
+/// the picture keeps to the rest.
+#[derive(Default)]
+pub struct Over {
+    /// How far up from the bottom they reach.
+    pub height: Cell<Pixels>,
+    /// The words over the picture are what is being set.
+    pub words: Cell<bool>,
 }
 
 /// Each of these is to be called from a tap or the like, never while a screen
@@ -212,6 +228,8 @@ pub struct Shell {
     playing: Entity<playing::NowPlaying>,
     playing_shown: Slide,
     sheet: Option<AnyView>,
+    /// It leaves the screen over it as it is.
+    sheet_clear: bool,
     sheet_shown: Slide,
     /// A finger pulls the sheet down.
     pull: Pull,
@@ -232,7 +250,7 @@ pub struct Shell {
 
 impl Shell {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let hub = Hub { session: session.clone(), shell: cx.entity().downgrade() };
+        let hub = Hub { session: session.clone(), shell: cx.entity().downgrade(), over: Rc::default() };
         let tabs = [
             cx.new(|cx| home::Home::new(hub.clone(), window, cx)).into(),
             cx.new(|cx| library::LibraryTab::new(hub.clone(), window, cx)).into(),
@@ -290,6 +308,7 @@ impl Shell {
             playing,
             playing_shown: Slide::resting(0.),
             sheet: None,
+            sheet_clear: false,
             sheet_shown: Slide::resting(0.),
             pull: Pull::none(),
             player_pull: Pull::none(),
@@ -411,7 +430,11 @@ impl Shell {
     fn show_sheet(&mut self, sheet: Sheet, window: &mut Window, cx: &mut Context<Self>) {
         window.blur(cx);
         let hub = self.hub.clone();
-        self.sheet = Some(cx.new(|cx| sheets::SheetView::new(hub, sheet, window, cx)).into());
+        self.sheet_clear = matches!(sheet, Sheet::Visual);
+        self.sheet = Some(match sheet {
+            Sheet::Visual => cx.new(|cx| visual_sheet::VisualSheet::new(hub, cx)).into(),
+            sheet => cx.new(|cx| sheets::SheetView::new(hub, sheet, window, cx)).into(),
+        });
         self.sheet_shown.go(1.);
         self.pull = Pull::none();
         self.sheet_scroll = ScrollHandle::new();
@@ -621,10 +644,17 @@ impl Shell {
     }
 
     fn draw_sheet(&self, size: Size<Pixels>, bottom: Pixels, p: Palette, cx: &mut Context<Self>) -> Option<Div> {
+        self.hub.over.height.set(px(0.));
         let view = self.sheet.clone()?;
         let shown = self.sheet_shown.at * (1. - self.swipe * 0.4);
         let down = self.pull.down.at;
-        let dim = 0.6 * shown * (1. - down / f32::from(size.height)).max(0.);
+        let clear = self.sheet_clear;
+        // Of one height whatever it shows, or the picture over it would jump.
+        let tall = size.height * 0.46 + bottom;
+        if clear {
+            self.hub.over.height.set((tall - size.height * 0.5 * (1. - shown) - px(down)).max(px(0.)));
+        }
+        let dim = if clear { 0. } else { 0.6 * shown * (1. - down / f32::from(size.height)).max(0.) };
         let panel = v_flex()
             .id("sheet")
             .absolute()
@@ -632,6 +662,7 @@ impl Shell {
             .right_0()
             .bottom(-size.height * 0.5 * (1. - shown) - px(down))
             .max_h(size.height * 0.86)
+            .when(clear, |panel| panel.h(tall))
             .pb(bottom.max(px(12.)))
             .rounded_t(px(28.))
             // In the black theme that is the page's own black, and the sheet
@@ -653,10 +684,15 @@ impl Shell {
                     .id("sheet-body")
                     .w_full()
                     .min_h_0()
+                    .when(clear, |body| body.flex_1())
                     .overflow_y_scroll()
                     .restrict_scroll_to_axis()
                     .track_scroll(&self.sheet_scroll)
-                    .child(view),
+                    .child(match clear {
+                        // The picture over it is drawn anew all the time, and this need not be.
+                        true => view.cached(StyleRefinement::default().size_full()).into_any_element(),
+                        false => view.into_any_element(),
+                    }),
             );
         Some(
             div()

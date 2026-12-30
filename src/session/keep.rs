@@ -137,7 +137,7 @@ fn file(place: &Place, source: &str) -> PathBuf {
 }
 
 /// Write a file whole or not at all.
-fn write(path: &Path, text: &str) -> Result<()> {
+pub(super) fn write(path: &Path, text: &str) -> Result<()> {
     if let Some(folder) = path.parent() {
         std::fs::create_dir_all(folder).with_context(|| format!("making {}", folder.display()))?;
     }

@@ -8,6 +8,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use symphh_engine::config::{ColorStyle, Settings, ThemeChoice};
 
+use super::setting::{Rows, card, row};
 use super::sheets::{self, Held};
 use super::{Hub, Sheet};
 use crate::look::material::{Material as _, PALETTES, Palette};
@@ -35,63 +36,25 @@ const ROOM: [u32; 6] = [500, 1024, 2 * 1024, 5 * 1024, 10 * 1024, 20 * 1024];
 const SOURCE_CODE: &str = "https://github.com/symphh-rs/symphh-mobile";
 
 pub struct SettingsPage {
-    hub: Hub,
+    rows: Rows,
 }
 
 impl SettingsPage {
     pub fn new(hub: Hub, _: &mut Window, cx: &mut Context<Self>) -> Self {
         hub.session.update(cx, |session, cx| session.count_cache(cx));
-        Self { hub }
-    }
-
-    /// Something to do with the session when a row is tapped.
-    fn tapped(&self, does: impl Fn(&mut Session, &mut Context<Session>) + 'static) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
-        let session = self.hub.session.clone();
-        move |_, _, cx| session.update(cx, |session, cx| does(session, cx))
-    }
-
-    /// A row with a switch, tapped as a whole.
-    fn switch(
-        &self,
-        id: &'static str,
-        label: &'static str,
-        about: Option<&'static str>,
-        on: bool,
-        p: Palette,
-        set: impl Fn(&mut Session, bool, &mut Context<Session>) + 'static,
-    ) -> Stateful<Div> {
-        row(label, about.map(Into::into), Some(parts::toggle(on, p).into_any_element()), p)
-            .id(id)
-            .active(|row| row.opacity(0.7))
-            .on_click(self.tapped(move |session, cx| set(session, !on, cx)))
-    }
-
-    /// One of a few in pills. `wide`: they share the whole width.
-    fn pills<T: Copy + PartialEq + 'static>(
-        &self,
-        id: &'static str,
-        all: &[(&'static str, T)],
-        chosen: T,
-        wide: bool,
-        p: Palette,
-        set: fn(&mut Settings, T),
-    ) -> Div {
-        let pills = all.iter().enumerate().map(|(n, &(label, value))| {
-            let pill = parts::segment((id, n), value == chosen, p).text_size(px(13.));
-            let pill = if wide { pill.flex_auto().px_0() } else { pill.flex_none().px(px(11.)) };
-            pill.child(label)
-                .on_click(self.tapped(move |session, cx| session.change_settings(|settings| set(settings, value), cx)))
-        });
-        let track = parts::track(p).children(pills);
-        if wide { track } else { track.w_auto().flex_none() }
+        Self { rows: Rows::new(hub) }
     }
 
     fn draw_look(&self, settings: &Settings, p: Palette) -> Div {
-        let theme = self.pills("theme", &THEMES, settings.theme, false, p, |settings, theme| settings.theme = theme);
-        let style = self.pills("colour-style", &STYLES, settings.color_style, true, p, |settings, style| settings.color_style = style);
+        let theme = self.rows.pills("theme", &THEMES, settings.theme, false, p, |session, theme, cx| {
+            session.change_settings(|settings| settings.theme = theme, cx)
+        });
+        let style = self.rows.pills("colour-style", &STYLES, settings.color_style, true, p, |session, style, cx| {
+            session.change_settings(|settings| settings.color_style = style, cx)
+        });
         card("Look", p)
             .child(row("Theme", None, Some(theme.into_any_element()), p))
-            .child(self.switch("cover-colour", "Colour", Some("From the playing cover"), settings.cover_color, p, |session, on, cx| {
+            .child(self.rows.switch("cover-colour", "Colour", Some("From the playing cover"), settings.cover_color, p, |session, on, cx| {
                 session.change_settings(|settings| settings.cover_color = on, cx);
             }))
             // Without a cover to take them from, the colours come from one of these.
@@ -108,7 +71,7 @@ impl SettingsPage {
                 .h(TOUCH)
                 .justify_center()
                 .active(|dot| dot.opacity(0.7))
-                .on_click(self.tapped(move |session, cx| session.change_settings(|settings| settings.palette = seed, cx)))
+                .on_click(self.rows.tapped(move |session, cx| session.change_settings(|settings| settings.palette = seed, cx)))
                 .child(
                     div()
                         .size(px(32.))
@@ -128,14 +91,14 @@ impl SettingsPage {
 
     fn draw_lyrics(&self, session: &Session, p: Palette) -> Div {
         let settings = &session.settings;
-        let hub = self.hub.clone();
+        let hub = self.rows.hub.clone();
         let (said, coming, wrong) = dictionary_line(session);
         let chevron = parts::icon(Lucide::ChevronRight, 22., p.on_surface_variant);
         card("Lyrics", p)
-            .child(self.switch("furigana", "Furigana", None, settings.furigana, p, |session, on, cx| {
+            .child(self.rows.switch("furigana", "Furigana", None, settings.furigana, p, |session, on, cx| {
                 session.change_settings(|settings| settings.furigana = on, cx);
             }))
-            .child(self.switch("latin", "Latin reading", None, settings.romanize_lyrics, p, |session, on, cx| {
+            .child(self.rows.switch("latin", "Latin reading", None, settings.romanize_lyrics, p, |session, on, cx| {
                 session.change_settings(|settings| settings.romanize_lyrics = on, cx);
             }))
             .child(
@@ -150,10 +113,10 @@ impl SettingsPage {
     fn draw_library(&self, session: &Session, p: Palette) -> Div {
         let settings = &session.settings;
         let (sizes, chosen) = rooms(settings.song_cache.then_some(settings.song_cache_mb));
-        let hub = self.hub.clone();
+        let hub = self.rows.hub.clone();
         let chevron = parts::icon(Lucide::ChevronRight, 22., p.on_surface_variant);
         card("Library", p)
-            .child(self.switch(
+            .child(self.rows.switch(
                 "scrobble",
                 "Scrobble to your server",
                 Some("Tells it what you play"),
@@ -161,7 +124,7 @@ impl SettingsPage {
                 p,
                 |session, on, cx| session.set_scrobbling(on, cx),
             ))
-            .child(self.switch(
+            .child(self.rows.switch(
                 "auto-fetch",
                 "Fetch missing lyrics and covers",
                 Some("Looks online by title, artist and album"),
@@ -214,12 +177,12 @@ impl SettingsPage {
 impl Render for SettingsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.m3();
-        let session = self.hub.session.read(cx);
-        v_flex().size_full().child(parts::page_bar(&self.hub, Some("Settings".into()), None, cx)).child(
+        let session = self.rows.hub.session.read(cx);
+        v_flex().size_full().child(parts::page_bar(&self.rows.hub, Some("Settings".into()), None, cx)).child(
             div().id("settings").flex_1().min_h_0().overflow_y_scroll().restrict_scroll_to_axis().child(
                 v_flex()
                     .pt(px(6.))
-                    .pb(px(16.) + self.hub.room_for_player(window, cx))
+                    .pb(px(16.) + self.rows.hub.room_for_player(window, cx))
                     .gap(px(10.))
                     .child(self.draw_look(&session.settings, p))
                     .child(self.draw_lyrics(session, p))
@@ -228,24 +191,6 @@ impl Render for SettingsPage {
             ),
         )
     }
-}
-
-fn card(name: &'static str, p: Palette) -> Div {
-    parts::card(p).py(px(14.)).child(parts::headline(name, 16.).mb(px(6.)))
-}
-
-/// What is set on the left, with a word about it, and what it is set to on
-/// the right.
-fn row(label: &'static str, about: Option<SharedString>, right: Option<AnyElement>, p: Palette) -> Div {
-    h_flex()
-        .min_h(TOUCH)
-        .py(px(4.))
-        .gap_3()
-        .justify_between()
-        .child(v_flex().flex_1().min_w_0().child(label).children(about.map(|about| {
-            div().text_size(px(12.)).line_height(relative(1.35)).text_color(p.on_surface_variant).child(about)
-        })))
-        .children(right)
 }
 
 /// The colours with the quiet one turned into that of an error.

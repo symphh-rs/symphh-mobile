@@ -3,8 +3,12 @@
 pub mod assets;
 pub mod backdrop;
 pub mod covers;
+pub mod drawing;
 pub mod material;
 pub mod parts;
-pub mod ring;
+pub mod scene;
 pub mod seek;
+pub mod slider;
+pub mod tall;
+pub mod touch;
 pub mod typing;

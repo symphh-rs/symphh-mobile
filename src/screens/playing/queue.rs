@@ -13,10 +13,10 @@ use symphh_engine::library::Track;
 use symphh_engine::words::plural;
 
 use super::NowPlaying;
-use super::touch::{Aside, Grasp, Hold, held, pulled};
 use crate::look::material::{Material as _, Palette};
 use crate::look::parts;
 use crate::look::seek::settled;
+use crate::look::touch::{Aside, Grasp, Hold, held, pulled};
 use crate::screens::Sheet;
 use crate::session::Session;
 

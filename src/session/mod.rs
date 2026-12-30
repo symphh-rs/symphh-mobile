@@ -10,6 +10,7 @@
 
 mod forms;
 mod keep;
+pub mod own;
 mod play;
 mod shelf;
 mod words;
@@ -33,6 +34,7 @@ use symphh_engine::sources::{self, Conversion};
 
 use crate::deck::Deck;
 use crate::look::material::{self, Rgb};
+use crate::look::scene::Style;
 use crate::order::Dice;
 use crate::phone;
 use crate::place::Place;
@@ -131,6 +133,10 @@ pub struct Notice {
 pub struct Session {
     pub place: Place,
     pub settings: Settings,
+    /// The settings only the phone has.
+    pub own: own::Own,
+    /// Both as they were last written down.
+    written: (Settings, own::Own),
     pub notice: Option<Notice>,
 
     // Sources and what is in them.
@@ -248,8 +254,11 @@ impl Session {
             Collections::default()
         });
         let deck = Deck::start(settings.playback.effects.clone(), settings.playback.speed);
+        let own = own::Own::load(&place);
         let mut this = Self {
             place,
+            written: (settings.clone(), own.clone()),
+            own,
             notice: None,
             sources,
             status: HashMap::new(),
@@ -352,13 +361,23 @@ impl Session {
 
     /// Change settings, save them, and let what hangs on them follow.
     pub fn change_settings(&mut self, change: impl FnOnce(&mut Settings), cx: &mut Context<Self>) {
+        self.try_settings(change, cx);
+        self.write_settings(cx);
+    }
+
+    /// The same for those only the phone has.
+    pub fn change_own(&mut self, change: impl FnOnce(&mut own::Own), cx: &mut Context<Self>) {
+        self.try_own(change, cx);
+        self.write_settings(cx);
+    }
+
+    /// Change settings without saving them yet, while a finger is still
+    /// moving. `write_settings` once it is lifted.
+    pub fn try_settings(&mut self, change: impl FnOnce(&mut Settings), cx: &mut Context<Self>) {
         let before = self.settings.clone();
         change(&mut self.settings);
         if self.settings == before {
             return;
-        }
-        if let Err(err) = config::save_settings(&self.settings) {
-            self.say(format!("Your settings could not be saved: {err:#}"), cx);
         }
         let now = &self.settings;
         if now.theme != before.theme || now.color_style != before.color_style || now.cover_color != before.cover_color || now.palette != before.palette {
@@ -373,6 +392,39 @@ impl Session {
             self.fetch_online_covers(cx);
         }
         cx.notify();
+    }
+
+    pub fn try_own(&mut self, change: impl FnOnce(&mut own::Own), cx: &mut Context<Self>) {
+        change(&mut self.own);
+        cx.notify();
+    }
+
+    /// Show one of the visualiser's styles.
+    pub fn show_style(&mut self, style: Style, cx: &mut Context<Self>) {
+        match style {
+            Style::Own(tall) => self.try_own(|own| own.visual_tall = Some(tall), cx),
+            Style::Shared(style) => {
+                self.try_own(|own| own.visual_tall = None, cx);
+                self.try_settings(|settings| settings.visualizer = style, cx);
+            }
+        }
+        self.write_settings(cx);
+    }
+
+    /// Save what was changed since the last time.
+    pub fn write_settings(&mut self, cx: &mut Context<Self>) {
+        let mut wrong = None;
+        if self.settings != self.written.0 {
+            wrong = config::save_settings(&self.settings).err();
+            self.written.0 = self.settings.clone();
+        }
+        if self.own != self.written.1 {
+            wrong = self.own.save(&self.place).err().or(wrong);
+            self.written.1 = self.own.clone();
+        }
+        if let Some(err) = wrong {
+            self.say(format!("Your settings could not be saved: {err:#}"), cx);
+        }
     }
 
     /// Take the app's colours from the playing song's cover, if that is on,

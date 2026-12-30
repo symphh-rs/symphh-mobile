@@ -506,6 +506,8 @@ impl Render for SheetView {
             Sheet::Songs { title, under, songs } => self.draw_songs(title, under, &songs, p, cx),
             Sheet::Source(id) => self.draw_source(&id, p, cx),
             Sheet::Dictionary => self.draw_dictionary(p, cx),
+            // Has a view of its own.
+            Sheet::Visual => v_flex(),
             Sheet::Pick { title, options, chosen, on_pick } => self.draw_pick(title, &options, chosen, on_pick, p, cx),
         }
     }

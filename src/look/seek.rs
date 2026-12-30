@@ -2,33 +2,18 @@
 //! a thumb, and a straight line for the rest. The desktop app's, for a finger.
 
 use std::f32::consts::TAU;
-use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::*;
 
-use super::material::{Flow, Rgb, colour_along, flow_through};
+use super::drawing::Ink;
+use super::material::{Flow, Rgb, flow_through};
 
 /// How high the bar is drawn. What a finger can take hold of is higher.
 pub const BAR: Pixels = px(20.);
 
 /// Room at both ends for the round ends of the line.
 const END: f32 = 2.;
-
-/// Colours that run along a shape and join up at its ends. The seek bar and
-/// the visualiser are drawn with it.
-#[derive(Clone)]
-pub struct Ink {
-    pub colours: Rc<[Hsla]>,
-    pub drift: f32,
-}
-
-impl Ink {
-    /// The colour `along` (0..=1) the shape.
-    pub fn at(&self, along: f32) -> Hsla {
-        if self.colours.is_empty() { transparent_black() } else { colour_along(&self.colours, along - self.drift) }
-    }
-}
 
 /// What moves in the bar from one frame to the next.
 pub struct Tide {
@@ -76,7 +61,10 @@ impl Tide {
     }
 
     pub fn ink(&self) -> Ink {
-        Ink { colours: self.flow.shown().clone(), drift: self.drift }
+        match self.flow.shown().is_empty() {
+            true => Ink::Single(transparent_black()),
+            false => Ink::Flow { colours: self.flow.shown().clone(), drift: self.drift },
+        }
     }
 
     /// The bar with `part` (0..=1) of the song played.

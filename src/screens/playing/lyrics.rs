@@ -22,12 +22,12 @@ use crate::session::{Lyrics, Session, Translation};
 
 /// The size of the words, of the furigana over them, of the reading in Latin
 /// letters under them, and of the translation.
-const WORDS: f32 = 23.;
+pub const WORDS: f32 = 23.;
 const FURIGANA: f32 = 10.5;
 const LATIN: f32 = 13.5;
 const ENGLISH: f32 = 14.5;
 /// Room at the sides of the lines.
-const SIDE: f32 = 22.;
+pub const SIDE: f32 = 22.;
 /// How long scrolling by hand stops the lines from following the song.
 const HOLD: Duration = Duration::from_secs(4);
 /// How long the header says what came of a translation.
@@ -35,19 +35,19 @@ pub const TOLD: Duration = Duration::from_secs(6);
 
 /// A piece of Japanese with the reading that goes over it.
 #[derive(Clone, Debug, PartialEq)]
-struct Piece {
+pub(super) struct Piece {
     text: SharedString,
     reading: Option<SharedString>,
 }
 
 /// A line of lyrics, ready to draw.
-struct Line {
-    at: Option<f32>,
-    text: SharedString,
+pub(super) struct Line {
+    pub at: Option<f32>,
+    pub text: SharedString,
     /// With furigana: the parts that a row can end between.
-    ruby: Option<Vec<Vec<Piece>>>,
-    reading: Option<SharedString>,
-    english: Option<SharedString>,
+    pub ruby: Option<Vec<Vec<Piece>>>,
+    pub reading: Option<SharedString>,
+    pub english: Option<SharedString>,
 }
 
 /// What the lines were made of. Another one, and they are made again.
@@ -123,7 +123,7 @@ impl LyricsPane {
     }
 
     /// Have the lines as the session has them now.
-    fn renew(&mut self, session: &Session, width: Pixels) {
+    pub(super) fn renew(&mut self, session: &Session, width: Pixels) {
         let Lyrics::Ready(lines) = &session.lyrics else { return };
         let made = Made {
             song: session.song_no,
@@ -165,6 +165,10 @@ impl LyricsPane {
         }
         self.line = None;
         self.target = None;
+    }
+
+    pub(super) fn lines(&self) -> Rc<Vec<Line>> {
+        self.lines.clone()
     }
 
     /// Keep the sung line in the middle, gliding to it. True while there is
@@ -275,8 +279,12 @@ fn breakable(pieces: Vec<Ruby>, room: f32) -> Vec<Vec<Piece>> {
 /// About how wide a piece is drawn: kana and kanji are as wide as they are
 /// high, other letters narrower.
 fn width_of(piece: &Ruby) -> f32 {
+    wide(&piece.text, piece.reading.as_deref())
+}
+
+fn wide(text: &str, reading: Option<&str>) -> f32 {
     let wide = |text: &str, size: f32| text.chars().map(|c| if c < '\u{1100}' { size * 0.62 } else { size }).sum::<f32>();
-    wide(&piece.text, WORDS).max(piece.reading.as_deref().map_or(0., |reading| wide(reading, FURIGANA)))
+    wide(text, WORDS).max(reading.map_or(0., |reading| wide(reading, FURIGANA)))
 }
 
 fn is_letter(c: char) -> bool {
@@ -305,10 +313,12 @@ fn news_of(translation: Translation) -> Option<&'static str> {
     }
 }
 
-/// Japanese with its furigana. Rows end only between parts, so that a long
-/// line never runs out of the screen and no reading is torn off its kanji.
-fn ruby_line(parts: &[Vec<Piece>]) -> Div {
-    let over = px(FURIGANA * 1.25);
+/// Japanese with its furigana, in letters of `size`. Rows end only between
+/// parts, so that a long line never runs out of the screen and no reading is
+/// torn off its kanji.
+pub(super) fn ruby_line(parts: &[Vec<Piece>], size: f32) -> Div {
+    let small = px(FURIGANA * size / WORDS);
+    let over = small * 1.25;
     let piece = |piece: &Piece| {
         v_flex()
             .flex_none()
@@ -317,7 +327,7 @@ fn ruby_line(parts: &[Vec<Piece>]) -> Div {
                     .w_full()
                     .h(over)
                     .text_center()
-                    .text_size(px(FURIGANA))
+                    .text_size(small)
                     .line_height(over)
                     .font_weight(FontWeight::NORMAL)
                     .whitespace_nowrap()
@@ -331,9 +341,23 @@ fn ruby_line(parts: &[Vec<Piece>]) -> Div {
         .w_full()
         .flex_wrap()
         .items_end()
-        .text_size(px(WORDS))
-        .line_height(px(WORDS * 1.25))
+        .text_size(px(size))
+        .line_height(px(size * 1.25))
         .children(parts.iter().map(|part| h_flex().flex_none().items_end().children(part.iter().map(piece))))
+}
+
+impl Line {
+    /// The size its words have to have to go into two rows `room` wide.
+    pub(super) fn size_for_two(&self, room: f32) -> f32 {
+        const SMALLEST: f32 = 15.;
+        let wide = match &self.ruby {
+            Some(parts) => parts.iter().flatten().map(|piece| wide(&piece.text, piece.reading.as_deref())).sum(),
+            None => wide(&self.text, None),
+        };
+        // Rows end before the edge, where a word does not fit any more.
+        let rows = wide / (room * 0.9);
+        if rows > 2. { (WORDS * 2. / rows).max(SMALLEST) } else { WORDS }
+    }
 }
 
 /// The room over the first line, with the way to a dictionary where the kanji
@@ -357,7 +381,7 @@ fn draw_top(hub: &Hub, room: Pixels, lacks: bool, p: Palette) -> AnyElement {
 
 fn draw_line(hub: &Hub, held: &Rc<Cell<Option<Instant>>>, line: &Line, n: usize, colour: Hsla) -> AnyElement {
     let words = match &line.ruby {
-        Some(parts) => ruby_line(parts),
+        Some(parts) => ruby_line(parts, WORDS),
         None => div().w_full().text_size(px(WORDS)).line_height(px(WORDS * 1.3)).child(line.text.clone()),
     };
     let (hub, held) = (hub.clone(), held.clone());
@@ -521,7 +545,7 @@ impl NowPlaying {
 
 #[cfg(test)]
 mod tests {
-    use super::{Piece, Ruby, breakable};
+    use super::{Line, Piece, Ruby, WORDS, breakable};
 
     fn piece(text: &str, reading: Option<&str>) -> Ruby {
         Ruby { text: text.into(), reading: reading.map(Into::into) }
@@ -530,6 +554,15 @@ mod tests {
     /// What each part says, without the readings.
     fn said(parts: &[Vec<Piece>]) -> Vec<String> {
         parts.iter().map(|part| part.iter().map(|piece| piece.text.as_ref()).collect()).collect()
+    }
+
+    #[test]
+    fn only_a_long_line_is_made_smaller() {
+        let line = |text: &str| Line { at: None, text: text.to_string().into(), ruby: None, reading: None, english: None };
+        assert_eq!(line("Hold me where the light begins").size_for_two(370.), WORDS);
+        let long = line("新しい朝を待っている私たちは、長い長い坂道をゆっくりと登っていくのでしょう").size_for_two(370.);
+        assert!((15. ..WORDS).contains(&long), "{long}");
+        assert_eq!(line(&"あ".repeat(400)).size_for_two(370.), 15., "but never too small to read");
     }
 
     #[test]

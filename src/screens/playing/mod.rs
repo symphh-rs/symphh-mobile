@@ -9,7 +9,6 @@ mod controls;
 mod lyrics;
 mod player;
 mod queue;
-mod touch;
 mod visual;
 
 use std::time::Instant;
@@ -18,15 +17,16 @@ use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::{ActiveTheme as _, h_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use symphh_engine::config::ColorStyle;
 
 use self::lyrics::{LyricsPane, TOLD};
 use self::queue::QueuePane;
-use self::touch::Grasp;
 use self::visual::VisualPane;
 use super::Hub;
 use crate::look::material::{Material as _, Palette, theme_colours};
 use crate::look::parts;
 use crate::look::seek::Tide;
+use crate::look::touch::Grasp;
 use crate::phone;
 use crate::session::{Lyrics, Session};
 
@@ -186,7 +186,13 @@ impl NowPlaying {
     /// does.
     fn settle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let seen = self.open && !self.away;
-        if self.open && self.shows == Shows::Lyrics && matches!(self.hub.session.read(cx).lyrics, Lyrics::Unloaded) {
+        let session = self.hub.session.read(cx);
+        let words = match self.shows {
+            Shows::Lyrics => true,
+            Shows::Visual => session.settings.visual_lyrics,
+            Shows::Player | Shows::Queue => false,
+        };
+        if self.open && words && matches!(session.lyrics, Lyrics::Unloaded) {
             self.hub.session.update(cx, |session, cx| session.want_lyrics(cx));
         }
         if seen && self.shows == Shows::Visual {
@@ -206,7 +212,7 @@ impl NowPlaying {
         match self.shows {
             Shows::Player | Shows::Queue => false,
             Shows::Lyrics => matches!(&session.lyrics, Lyrics::Ready(lines) if lines.iter().any(|line| line.at.is_some())),
-            Shows::Visual => true,
+            Shows::Visual => session.own.visual_awake,
         }
     }
 
@@ -239,7 +245,9 @@ impl Render for NowPlaying {
         let visual = self.shows == Shows::Visual;
         let session = self.hub.session.read(cx);
         let playing = session.playing;
-        let colours = match session.cover_colours.is_empty() {
+        // Mono means no colour at all, so there the theme's grey is used.
+        let mono = session.settings.color_style == ColorStyle::Mono;
+        let colours = match session.cover_colours.is_empty() || mono {
             true => theme_colours(theme.primary),
             false => session.cover_colours.clone(),
         };
@@ -247,7 +255,7 @@ impl Render for NowPlaying {
         let seconds = self.tide.step(playing, energy, colours, dark || visual);
         let mut moving = playing || self.tide.restless();
         if visual {
-            moving |= self.visual.step(session, seconds);
+            moving |= self.visual.step(session, &self.hub.over, seconds);
             self.visual.tidy(window, cx);
         }
         // Away, the phone draws nothing anyway.
@@ -266,7 +274,8 @@ impl Render for NowPlaying {
             Shows::Queue => self.draw_queue(seconds, screen.width, p, window, cx).into_any_element(),
             Shows::Visual => self.draw_visual(p, window, cx).into_any_element(),
         };
-        let switcher = (!visual || !self.visual.is_bare()).then(|| {
+        let shows = if visual { self.visual.buttons() } else { 1. };
+        let switcher = (shows > 0.01).then(|| {
             // Whatever is between it and the edge is not for the ring's tap.
             h_flex()
                 .absolute()
@@ -278,6 +287,7 @@ impl Render for NowPlaying {
                 .pt(FOOT - parts::TOUCH)
                 .items_start()
                 .occlude()
+                .opacity(shows)
                 .child(self.draw_switcher(p, cx))
         });
         div()
