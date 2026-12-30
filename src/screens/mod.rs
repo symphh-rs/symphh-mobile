@@ -26,6 +26,7 @@ use symphh_engine::library::{Track, TrackKey};
 use crate::look::covers::Covers;
 use crate::look::material::{self, Material as _, Palette, TEXT_FONT};
 use crate::look::parts::{self, Lead};
+use crate::phone;
 use crate::session::Session;
 
 /// How long a line of news stays on the screen.
@@ -199,7 +200,6 @@ pub struct Shell {
     noticed: Option<Instant>,
     away: bool,
     /// Whether the clock and battery are drawn light. Not told yet: `None`.
-    #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
     light_clock: Option<bool>,
     _watching: Vec<Subscription>,
 }
@@ -230,6 +230,15 @@ impl Shell {
                 }
             }),
         ];
+        phone::on_back({
+            let shell = cx.entity().downgrade();
+            let window = window.window_handle();
+            let mut cx = cx.to_async();
+            move || {
+                let went = window.update(&mut cx, |_, window, cx| shell.update(cx, |shell, cx| shell.went_back(window, cx)));
+                matches!(went, Ok(Ok(true)))
+            }
+        });
         // The line of progress on the small player.
         cx.spawn(async move |this, cx| {
             loop {
@@ -354,6 +363,19 @@ impl Shell {
             self.page = Slide::resting(1.);
         }
         cx.notify();
+    }
+
+    /// Android's Back: what is on top goes, then the tab gives way to Home.
+    /// False when there is nothing left, and the app is to leave the screen.
+    fn went_back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.sheet_shown.to > 0. || self.playing_shown.to > 0. || !self.opened().is_empty() {
+            self.back(window, cx);
+        } else if self.tab != Tab::Home {
+            self.pick_tab(Tab::Home, window, cx);
+        } else {
+            return false;
+        }
+        true
     }
 
     fn show_sheet(&mut self, sheet: Sheet, window: &mut Window, cx: &mut Context<Self>) {
@@ -576,21 +598,12 @@ impl Shell {
         )
     }
 
-    #[cfg(target_os = "ios")]
     fn match_clock(&mut self, cx: &App) {
         let shows_playing = self.playing_shown.at > 0.5;
         let light = cx.theme().is_dark() || (shows_playing && self.playing.read(cx).is_dark());
         if self.light_clock.replace(light) != Some(light) {
-            use gpui_platform_ios::StatusBarContentStyle::{Dark, Light};
-            gpui_platform_ios::ios::set_status_bar_style(if light { Light } else { Dark });
+            phone::light_clock(light);
         }
-    }
-
-    #[cfg(not(target_os = "ios"))]
-    fn match_clock(&mut self, cx: &App) {
-        // No clock over the window here. Asked all the same, so that what the
-        // iPhone's side needs is used on a computer too.
-        let _ = cx.theme().is_dark() || self.playing.read(cx).is_dark();
     }
 }
 

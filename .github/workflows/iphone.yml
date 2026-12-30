@@ -4,8 +4,11 @@
 # Nothing but a Mac can build for iOS, so this is the only place it happens.
 name: iPhone build
 
+# On `main` only, since a Mac takes its time. For another branch, run it by
+# hand (Actions, this workflow, "Run workflow").
 on:
   push:
+    branches: [main]
   workflow_dispatch:
 
 # A newer push stops the build of an older one.
@@ -17,31 +20,6 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  linux:
-    name: Test and build on Linux
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v5
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-
-      # What GPUI needs to open a window on Linux, as for the desktop app.
-      - name: Install what the Linux build needs
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config libasound2-dev libxcb1-dev libxkbcommon-dev \
-            libxkbcommon-x11-dev libwayland-dev libfontconfig1-dev \
-            libvulkan-dev libdbus-1-dev libssl-dev
-
-      - name: Test
-        run: cargo test --locked
-
-      - name: Build
-        run: cargo build --locked
-
   # GitHub's Macs: `macos-26` is the one `macos-latest` means. Jobs asking for
   # the older `macos-15` were often never given a machine through December
   # 2026 (github.com/actions/runner-images/issues/15291).

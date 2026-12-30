@@ -13,7 +13,7 @@ use std::{
 };
 
 use block2::RcBlock;
-use futures::channel::mpsc::UnboundedSender;
+use futures::channel::{mpsc::UnboundedSender, oneshot};
 use objc2::{AnyThread as _, MainThreadMarker, msg_send, rc::Retained, runtime::AnyObject};
 use objc2_avf_audio::{
     AVAudioSession, AVAudioSessionCategoryPlayback, AVAudioSessionInterruptionNotification,
@@ -190,6 +190,18 @@ pub fn keep_awake(on: bool) {
         Some(main) => UIApplication::sharedApplication(main).setIdleTimerDisabled(on),
         None => log::warn!("the screen can be kept awake from the main thread only"),
     }
+}
+
+pub fn light_clock(light: bool) {
+    use gpui_platform_ios::StatusBarContentStyle::{Dark, Light};
+    gpui_platform_ios::ios::set_status_bar_style(if light { Light } else { Dark });
+}
+
+pub fn on_back(_: impl FnMut() -> bool + 'static) {}
+
+/// Nothing to ask: the music is in the app's own folder.
+pub fn ask_for_music() -> Option<oneshot::Receiver<bool>> {
+    None
 }
 
 /// How far the lock screen's count, in seconds, may be from the song before it

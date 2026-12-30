@@ -3,7 +3,9 @@
 //! On a phone there is no terminal to look at. What the app and the engine
 //! log, and a panic if there is one, go into `symphh.log`, which on an iPhone
 //! lies in the app's Documents: the Files app shows it, and a computer the
-//! phone is plugged into can copy it.
+//! phone is plugged into can copy it. On Android it lies in
+//! `Android/data/io.github.symphhrs.symphh/files`, and what is printed goes to
+//! the system's log too.
 
 use std::fs::{File, OpenOptions};
 use std::io::Write as _;
@@ -20,7 +22,8 @@ impl log::Log for Record {
     /// What the app and the engine say, and from everything else only what
     /// went wrong: the libraries underneath are talkative.
     fn enabled(&self, metadata: &log::Metadata) -> bool {
-        let ours = metadata.target().starts_with("symphh");
+        // The backend for Android is the app's to keep an eye on as well.
+        let ours = ["symphh", "gpui_platform_android"].iter().any(|name| metadata.target().starts_with(name));
         metadata.level() <= if ours { log::Level::Info } else { log::Level::Warn }
     }
 

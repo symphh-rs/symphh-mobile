@@ -1,0 +1,109 @@
+# Builds the app for Android and starts it in an emulator. Nothing is
+# published: the APK is kept with the run, to be downloaded.
+name: Android build
+
+on:
+  push:
+  workflow_dispatch:
+
+# A newer push stops the build of an older one.
+concurrency:
+  group: apk-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  apk:
+    name: Build the APK (${{ matrix.for }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: arm64-v8a
+            target: aarch64-linux-android
+            for: phones
+          - abi: x86_64
+            target: x86_64-linux-android
+            for: the emulator
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # Every commit, so that the build number can be their count.
+          fetch-depth: 0
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.abi }}
+          cache-on-failure: true
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked --version 4.1.2
+
+      # The machine comes with Android's SDK and NDK.
+      - name: Build and put the app together
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          android/apk.sh ${{ matrix.abi }}
+
+      - name: Say what is in it
+        run: |
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 | sort -V | tail -1)"
+          unzip -lv dist/sympHH-${{ matrix.abi }}.apk
+          "$tools/aapt2" dump badging dist/sympHH-${{ matrix.abi }}.apk
+
+      - name: Keep the APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: sympHH-${{ matrix.abi }}-apk
+          path: dist/sympHH-${{ matrix.abi }}.apk
+          if-no-files-found: error
+
+  emulator:
+    name: Try it in an emulator
+    needs: apk
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      IMAGE: system-images;android-35;google_apis;x86_64
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: sympHH-x86_64-apk
+          path: dist
+
+      - name: Let the emulator use the machine's own virtualisation
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Start an emulator
+        run: |
+          mkdir -p seen
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          bin="$ANDROID_HOME/cmdline-tools/latest/bin"
+          (yes || true) | "$bin/sdkmanager" --install emulator platform-tools "$IMAGE" > /dev/null
+          echo no | "$bin/avdmanager" create avd -n phone -k "$IMAGE" -d pixel_6
+          nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -gpu swiftshader_indirect \
+            -no-snapshot -no-audio -no-boot-anim > seen/emulator.log 2>&1 &
+          timeout 600 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell \
+            'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+
+      - name: Try the app
+        run: android/try.sh dist/sympHH-x86_64.apk seen
+
+      - name: Keep what was seen
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: emulator
+          path: seen/

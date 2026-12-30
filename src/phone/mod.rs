@@ -1,13 +1,17 @@
-//! What only a phone has: the lock screen, calls, headphones, the sleeping screen.
+//! What only a phone has: the lock screen, calls, headphones, the sleeping
+//! screen, the clock above the app, the way back.
 //!
-//! An iPhone is the only phone so far. Anywhere else nothing here does
-//! anything, so that the rest of the app need not ask where it runs.
+//! On a computer nothing here does anything, so that the rest of the app need
+//! not ask where it runs.
 
 use std::path::Path;
 
-use futures::channel::mpsc::UnboundedSender;
+use futures::channel::{mpsc::UnboundedSender, oneshot};
 
-#[cfg(not(target_os = "ios"))]
+#[cfg(target_os = "android")]
+#[path = "android.rs"]
+mod system;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 #[path = "elsewhere.rs"]
 mod system;
 #[cfg(target_os = "ios")]
@@ -21,7 +25,7 @@ mod system;
 /// and `seek` wait for ever. So after any of the last four, call
 /// `prepare_sound` and open the output again before playing or seeking.
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[cfg_attr(not(target_os = "ios"), allow(dead_code, reason = "only a phone sends them"))]
+#[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code, reason = "only a phone sends them"))]
 pub enum Event {
     Play,
     Pause,
@@ -45,7 +49,7 @@ pub enum Event {
 }
 
 /// The song, for the lock screen.
-#[cfg_attr(not(target_os = "ios"), allow(dead_code, reason = "only a phone has a lock screen"))]
+#[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code, reason = "only a phone has a lock screen"))]
 pub struct NowPlaying<'a> {
     pub title: &'a str,
     pub artist: &'a str,
@@ -66,16 +70,17 @@ pub fn start(events: UnboundedSender<Event>) {
     system::start(events);
 }
 
-/// What the lock screen and Control Centre show. `None` clears them. Main
+/// What the lock screen and Control Centre, or Android's notifications, show. `None` clears them. Main
 /// thread. Cheap when called often: a cover already shown is not read again,
 /// and the system is told only when something is new.
 pub fn show(now: Option<NowPlaying>) {
     system::show(now);
 }
 
-/// Say that this app plays music (category Playback) and make its session
-/// active, which stops the music of other apps. To be called before the
-/// output is opened, each time. May be called from any thread; blocks briefly.
+/// Say that this app plays music, which stops the music of other apps: on an
+/// iPhone by its audio session, on Android by taking the audio focus. To be
+/// called before the output is opened, each time. May be called from any
+/// thread; blocks briefly.
 pub fn prepare_sound() -> Result<(), String> {
     system::prepare_sound()
 }
@@ -83,4 +88,24 @@ pub fn prepare_sound() -> Result<(), String> {
 /// Keep the screen from going dark while the visualiser or lyrics show. Main thread.
 pub fn keep_awake(on: bool) {
     system::keep_awake(on);
+}
+
+/// Whether the clock and battery over the app are drawn light. Main thread.
+pub fn light_clock(light: bool) {
+    system::light_clock(light);
+}
+
+/// What Android's Back does. `handler` says whether there was anything to go
+/// back from; when there was not, the app leaves the screen and plays on. An
+/// iPhone has no such button, only the swipe from the edge, which GPUI tells
+/// of by itself. Main thread, both this and the handler.
+pub fn on_back(handler: impl FnMut() -> bool + 'static) {
+    system::on_back(handler);
+}
+
+/// Ask the person to let the app read the music on the phone, which Android
+/// wants. `None` where there is nothing to ask, or they have said yes before.
+/// Otherwise their answer, which is no if it never comes.
+pub fn ask_for_music() -> Option<oneshot::Receiver<bool>> {
+    system::ask_for_music()
 }

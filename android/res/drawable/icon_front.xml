@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- assets/icons/symphh.svg, small enough for the middle that every shape of icon leaves. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="0.62"
+        android:scaleY="0.62"
+        android:translateX="24.24"
+        android:translateY="24.24">
+        <path
+            android:fillColor="@color/mark"
+            android:pathData="M18,32h9v32h-9z M35,20h9v56h-9z M52,20h9v56h-9z M69,32h9v32h-9z" />
+        <path
+            android:pathData="M5,48H11L14.5,41L22,50 M23,48L31,38L39,50 M57,50L65,38L73,48 M74,46L81.5,55L85,48H91"
+            android:strokeColor="@color/mark"
+            android:strokeLineJoin="miter"
+            android:strokeMiterLimit="8"
+            android:strokeWidth="4" />
+    </group>
+</vector>

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The icon's colours. The ground also shows for the moment before the app draws. -->
+    <color name="ground">#13131A</color>
+    <color name="mark">#C2149A</color>
+
+    <style name="Ground" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/ground</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+    <style name="App" parent="Ground" />
+</resources>

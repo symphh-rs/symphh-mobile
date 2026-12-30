@@ -112,6 +112,7 @@ impl Deck {
             pause_at: None,
             paused: true,
             stopped: false,
+            lost_since: None,
             done: 0,
             said: said.clone(),
             troubles: troubles.clone(),
@@ -212,6 +213,35 @@ impl Deck {
     }
 }
 
+/// On Android an output ends when the sound is to go elsewhere, to headphones
+/// just put in, say, and another has to be opened there. Not at once: when
+/// they are pulled out the system says so too, and then the music is to stop
+/// and not to go on aloud. Elsewhere the open output goes along by itself.
+const FOLLOW_AFTER: Option<Duration> =
+    if cfg!(target_os = "android") { Some(Duration::from_millis(400)) } else { None };
+
+/// What is to be done about an output that may have been lost.
+#[derive(Debug, PartialEq)]
+enum Follow {
+    /// Nothing, or nothing that can be done here.
+    No,
+    /// The sound is on its way to another output.
+    Soon,
+    Now,
+}
+
+fn follow(after: Option<Duration>, lost: bool, paused: bool, since: &mut Option<Instant>) -> Follow {
+    let Some(after) = after.filter(|_| lost && !paused) else {
+        *since = None;
+        return Follow::No;
+    };
+    if since.get_or_insert_with(Instant::now).elapsed() < after {
+        return Follow::Soon;
+    }
+    *since = None;
+    Follow::Now
+}
+
 /// The thread's side of it.
 struct Runner {
     player: Option<Player>,
@@ -222,6 +252,8 @@ struct Runner {
     paused: bool,
     /// The phone has stopped the output since it was opened.
     stopped: bool,
+    /// Since when a song that should sound has had no output.
+    lost_since: Option<Instant>,
     done: u64,
     said: Arc<Mutex<Said>>,
     troubles: Arc<Mutex<Vec<String>>>,
@@ -397,6 +429,12 @@ impl Runner {
 
     /// Housekeeping, and writing down how things stand.
     fn look(&mut self) {
+        let lost = self.player.as_ref().is_some_and(Player::output_lost);
+        let following = match follow(FOLLOW_AFTER, lost, self.paused, &mut self.lost_since) {
+            Follow::No => false,
+            Follow::Soon => true,
+            Follow::Now => self.reopen(),
+        };
         let Some(player) = &self.player else {
             if let Ok(mut said) = self.said.lock() {
                 *said = Said { done: self.done, ..Said::nothing() };
@@ -413,7 +451,7 @@ impl Runner {
         let now = Said {
             done: self.done,
             open: true,
-            lost,
+            lost: lost && !following,
             loaded: player.loaded(),
             finished,
             rate: player.song_rate(),
@@ -444,6 +482,20 @@ mod tests {
         assert_eq!(said.position(), Duration::from_millis(10_250));
         said.moving = false;
         assert_eq!(said.position(), Duration::from_secs(10));
+    }
+
+    #[test]
+    fn the_sound_is_followed_after_a_moment_unless_it_was_paused_meanwhile() {
+        let (after, mut since) = (Some(Duration::from_millis(400)), None);
+        assert_eq!(follow(after, false, false, &mut since), Follow::No);
+        assert_eq!(follow(after, true, false, &mut since), Follow::Soon);
+        since = Some(Instant::now() - Duration::from_secs(1));
+        assert_eq!(follow(after, true, true, &mut since), Follow::No, "the headphones were pulled out");
+        assert_eq!(since, None);
+        since = Some(Instant::now() - Duration::from_secs(1));
+        assert_eq!(follow(after, true, false, &mut since), Follow::Now);
+        assert_eq!(follow(after, true, false, &mut since), Follow::Soon, "and the wait begins again");
+        assert_eq!(follow(None, true, false, &mut since), Follow::No);
     }
 
     #[test]

@@ -1,0 +1,40 @@
+# Runs the tests, and builds the window the app is on a computer.
+name: Tests
+
+on:
+  push:
+  workflow_dispatch:
+
+# A newer push stops the run of an older one.
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    name: Test and build on Linux
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      # What GPUI needs to open a window on Linux, as for the desktop app.
+      - name: Install what the Linux build needs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libasound2-dev libxcb1-dev libxkbcommon-dev \
+            libxkbcommon-x11-dev libwayland-dev libfontconfig1-dev \
+            libvulkan-dev libdbus-1-dev libssl-dev
+
+      - name: Test
+        run: cargo test --locked
+
+      - name: Build
+        run: cargo build --locked

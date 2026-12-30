@@ -260,6 +260,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "android-activity"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "39293b3bf2f082f97795562c97b34b3b0838d487ca06675fbb6756db721ffbaa"
+dependencies = [
+ "android_system_properties",
+ "bitflags 2.13.2",
+ "cc",
+ "jni",
+ "libc",
+ "log",
+ "ndk",
+ "ndk-context",
+ "ndk-sys",
+ "num_enum",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "android_system_properties"
 version = "0.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2844,6 +2863,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "gpui_platform_android"
+version = "0.3.0"
+dependencies = [
+ "android-activity",
+ "anyhow",
+ "futures",
+ "gpui",
+ "gpui_renderer_wgpu",
+ "jni",
+ "libc",
+ "log",
+ "memmap2",
+ "ndk",
+ "ndk-sys",
+ "parking_lot",
+ "raw-window-handle",
+ "uuid",
+]
+
+[[package]]
 name = "gpui_platform_apple"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4587,6 +4626,7 @@ dependencies = [
  "log",
  "ndk-sys",
  "num_enum",
+ "raw-window-handle",
  "thiserror 1.0.69",
 ]
 
@@ -7152,16 +7192,21 @@ dependencies = [
 name = "symphh-mobile"
 version = "0.1.0"
 dependencies = [
+ "android-activity",
  "anyhow",
  "block2 0.6.2",
  "futures",
  "gpui",
  "gpui-kit",
  "gpui_platform",
+ "gpui_platform_android",
  "gpui_platform_ios",
  "image",
+ "jni",
+ "libc",
  "log",
  "material-colors",
+ "ndk-context",
  "objc2 0.6.5",
  "objc2-avf-audio",
  "objc2-core-foundation",

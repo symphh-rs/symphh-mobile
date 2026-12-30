@@ -6,6 +6,11 @@ description = "sympHH for phones: a music player for Navidrome, Jellyfin and the
 license = "GPL-3.0-only"
 repository = "https://github.com/symphh-rs/symphh-mobile"
 
+# All of the app, which Android loads as a library (see android/apk.sh).
+[lib]
+name = "symphh_mobile"
+path = "src/lib.rs"
+
 [[bin]]
 name = "symphh"
 path = "src/main.rs"
@@ -45,9 +50,18 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 objc2-media-player = { version = "0.3", default-features = false, features = ["std", "block2", "MPMediaItem", "MPNowPlayingInfoCenter", "MPRemoteCommand", "MPRemoteCommandCenter", "MPRemoteCommandEvent"] }
 objc2-ui-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "UIApplication", "UIImage", "UIResponder"] }
 
+# GPUI 0.3.0 has no backend for Android, so the app carries one (see
+# android/backend/README.md). `src/phone` talks to the app's Java through jni.
+[target.'cfg(target_os = "android")'.dependencies]
+android-activity = { version = "0.6.1", features = ["native-activity"] }
+gpui_platform_android = { path = "android/backend" }
+jni = "0.22"
+libc = "0.2"
+ndk-context = "0.1"
+
 # Anywhere else the app opens as a window the size of a phone, for building
 # its screens. The features are the ones the desktop app builds GPUI with.
-[target.'cfg(not(target_os = "ios"))'.dependencies]
+[target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
 gpui = { version = "=0.3.0", default-features = false, features = ["font-kit", "wayland", "x11"] }
 gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit", "wayland", "x11", "runtime_shaders"] }
 

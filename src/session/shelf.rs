@@ -11,6 +11,7 @@ use symphh_engine::sources::{self, ServerKind};
 
 use super::keep::{self, Remembered};
 use super::{AlbumSort, Found, PHONE_MUSIC, ServerPlaylists, Session, Status, TrackSort};
+use crate::phone;
 
 impl Session {
     pub fn source(&self, id: &str) -> Option<&SourceConfig> {
@@ -55,6 +56,26 @@ impl Session {
 
     /// Show the music kept on the phone, or read it again.
     pub fn add_phone_music(&mut self, cx: &mut Context<Self>) {
+        // Android has the person say first that the app may read it.
+        if let Some(answer) = phone::ask_for_music() {
+            cx.spawn(async move |this, cx| {
+                let may = answer.await.unwrap_or(false);
+                this.update(cx, |this, cx| {
+                    if may {
+                        this.take_phone_music(cx);
+                    } else {
+                        this.say("sympHH may not read the music on this phone. You can allow it in the phone's settings, under Apps.", cx);
+                    }
+                })
+                .ok();
+            })
+            .detach();
+            return;
+        }
+        self.take_phone_music(cx);
+    }
+
+    fn take_phone_music(&mut self, cx: &mut Context<Self>) {
         if let Some(source) = self.source(PHONE_MUSIC).cloned() {
             if source.enabled { self.sync(source, cx) } else { self.enable_source(PHONE_MUSIC, true, cx) }
             return;

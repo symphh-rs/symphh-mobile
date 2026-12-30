@@ -10,7 +10,7 @@ pub struct Place {
     pub data: PathBuf,
     pub cache: PathBuf,
     /// Songs the person puts on the phone. On an iPhone it is what the Files
-    /// app shows as the app's folder.
+    /// app shows as the app's folder, on Android the phone's Music folder.
     pub music: PathBuf,
     pub log: PathBuf,
     /// The app's own folder, which all of these are in.
@@ -49,11 +49,56 @@ impl Place {
                 home: base,
             }
         };
-        // The engine makes its own three. The log's folder is ours to make.
-        if let Some(folder) = place.log.parent() {
+        place.made()
+    }
+
+    /// On Android, in the two folders the system gives the app: one that
+    /// nothing else can read, and one that a computer the phone is plugged
+    /// into can, which is for the log.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub fn on_android(private: Option<PathBuf>, shared: Option<PathBuf>) -> Self {
+        let files = private.unwrap_or_else(|| "/data/data/io.github.symphhrs.symphh/files".into());
+        let home = files.parent().map_or_else(|| files.clone(), PathBuf::from);
+        // The shared one is `Android/data/<app>/files` on the phone's storage,
+        // which is another for each person who uses the phone.
+        let storage = shared.as_deref().and_then(|folder| folder.ancestors().nth(4));
+        let storage = storage.map_or_else(|| PathBuf::from("/storage/emulated/0"), PathBuf::from);
+        Self {
+            config: files.join("config"),
+            data: files.join("data"),
+            cache: home.join("cache/symphh"),
+            music: storage.join("Music"),
+            log: shared.unwrap_or(files).join("symphh.log"),
+            home,
+        }
+        .made()
+    }
+
+    /// The engine makes its own three. The log's folder is ours to make.
+    fn made(self) -> Self {
+        if let Some(folder) = self.log.parent() {
             let _ = std::fs::create_dir_all(folder);
         }
-        let _ = std::fs::create_dir_all(&place.cache);
-        place
+        let _ = std::fs::create_dir_all(&self.cache);
+        self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn android_folders_are_the_ones_of_the_person_using_the_phone() {
+        let base = std::env::temp_dir().join(format!("symphh-place-{}", std::process::id()));
+        let private = base.join("data/user/10/app/files");
+        let shared = base.join("storage/emulated/10/Android/data/app/files");
+        let place = Place::on_android(Some(private.clone()), Some(shared.clone()));
+        assert_eq!(place.music, base.join("storage/emulated/10/Music"));
+        assert_eq!(place.log, shared.join("symphh.log"));
+        assert_eq!(place.config, private.join("config"));
+        assert_eq!(place.cache, base.join("data/user/10/app/cache/symphh"));
+        assert!(place.cache.is_dir() && shared.is_dir());
+        std::fs::remove_dir_all(base).unwrap();
     }
 }
