@@ -55,7 +55,8 @@
 		<string>audio</string>
 	</array>
 	<!-- The app's Documents show in the Files app and to a computer the phone
-	     is plugged into. The log is written there; later, music put there. -->
+	     is plugged into. Music put there is played, and the log is written
+	     there. -->
 	<key>UIFileSharingEnabled</key>
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>

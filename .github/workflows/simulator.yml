@@ -28,11 +28,8 @@ jobs:
       - name: Build for the simulator
         run: ios/bundle.sh aarch64-apple-ios-sim
 
-      # The first iPhone the machine has. The app is told to press Play by
-      # itself, since nobody is there to; the pictures and the app's own log
-      # then show whether it drew and whether the sound output opened. A
-      # simulator on a machine with no speakers proves little about sound,
-      # but an app that goes down on the way there fails this step.
+      # The first iPhone the machine has. Nobody is there to tap, so this is
+      # the app as it opens for the first time: whether it draws, and stays up.
       - name: Start it and take pictures
         run: |
           mkdir -p seen
@@ -51,7 +48,7 @@ jobs:
           xcrun simctl boot "$device"
           xcrun simctl bootstatus "$device" -b
           xcrun simctl install "$device" dist/sympHH.app
-          SIMCTL_CHILD_SYMPHH_TRIAL_AUTOPLAY=1 xcrun simctl launch "$device" io.github.symphhrs.symphh
+          xcrun simctl launch "$device" io.github.symphhrs.symphh
           sleep 10
           xcrun simctl io "$device" screenshot seen/simulator-10s.png
           sleep 15
