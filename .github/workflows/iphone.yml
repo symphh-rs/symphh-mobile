@@ -136,20 +136,21 @@ jobs:
           path: seen/
 
       # The phone's build is made even when the simulator's went wrong, so
-      # that there is something to compare with; the job still fails.
+      # that there is something to compare with; the job still fails. Not when
+      # the run was cancelled, though: a newer push must be able to stop it.
       - name: Build the IPA
-        if: always()
+        if: ${{ !cancelled() }}
         run: ios/bundle.sh aarch64-apple-ios
 
       - name: Say what is in it
-        if: always()
+        if: ${{ !cancelled() }}
         run: |
           file dist/sympHH.app/symphh
           ls -la dist/sympHH.app
           plutil -p dist/sympHH.app/Info.plist | head -40
 
       - name: Keep the IPA
-        if: always()
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
           name: sympHH-unsigned-ipa-${{ matrix.runner }}
