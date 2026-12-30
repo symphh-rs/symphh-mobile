@@ -31,29 +31,21 @@ use symphh_engine::library::{Track, TrackKey};
 use crate::look::covers::Covers;
 use crate::look::material::{self, Material as _, Palette, TEXT_FONT};
 use crate::look::parts::{self, Lead};
+use crate::look::skip::Skip;
+use crate::look::touch::pulled;
 use crate::phone;
-use crate::session::Session;
+use crate::session::{MiniButtons, Session, Tab};
 use self::pull::{Pull, Pulled};
 
 /// How long a line of news stays on the screen.
 const NOTICE: Duration = Duration::from_secs(5);
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Tab {
-    Home,
-    Library,
-    Playlists,
-    Search,
-}
-
-impl Tab {
-    const ALL: [(Tab, &str, Lucide); 4] = [
-        (Tab::Home, "Home", Lucide::House),
-        (Tab::Library, "Library", Lucide::Library),
-        (Tab::Playlists, "Playlists", Lucide::ListMusic),
-        (Tab::Search, "Search", Lucide::Search),
-    ];
-}
+const TABS: [(Tab, &str, Lucide); 4] = [
+    (Tab::Home, "Home", Lucide::House),
+    (Tab::Library, "Library", Lucide::Library),
+    (Tab::Playlists, "Playlists", Lucide::ListMusic),
+    (Tab::Search, "Search", Lucide::Search),
+];
 
 /// A page opened over a tab. Named by what it shows and not by its place in
 /// the library, which changes whenever a source is read again.
@@ -68,6 +60,8 @@ pub enum Page {
     Sources,
     AddServer,
     Settings,
+    /// One group of them.
+    Setting(settings::Group),
 }
 
 /// A panel that comes up from the bottom.
@@ -86,6 +80,8 @@ pub enum Sheet {
     Dictionary,
     /// The visualiser's settings, under the picture they change.
     Visual,
+    /// Asks for a name.
+    Name { title: SharedString, button: &'static str, on_done: Rc<dyn Fn(String, &mut Window, &mut App)> },
     /// One of a few.
     Pick {
         title: SharedString,
@@ -150,28 +146,28 @@ impl Hub {
         if shown { MINI + MINI_GAP * 2. } else { px(0.) }
     }
 
+    /// The song at `n` of a list was tapped.
+    pub fn tapped_song(&self, list: &[usize], n: usize, window: &mut Window, cx: &mut App) {
+        let was = self.session.read(cx).song_no;
+        self.session.update(cx, |session, cx| session.tapped(list, n, cx));
+        let session = self.session.read(cx);
+        if session.own.opens_by_itself && session.song_no != was {
+            self.now_playing(true, window, cx);
+        }
+    }
+
     /// A row for the song at `n` of `list`, which holds places in the
     /// library: a tap plays the list from there, a long press opens its menu.
     pub fn song(&self, id: impl Into<ElementId>, list: &Rc<Vec<usize>>, n: usize, lead: Option<Lead>, cx: &App) -> AnyElement {
         let session = self.session.read(cx);
         let Some((place, track)) = list.get(n).and_then(|&place| Some((place, session.library.tracks.get(place)?))) else {
-            return div().h(parts::ROW).into_any_element();
+            return div().h(parts::row_height()).into_any_element();
         };
         let lead = lead.unwrap_or_else(|| Lead::Cover(session.library.cover_of(place).cloned()));
         let (hub, list, menu) = (self.clone(), list.clone(), self.clone());
         let pressed = Box::new(track.clone());
         parts::song_row(id, track, lead, track.artist.clone(), session.is_current(track), cx.m3())
-            .on_click(move |_, _, cx| {
-                hub.session.update(cx, |session, cx| {
-                    // Tapped while it is on: it goes on or stops, not over.
-                    let on = list.get(n).and_then(|&place| session.library.tracks.get(place));
-                    if on.is_some_and(|track| session.is_current(track)) {
-                        session.toggle(cx);
-                    } else {
-                        session.play(list.to_vec(), n, cx);
-                    }
-                });
-            })
+            .on_click(move |_, window, cx| hub.tapped_song(&list, n, window, cx))
             .map(|row| {
                 parts::long_press(row, move |window, cx| {
                     menu.sheet(Sheet::Song { track: pressed.clone(), queued: None }, window, cx);
@@ -227,6 +223,8 @@ pub struct Shell {
     page: Slide,
     playing: Entity<playing::NowPlaying>,
     playing_shown: Slide,
+    /// The small player pushed sideways, to another song.
+    skip: Skip,
     sheet: Option<AnyView>,
     /// It leaves the screen over it as it is.
     sheet_clear: bool,
@@ -298,15 +296,17 @@ impl Shell {
             }
         })
         .detach();
+        let first = session.read(cx).own.opens_at();
         let mut this = Self {
             hub,
             covers: cx.new(|_| Covers::new()),
-            tab: Tab::Home,
+            tab: first,
             tabs,
             pages: Default::default(),
             page: Slide::resting(1.),
             playing,
             playing_shown: Slide::resting(0.),
+            skip: Skip::new(),
             sheet: None,
             sheet_clear: false,
             sheet_shown: Slide::resting(0.),
@@ -383,6 +383,7 @@ impl Shell {
             Page::Sources => cx.new(|cx| sources::Sources::new(hub, window, cx)).into(),
             Page::AddServer => cx.new(|cx| add_server::AddServer::new(hub, window, cx)).into(),
             Page::Settings => cx.new(|cx| settings::SettingsPage::new(hub, window, cx)).into(),
+            Page::Setting(group) => cx.new(|cx| settings::GroupPage::new(hub, group, cx)).into(),
         };
         self.opened().push(Opened { page, view });
         self.page = Slide::resting(0.);
@@ -414,15 +415,18 @@ impl Shell {
         cx.notify();
     }
 
-    /// Android's Back: what is on top goes, then the tab gives way to Home.
+    /// Android's Back: what is on top goes, then the tab gives way to the one
+    /// the app opens on.
     /// False when there is nothing left, and the app is to leave the screen.
     fn went_back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.sheet_shown.to > 0. || self.playing_shown.to > 0. || !self.opened().is_empty() {
             self.back(window, cx);
-        } else if self.tab != Tab::Home {
-            self.pick_tab(Tab::Home, window, cx);
         } else {
-            return false;
+            let first = self.hub.session.read(cx).own.opens_at();
+            if self.tab == first {
+                return false;
+            }
+            self.pick_tab(first, window, cx);
         }
         true
     }
@@ -535,7 +539,7 @@ impl Shell {
     }
 
     /// The small player. It floats over the page, which goes on behind it.
-    fn draw_mini(&self, p: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn draw_mini(&self, wide: f32, p: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
         let session = self.hub.session.read(cx);
         let track = session.current()?;
         let part = if track.secs > 0 { (session.position() / track.secs as f32).clamp(0., 1.) } else { 0. };
@@ -543,6 +547,21 @@ impl Shell {
         let words = parts::two_lines(track.title.clone(), track.artist.clone(), p.on_surface, p);
         let picture = parts::cover(track.cover.as_ref(), &track.album, px(44.), px(10.));
         let shadow = BoxShadow::new(px(0.), px(4.), black().opacity(0.3)).blur_radius(px(16.));
+        let (shift, strength) = self.skip.place(wide);
+        let buttons = session.own.mini_buttons;
+        let pushes = session.own.mini_swipe.then(|| {
+            let shell = cx.entity().downgrade();
+            pulled(&self.skip.aside, move |by, _, bounds, _, cx| {
+                shell
+                    .update(cx, |this, cx| {
+                        if let Some(to) = this.skip.moved(by, f32::from(bounds.size.width)) {
+                            this.hub.session.update(cx, |session, cx| session.skip(to, cx));
+                        }
+                        cx.notify();
+                    })
+                    .ok();
+            })
+        });
         let mini = h_flex()
             .id("mini")
             .absolute()
@@ -567,8 +586,26 @@ impl Shell {
                     this.show_playing(true, window, cx);
                 }
             }))
-            .child(picture)
-            .child(words)
+            .child(
+                h_flex()
+                    .relative()
+                    .left(px(shift))
+                    .opacity(strength)
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(11.))
+                    .child(picture)
+                    .child(words),
+            )
+            .children(pushes)
+            .when(buttons == MiniButtons::All, |mini| {
+                mini.child(parts::icon_button("mini-previous", Lucide::SkipBack, p.on_surface, p).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.hub.session.update(cx, |session, cx| session.previous(cx));
+                    },
+                )))
+            })
             .child(
                 div()
                     .id("mini-play")
@@ -586,12 +623,14 @@ impl Shell {
                     }))
                     .child(parts::icon(state, 19., p.on_primary)),
             )
-            .child(parts::icon_button("mini-next", Lucide::SkipForward, p.on_surface, p).on_click(cx.listener(
-                |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.hub.session.update(cx, |session, cx| session.next(cx));
-                },
-            )))
+            .when(buttons != MiniButtons::Play, |mini| {
+                mini.child(parts::icon_button("mini-next", Lucide::SkipForward, p.on_surface, p).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.hub.session.update(cx, |session, cx| session.next(cx));
+                    },
+                )))
+            })
             .child(
                 div()
                     .absolute()
@@ -606,9 +645,11 @@ impl Shell {
         Some(mini.into_any_element())
     }
 
-    /// The four tabs along the bottom.
+    /// The tabs along the bottom.
     fn draw_dock(&self, bottom: Pixels, p: Palette, cx: &mut Context<Self>) -> Div {
-        let tabs = Tab::ALL.iter().map(|&(tab, name, picture)| {
+        let own = &self.hub.session.read(cx).own;
+        let shown = TABS.iter().filter(|(tab, ..)| own.shows_tab(*tab));
+        let tabs = shown.map(|&(tab, name, picture)| {
             let on = self.tab == tab;
             let colour = if on { p.on_surface } else { p.on_surface_variant };
             v_flex()
@@ -767,6 +808,7 @@ impl Render for Shell {
         for slide in [&mut self.page, &mut self.playing_shown, &mut self.sheet_shown, &mut self.pull.down, &mut self.player_pull.down] {
             moving |= slide.step();
         }
+        moving |= self.skip.step();
         if self.sheet_shown.at == 0. && self.sheet_shown.to == 0. && self.sheet.take().is_some() {
             // Or the keyboard of a field in it would stay.
             window.blur(cx);
@@ -810,7 +852,7 @@ impl Render for Shell {
                         .size_full()
                         .pt(insets.top)
                         .when(typing, |page| page.pb(keyboard))
-                        .child(self.draw_pages(size.width).when(!typing, |pages| pages.children(self.draw_mini(p, cx))))
+                        .child(self.draw_pages(size.width).when(!typing, |pages| pages.children(self.draw_mini(f32::from(size.width), p, cx))))
                         .when(!typing, |page| page.child(self.draw_dock(insets.bottom, p, cx))),
                 )
             })

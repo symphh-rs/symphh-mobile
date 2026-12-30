@@ -67,6 +67,8 @@ pub(super) struct AndroidWindowState {
     /// The drawable size in device pixels, and device pixels per logical pixel.
     physical_size: Cell<Size<DevicePixels>>,
     scale_factor: Cell<f32>,
+    /// The app's own part in it, as it was when the geometry was last read.
+    scale_percent: Cell<u32>,
     appearance: Cell<WindowAppearance>,
     active: Cell<bool>,
     visibility: Cell<WindowVisibility>,
@@ -139,6 +141,7 @@ impl AndroidWindow {
             renderer: RefCell::new(renderer),
             physical_size: Cell::new(physical_size),
             scale_factor: Cell::new(display::scale_factor_for_dpi(platform::density_dpi())),
+            scale_percent: Cell::new(display::scale_percent()),
             appearance: Cell::new(platform::system_appearance()),
             active: Cell::new(false),
             visibility: Cell::new(WindowVisibility::Visible),
@@ -239,6 +242,10 @@ impl AndroidWindowState {
 
     /// Runs GPUI's frame callback for a vsync.
     pub(super) fn request_frame(&self) {
+        let scale_percent = display::scale_percent();
+        if self.scale_percent.replace(scale_percent) != scale_percent && self.refresh_geometry() {
+            self.notify_resize();
+        }
         self.request_frame_callback.with(|callback| {
             let force_render = self.force_next_frame.replace(false);
             callback(RequestFrameOptions {

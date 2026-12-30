@@ -27,6 +27,8 @@ What was changed to fit it to 0.3.0:
   without suggestions.
 - `src/android/back.rs` is new: 0.3.0 never says what Back does, so the app
   does, through `on_back`.
+- `src/android/display.rs`, `src/android/window.rs`: the app can have all of it
+  drawn larger or smaller than the phone's own scale, through `set_scale`.
 
 The example, its scripts and the tests' runner were left out. Should GPUI take
 in an Android backend, this folder is to go.

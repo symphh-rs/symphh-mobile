@@ -28,6 +28,9 @@ enum Order {
     Seek(Duration),
     Effects(Effects),
     Speed(f32),
+    /// The levelling of the playing song and, if there is one, of the song
+    /// lined up behind it, in decibels.
+    Gains(f32, Option<f32>),
     /// The phone has stopped the output: open it again before the next sound.
     OutputStopped,
 }
@@ -169,14 +172,16 @@ impl Deck {
         self.order(Order::Seek(to));
     }
 
-    #[allow(dead_code)] // The equaliser and the rest come with the second round.
     pub fn set_effects(&mut self, effects: Effects) {
         self.order(Order::Effects(effects));
     }
 
-    #[allow(dead_code)] // As above.
     pub fn set_speed(&mut self, speed: f32) {
         self.order(Order::Speed(speed));
+    }
+
+    pub fn set_gains(&mut self, playing: f32, lined_up: Option<f32>) {
+        self.order(Order::Gains(playing, lined_up));
     }
 
     /// The phone has stopped the output, for a call or because headphones were
@@ -454,6 +459,12 @@ impl Runner {
                 }
                 self.speed = speed;
             }
+            Order::Gains(playing, lined_up) => {
+                if let Some(player) = &self.player {
+                    let (playing, lined_up) = gains_to_set(playing, lined_up, player.loaded());
+                    player.set_gains(playing, lined_up);
+                }
+            }
             Order::OutputStopped => self.stopped = true,
         }
     }
@@ -499,6 +510,17 @@ impl Runner {
         {
             *samples = player.recent();
         }
+    }
+}
+
+/// The levelling for the song that sounds and for the one behind it. `loaded`
+/// is how many songs the player holds: once one has gone over into the next,
+/// and until the app notices, only the later one is left. Both are then its
+/// own, since until its first sound the player still counts the one before.
+fn gains_to_set(playing: f32, lined_up: Option<f32>, loaded: usize) -> (f32, f32) {
+    match lined_up {
+        Some(next) if loaded <= 1 => (next, next),
+        next => (playing, next.unwrap_or(0.)),
     }
 }
 

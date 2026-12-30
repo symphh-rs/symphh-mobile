@@ -27,7 +27,7 @@ impl Sources {
         let (switched, switched_id, on) = (self.hub.clone(), source.id.clone(), source.enabled);
         parts::row(("source", n), false, p)
             .h_auto()
-            .min_h(parts::ROW)
+            .min_h(parts::row_height())
             .py(px(7.))
             .pr_0()
             .gap_0()

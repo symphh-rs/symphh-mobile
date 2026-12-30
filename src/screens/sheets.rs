@@ -50,7 +50,7 @@ struct Listed {
 }
 
 impl SheetView {
-    pub fn new(hub: Hub, sheet: Sheet, _: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(hub: Hub, sheet: Sheet, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let session = hub.session.read(cx);
         let covers = match &sheet {
             Sheet::Songs { songs, .. } => first_covers(&session.library, songs),
@@ -59,6 +59,9 @@ impl SheetView {
         let picked = session.settings.japanese_dictionary.unwrap_or(Dictionary::Ipadic);
         let mut this = Self { hub, sheet, done: false, sure: false, picked, lists: Vec::new(), lists_scroll: ScrollHandle::new(), covers, name: None };
         this.list_playlists(cx);
+        if matches!(this.sheet, Sheet::Name { .. }) {
+            this.ask_name(window, cx);
+        }
         this
     }
 
@@ -190,14 +193,14 @@ impl SheetView {
 
     // ---- Into a playlist ------------------------------------------------
 
-    /// The first row turns into a field for the name.
+    /// Where a name is wanted there is a field from here on.
     fn ask_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = cx.new(|cx| {
             InputState::new(window, cx).autocapitalize(Autocapitalize::Sentences).input_action(TextInputAction::Done)
         });
         let entered = cx.subscribe_in(&name, window, |this, _, event: &InputEvent, window, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {
-                this.make_playlist(window, cx);
+                this.named(window, cx);
             }
         });
         typing::focus(&name, window, cx);
@@ -205,19 +208,28 @@ impl SheetView {
         cx.notify();
     }
 
-    fn make_playlist(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Sheet::AddTo(track), Some((field, _))) = (&self.sheet, &self.name) else { return };
-        let (key, name) = (track.key(), field.read(cx).value().trim().to_string());
+    /// The name is there: do what it was asked for.
+    fn named(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((field, _)) = &self.name else { return };
+        let name = field.read(cx).value().trim().to_string();
         if name.is_empty() {
             typing::focus(field, window, cx);
             return;
         }
         window.blur(cx);
-        self.act(cx, |session, cx| {
-            // First, so that it gives way to what is said when it goes wrong.
-            session.say(format!("Added to {name}"), cx);
-            session.new_playlist(&name, Some(key), cx);
-        });
+        match self.sheet.clone() {
+            Sheet::AddTo(track) => self.act(cx, |session, cx| {
+                // First, so that it gives way to what is said when it goes wrong.
+                session.say(format!("Added to {name}"), cx);
+                session.new_playlist(&name, Some(track.key()), cx);
+            }),
+            Sheet::Name { on_done, .. } => {
+                if self.finish(cx) {
+                    on_done(name, window, cx);
+                }
+            }
+            _ => {}
+        }
     }
 
     fn draw_new_playlist(&self, p: Palette, window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -228,6 +240,11 @@ impl SheetView {
                 .child(div().text_size(px(14.5)).font_weight(FontWeight::MEDIUM).child("New playlist"))
                 .into_any_element();
         };
+        self.draw_name(name, "Create", p, window, cx).into_any_element()
+    }
+
+    /// The field for a name, with the button for when it is there.
+    fn draw_name(&self, name: &Entity<InputState>, button: &'static str, p: Palette, window: &Window, cx: &mut Context<Self>) -> Div {
         let this = cx.weak_entity();
         let field = Field {
             label: "Name",
@@ -238,7 +255,7 @@ impl SheetView {
             still: false,
             right: None,
             on_return: Rc::new(move |window, cx| {
-                this.update(cx, |this, cx| this.make_playlist(window, cx)).ok();
+                this.update(cx, |this, cx| this.named(window, cx)).ok();
             }),
         };
         h_flex()
@@ -247,12 +264,11 @@ impl SheetView {
             .gap(px(10.))
             .child(div().flex_1().min_w_0().child(field.draw(p, window, cx)))
             .child(
-                parts::pill("make-playlist", None, "Create", true, p)
+                parts::pill("named", None, button, true, p)
                     .flex_none()
                     .px(px(20.))
-                    .on_click(cx.listener(|this, _, window, cx| this.make_playlist(window, cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.named(window, cx))),
             )
-            .into_any_element()
     }
 
     fn draw_add_to(&self, track: &Track, p: Palette, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -508,6 +524,10 @@ impl Render for SheetView {
             Sheet::Dictionary => self.draw_dictionary(p, cx),
             // Has a view of its own.
             Sheet::Visual => v_flex(),
+            Sheet::Name { title, button, .. } => {
+                let field = self.name.as_ref().map(|(name, _)| self.draw_name(name, button, p, window, cx));
+                v_flex().child(parts::headline(title, 23.).px(SIDE).pb(px(8.))).children(field)
+            }
             Sheet::Pick { title, options, chosen, on_pick } => self.draw_pick(title, &options, chosen, on_pick, p, cx),
         }
     }

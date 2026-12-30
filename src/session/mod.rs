@@ -15,6 +15,8 @@ mod play;
 mod shelf;
 mod words;
 
+pub use own::{AlbumsAs, Curve, MiniButtons, OpensOn, TapPlays, Tab, Twice};
+
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -34,6 +36,7 @@ use symphh_engine::sources::{self, Conversion};
 
 use crate::deck::Deck;
 use crate::look::material::{self, Rgb};
+use crate::look::parts;
 use crate::look::scene::Style;
 use crate::order::Dice;
 use crate::phone;
@@ -163,6 +166,8 @@ pub struct Session {
     fetching: HashSet<String>,
     cover_epoch: u64,
     history: History,
+    /// Goes up with every song that counts as played.
+    pub history_rev: u64,
 
     // The queue and the sound.
     pub queue: Vec<Track>,
@@ -255,6 +260,8 @@ impl Session {
         });
         let deck = Deck::start(settings.playback.effects.clone(), settings.playback.speed);
         let own = own::Own::load(&place);
+        parts::set_rows(own.compact, own.row_covers);
+        phone::set_scale(settings.interface_scale());
         let mut this = Self {
             place,
             written: (settings.clone(), own.clone()),
@@ -277,6 +284,7 @@ impl Session {
             fetching: HashSet::new(),
             cover_epoch: 0,
             history: config::load_history(),
+            history_rev: 0,
             queue: Vec::new(),
             queue_rev: 0,
             at: 0,
@@ -384,6 +392,12 @@ impl Session {
             self.scheme_cover = None;
             self.update_scheme(cx);
         }
+        if self.settings.playback != before.playback {
+            self.playback_changed(&before.playback, cx);
+        }
+        if self.settings.interface_size != before.interface_size {
+            phone::set_scale(self.settings.interface_scale());
+        }
         if self.settings.song_cache_mb < before.song_cache_mb {
             let (limit, keep) = (self.settings.song_cache_mb, self.songs_in_use());
             cx.background_executor().spawn(async move { sources::shrink_song_cache(limit, &keep) }).detach();
@@ -396,6 +410,7 @@ impl Session {
 
     pub fn try_own(&mut self, change: impl FnOnce(&mut own::Own), cx: &mut Context<Self>) {
         change(&mut self.own);
+        parts::set_rows(self.own.compact, self.own.row_covers);
         cx.notify();
     }
 
@@ -531,6 +546,15 @@ impl Session {
         for source in again {
             self.sync(source, cx);
         }
+    }
+
+    pub fn history(&self) -> &History {
+        &self.history
+    }
+
+    /// A number below this one, by chance.
+    pub fn roll(&mut self, below: usize) -> usize {
+        self.dice.below(below)
     }
 
     pub fn repeat(&self) -> Repeat {

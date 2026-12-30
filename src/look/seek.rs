@@ -36,17 +36,18 @@ impl Tide {
 
     /// Bring it up to now, and give back the seconds since the last time.
     /// `energy` is how lively the music is, 0..=1. `colours` are the cover's.
-    pub fn step(&mut self, moving: bool, energy: f32, colours: Vec<Rgb>, dark: bool) -> f32 {
+    /// `waves` and `flows`: the played part is a wave, and its colours move.
+    pub fn step(&mut self, moving: bool, energy: f32, waves: bool, flows: bool, colours: Vec<Rgb>, dark: bool) -> f32 {
         let now = Instant::now();
         // After a pause without frames it goes on from where it was.
         let seconds = now.duration_since(self.seen).as_secs_f32().min(0.1);
         self.seen = now;
-        if moving {
+        if moving && flows {
             self.drift = drifted(self.drift, seconds, energy);
         }
         // One wavelength about every 1.4 seconds.
         self.travel = (self.travel + seconds / 1.4 * TAU) % TAU;
-        self.swell = settled(self.swell, if moving { 1. } else { 0. }, seconds, 9.);
+        self.swell = settled(self.swell, if moving && waves { 1. } else { 0. }, seconds, 9.);
         if self.made_of.as_ref().is_none_or(|(made_of, was_dark)| *made_of != colours || *was_dark != dark) {
             self.flow.aim(flow_through(&colours, dark));
             self.made_of = Some((colours, dark));

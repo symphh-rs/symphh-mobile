@@ -9,6 +9,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::{Hub, Sheet};
+use crate::look::bands::Bands;
 use crate::look::material::Palette;
 use crate::look::parts::{self, TOUCH};
 use crate::look::slider::{self, Grips, Scale};
@@ -19,11 +20,13 @@ use crate::session::Session;
 pub struct Rows {
     pub hub: Hub,
     pub grips: Grips,
+    /// The equaliser's.
+    pub bands: Bands,
 }
 
 impl Rows {
     pub fn new(hub: Hub) -> Self {
-        Self { hub, grips: Grips::default() }
+        Self { hub, grips: Grips::default(), bands: Bands::default() }
     }
 
     /// Something to do with the session when a row is tapped.
@@ -169,7 +172,7 @@ pub fn row(label: impl Into<SharedString>, about: Option<SharedString>, right: O
         .children(right)
 }
 
-/// Rows that belong together, under a name.
-pub fn card(name: &'static str, p: Palette) -> Div {
-    parts::card(p).py(px(14.)).child(parts::headline(name, 16.).mb(px(6.)))
+/// A word about what stands over it.
+pub fn spread(text: &'static str, p: Palette) -> Div {
+    div().pt(px(6.)).text_size(px(12.)).line_height(relative(1.35)).text_color(p.on_surface_variant).child(text)
 }

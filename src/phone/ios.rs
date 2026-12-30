@@ -185,6 +185,9 @@ pub fn prepare_sound() -> Result<(), String> {
     Ok(())
 }
 
+/// GPUI takes the scale from the screen here.
+pub fn set_scale(_: f32) {}
+
 pub fn keep_awake(on: bool) {
     match MainThreadMarker::new() {
         Some(main) => UIApplication::sharedApplication(main).setIdleTimerDisabled(on),

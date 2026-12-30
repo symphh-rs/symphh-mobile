@@ -9,4 +9,4 @@
 
 mod android;
 
-pub use android::{current_platform, init, on_back};
+pub use android::{current_platform, init, on_back, set_scale};

@@ -127,6 +127,10 @@ pub fn light_clock(light: bool) {
     });
 }
 
+pub fn set_scale(scale: f32) {
+    gpui_platform_android::set_scale(scale);
+}
+
 pub fn on_back(handler: impl FnMut() -> bool + 'static) {
     gpui_platform_android::on_back(handler);
 }

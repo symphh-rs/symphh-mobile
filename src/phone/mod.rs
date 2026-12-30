@@ -97,6 +97,15 @@ pub fn light_clock(light: bool) {
     system::light_clock(light);
 }
 
+/// Whether the app can be drawn larger or smaller than the phone's own scale.
+pub const CAN_SCALE: bool = cfg!(target_os = "android");
+
+/// Draw everything this much larger or smaller. `None`: at the phone's own
+/// scale.
+pub fn set_scale(scale: Option<f32>) {
+    system::set_scale(scale.unwrap_or(1.));
+}
+
 /// What Android's Back does. `handler` says whether there was anything to go
 /// back from; when there was not, the app leaves the screen and plays on. An
 /// iPhone has no such button, only the swipe from the edge, which GPUI tells

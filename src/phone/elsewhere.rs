@@ -17,6 +17,8 @@ pub fn keep_awake(_: bool) {}
 
 pub fn light_clock(_: bool) {}
 
+pub fn set_scale(_: f32) {}
+
 pub fn on_back(_: impl FnMut() -> bool + 'static) {}
 
 pub fn ask_for_music() -> Option<oneshot::Receiver<bool>> {

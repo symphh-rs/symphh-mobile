@@ -1,6 +1,8 @@
 //! Now playing: Player. The cover as large as the screen allows, what plays,
 //! and the seek bar and buttons.
 
+use std::time::{Duration, Instant};
+
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -11,7 +13,9 @@ use super::NowPlaying;
 use super::controls::{SIDE, lit};
 use crate::look::material::{DISPLAY_FONT, Palette};
 use crate::look::parts;
+use crate::look::touch::pulled;
 use crate::screens::Page;
+use crate::session::Twice;
 
 /// The size of the song's name, and of one row of it.
 const NAME: f32 = 25.;
@@ -19,6 +23,11 @@ const NAME_ROW: f32 = 29.;
 /// Everything on the page but the cover and the song's name, with the least
 /// room there may be between the buttons and the switcher.
 const REST: f32 = 246.;
+
+/// How soon the second of two taps has to come.
+const TWICE: Duration = Duration::from_millis(350);
+/// How long the heart shows over the cover after two taps liked the song.
+pub(super) const LIKED: Duration = Duration::from_millis(900);
 
 /// How wide the cover can be in a room of this size with a name of `rows`.
 /// It gives way before anything else is cut off.
@@ -92,9 +101,38 @@ impl NowPlaying {
                 this.hub.session.update(cx, |session, cx| session.toggle_like(key.clone(), cx));
             }));
 
+        let wide = f32::from(room.width);
+        let (shift, strength) = self.skip.place(wide);
+        let pushes = session.own.cover_swipe.then(|| {
+            let view = cx.entity().downgrade();
+            pulled(&self.skip.aside, move |by, _, _, _, cx| {
+                view.update(cx, |this, cx| {
+                    if let Some(to) = this.skip.moved(by, wide) {
+                        this.hub.session.update(cx, |session, cx| session.skip(to, cx));
+                    }
+                    cx.notify();
+                })
+                .ok();
+            })
+        });
+        let heart_over = self.liked.map(|since| since.elapsed().as_secs_f32() / LIKED.as_secs_f32()).filter(|part| *part < 1.).map(|part| {
+            // Up quickly, a moment there, and gone.
+            let shown = (part * 7.).min(1.) * ((1. - part) * 3.).min(1.);
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .opacity(shown)
+                .child(parts::icon(if liked { Lucide::Heart } else { Lucide::HeartOff }, 84. + 12. * shown, white()))
+        });
+
         // On a light page the same shade looks like dirt.
-        let strength = if p.surface.l > 0.5 { 0.24 } else { 0.4 };
-        let shade = BoxShadow::new(px(0.), px(14.), black().opacity(strength)).blur_radius(px(34.));
+        let dark = if p.surface.l > 0.5 { 0.24 } else { 0.4 };
+        let shade = BoxShadow::new(px(0.), px(14.), black().opacity(dark)).blur_radius(px(34.));
         v_flex()
             .size_full()
             .child(
@@ -105,16 +143,23 @@ impl NowPlaying {
                     .px(px(6.))
                     .justify_between()
                     .child(self.draw_close(p))
-                    .child(parts::quiet(session.quality().unwrap_or_default(), p).min_w_0().truncate().text_size(px(12.)))
+                    .child(parts::quiet(session.quality().filter(|_| session.own.player_quality).unwrap_or_default(), p).min_w_0().truncate().text_size(px(12.)))
                     .child(self.draw_menu(p)),
             )
             .child(
                 h_flex().flex_none().w_full().pt(px(6.) + spare * 0.1).justify_center().child(
                     div()
+                        .id("cover")
+                        .relative()
+                        .left(px(shift))
+                        .opacity(strength)
                         .size(side)
                         .rounded(px(28.))
                         .shadow(vec![shade])
-                        .child(parts::cover(track.cover.as_ref(), &track.album, side, px(28.))),
+                        .on_click(cx.listener(|this, _, _, cx| this.cover_tapped(cx)))
+                        .child(parts::cover(track.cover.as_ref(), &track.album, side, px(28.)))
+                        .children(heart_over)
+                        .children(pushes),
                 ),
             )
             .child(
@@ -148,6 +193,31 @@ impl NowPlaying {
                     .child(self.draw_times(p, cx))
                     .child(self.draw_buttons(false, p, cx).mt(px(10.) + spare * 0.14)),
             )
+    }
+}
+
+impl NowPlaying {
+    /// One tap on the cover does nothing. Two do what the settings say.
+    fn cover_tapped(&mut self, cx: &mut Context<Self>) {
+        let twice = self.tapped.is_some_and(|before| before.elapsed() < TWICE);
+        self.tapped = (!twice).then(Instant::now);
+        if !twice {
+            return;
+        }
+        let does = self.hub.session.read(cx).own.cover_twice;
+        self.hub.session.update(cx, |session, cx| match does {
+            Twice::Nothing => {}
+            Twice::Pause => session.toggle(cx),
+            Twice::Like => {
+                if let Some(key) = session.current().map(|track| track.key()) {
+                    session.toggle_like(key, cx);
+                }
+            }
+        });
+        if does == Twice::Like {
+            self.liked = Some(Instant::now());
+        }
+        cx.notify();
     }
 }
 

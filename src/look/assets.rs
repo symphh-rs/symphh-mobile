@@ -8,8 +8,8 @@ use gpui_kit::{AssetSource, Result, SharedString};
 gpui_kit::assets::icon_assets!(
     MusicIcons,
     [
-        ArrowLeft, ArrowUpDown, AudioLines, BookA, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, Circle,
-        Disc3, Download, EllipsisVertical, Eye, EyeOff, Folder, GripVertical, HardDrive, Heart, HeartOff, House, Info,
+        ArrowLeft, ArrowUpDown, AudioLines, BookA, Check, ChevronDown, ChevronRight, ChevronUp, CircleAlert, CircleCheck, CirclePlay, Circle,
+        CloudDownload, Disc3, Download, EllipsisVertical, Eye, EyeOff, Folder, GripVertical, HardDrive, Heart, HeartOff, House, Info,
         Languages, Library, ListEnd, ListMusic, ListPlus, ListStart, MicVocal, Music, Music4, Palette, Pause, Play,
         Plus, RefreshCw, Repeat, Repeat1, Search, Server, Settings, Shuffle, SkipBack, SkipForward,
         SlidersHorizontal, TextQuote, Trash, X,

@@ -6,16 +6,17 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui_kit::Context;
 use symphh_engine::audio_info::{self, Converted};
-use symphh_engine::config::{self, Repeat, SourceKind};
+use symphh_engine::config::{self, Playback, Repeat, Settings, SourceKind};
 use symphh_engine::library::{Locator, Track, TrackKey};
 use symphh_engine::player::Audio;
 use symphh_engine::scrobble::Listening;
 use symphh_engine::sources::{self, Conversion};
 
 use super::keep::Bookmark;
-use super::{Lyrics, Session, Translation};
+use super::{Lyrics, Session, TapPlays, Translation};
 use crate::deck::Deck;
 use crate::look::material;
+use crate::look::skip::To;
 use crate::order;
 use crate::phone;
 
@@ -126,6 +127,27 @@ impl Session {
         self.queue = queue;
         self.queue_rev += 1;
         self.start_current(None, cx);
+    }
+
+    /// A song in a list was tapped: one that is on goes on or stops, and with
+    /// any other it is as the settings say.
+    pub fn tapped(&mut self, list: &[usize], n: usize, cx: &mut Context<Self>) {
+        let Some(&place) = list.get(n) else { return };
+        let Some(track) = self.library.tracks.get(place) else { return };
+        if self.is_current(track) {
+            self.toggle(cx);
+            return;
+        }
+        match self.own.tap_plays {
+            TapPlays::List => self.play(list.to_vec(), n, cx),
+            TapPlays::One => self.play(vec![place], 0, cx),
+            TapPlays::Next if self.queue.is_empty() => self.play(vec![place], 0, cx),
+            TapPlays::Next => {
+                let title = track.title.clone();
+                self.enqueue(vec![place], true, cx);
+                self.say(format!("Next: {title}"), cx);
+            }
+        }
     }
 
     /// Mix songs once and play them in that order. The shuffle mode is left
@@ -307,10 +329,17 @@ impl Session {
 
     /// Go to the next song, asked for by hand.
     pub fn next(&mut self, cx: &mut Context<Self>) {
-        if let Some(to) = self.follower(false) {
-            self.at = to;
-            self.start_current(None, cx);
+        let Some(to) = self.follower(false) else { return };
+        let playback = &self.settings.playback;
+        let blend = playback.crossfade;
+        if playback.crossfade_on_skip && blend > 0. && self.playing && self.is_ready(to) {
+            self.blend_to(to, blend, cx);
+            // It was asked for all the same.
+            self.on_its_own = false;
+            return;
         }
+        self.at = to;
+        self.start_current(None, cx);
     }
 
     pub fn previous(&mut self, cx: &mut Context<Self>) {
@@ -319,6 +348,19 @@ impl Session {
         }
         self.at = order::before(self.queue.len(), self.at, self.position() as u32);
         self.start_current(None, cx);
+    }
+
+    /// A finger pushed to the song before or after. Unlike with the button,
+    /// the one before is that also when this one has played for a while.
+    pub fn skip(&mut self, to: To, cx: &mut Context<Self>) {
+        match to {
+            To::Next => self.next(cx),
+            To::Previous if self.queue.is_empty() => {}
+            To::Previous => {
+                self.at = order::before(self.queue.len(), self.at, 0);
+                self.start_current(None, cx);
+            }
+        }
     }
 
     /// Go to a point in the song, in seconds.
@@ -527,6 +569,36 @@ impl Session {
 
     fn gain_of(&self, track: &Track) -> f32 {
         self.settings.playback.levelling_of(track).db
+    }
+
+    /// The sound follows the settings, also the song that is on.
+    pub(super) fn playback_changed(&mut self, before: &Playback, cx: &mut Context<Self>) {
+        let now = self.settings.playback.clone();
+        if now.effects != before.effects {
+            self.deck.set_effects(now.effects.clone());
+        }
+        if now.speed != before.speed {
+            self.elapsed = self.position();
+            self.deck.set_speed(now.speed);
+            self.publish();
+        }
+        let level = |playback: &Playback| (playback.levelling, playback.levelling_preamp, playback.unlevelled_gain);
+        if level(&now) != level(before) {
+            let playing = self.current().map_or(0., |track| self.gain_of(track));
+            let next = self.next_up.filter(|_| self.lined_up.is_some()).and_then(|next| self.queue.get(next));
+            let next = next.map(|track| self.gain_of(track));
+            self.deck.set_gains(playing, next);
+        }
+        if (now.crossfade > 0.) != (before.crossfade > 0.) || now.gapless != before.gapless {
+            self.plan_next(cx);
+        }
+    }
+
+    /// Change what songs from servers are fetched as. The next one, which may
+    /// be here already, is fetched anew.
+    pub fn stream_as(&mut self, change: impl FnOnce(&mut Settings), cx: &mut Context<Self>) {
+        self.change_settings(change, cx);
+        self.plan_next(cx);
     }
 
     fn cache_limit(&self) -> Option<u32> {
@@ -864,6 +936,7 @@ impl Session {
         let Some(listening) = &self.listening else { return };
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
         self.history.record(&listening.track, now.as_secs() as i64);
+        self.history_rev += 1;
         if let Err(err) = config::save_history(&self.history) {
             log::warn!("the record of what was played was not saved: {err:#}");
         }

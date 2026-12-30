@@ -95,6 +95,7 @@ impl Session {
                 if romanize::generation() != read_with {
                     this.reread_lyrics(cx);
                 }
+                this.translate_by_itself(cx);
             })
             .ok();
         })
@@ -123,6 +124,14 @@ impl Session {
             .ok();
         })
         .detach();
+    }
+
+    /// Fetch English without being asked for it, if that is what the settings
+    /// say.
+    pub fn translate_by_itself(&mut self, cx: &mut Context<Self>) {
+        if self.own.lyrics_translate && self.can_translate() && self.english.is_empty() {
+            self.toggle_translation(cx);
+        }
     }
 
     /// Whether there is anything to translate: lyrics in another language

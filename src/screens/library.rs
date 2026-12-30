@@ -14,7 +14,7 @@ use super::lists::{self, GAP};
 use super::{Hub, Sheet, Slide};
 use crate::look::material::{Material as _, Palette};
 use crate::look::parts::{self, SIDE};
-use crate::session::{AlbumSort, TrackSort};
+use crate::session::{AlbumSort, AlbumsAs, TrackSort};
 
 /// The first two of what the switcher offers. The third is the artists.
 const TRACKS: usize = 0;
@@ -71,8 +71,9 @@ impl Heading {
 struct Shelf {
     /// Which of its orders it is in.
     sort: usize,
-    /// The state of the library and the order that `places` was made from.
-    made: Option<(u64, usize)>,
+    /// The state of the library and the order that `places` was made from, and
+    /// how many of them are beside each other.
+    made: Option<(u64, usize, usize)>,
     places: Rc<Vec<usize>>,
     scroll: ListState,
 }
@@ -98,7 +99,8 @@ impl LibraryTab {
     fn refresh(&mut self, cx: &App) {
         let session = self.hub.session.read(cx);
         let shelf = &mut self.shelves[self.shown];
-        let from = (session.library_rev, shelf.sort);
+        let across = if self.shown == ALBUMS { across(session.own.albums_as) } else { 1 };
+        let from = (session.library_rev, shelf.sort, across);
         if shelf.made == Some(from) {
             return;
         }
@@ -108,7 +110,7 @@ impl LibraryTab {
             ALBUMS => session.albums_by(ALBUM_SORTS[shelf.sort].0),
             _ => artists_by(&session.library, shelf.sort == 1),
         });
-        let lines = if self.shown == ALBUMS { shelf.places.len().div_ceil(2) } else { shelf.places.len() };
+        let lines = shelf.places.len().div_ceil(across);
         // The first line is the room the heading takes.
         lists::resize(&shelf.scroll, 1 + lines);
     }
@@ -217,10 +219,13 @@ impl LibraryTab {
         let places = &self.shelves[self.shown].places;
         match self.shown {
             TRACKS => div().w_full().child(self.hub.song(("track", n), places, n, None, cx)).into_any_element(),
-            ALBUMS => {
-                let width = (window.viewport_size().width - SIDE * 2. - GAP) / 2.;
-                draw_pair(&self.hub, places, n, width, cx).into_any_element()
-            }
+            ALBUMS => match across(self.hub.session.read(cx).own.albums_as) {
+                1 => match places.get(n) {
+                    Some(&place) => div().w_full().child(lists::album_row(("album", n), place, &self.hub, cx)).into_any_element(),
+                    None => div().into_any_element(),
+                },
+                across => draw_albums(&self.hub, places, n, across, window.viewport_size().width, cx).into_any_element(),
+            },
             _ => match places.get(n) {
                 Some(&place) => div().w_full().child(lists::artist_row(("artist", n), place, &self.hub, cx)).into_any_element(),
                 None => div().into_any_element(),
@@ -229,16 +234,26 @@ impl LibraryTab {
     }
 }
 
-/// Two albums side by side: a row of the grid.
-fn draw_pair(hub: &Hub, places: &[usize], row: usize, width: Pixels, cx: &App) -> Div {
+/// How many albums stand beside each other.
+fn across(albums: AlbumsAs) -> usize {
+    match albums {
+        AlbumsAs::Two => 2,
+        AlbumsAs::Three => 3,
+        AlbumsAs::List => 1,
+    }
+}
+
+/// Albums side by side: a row of the grid.
+fn draw_albums(hub: &Hub, places: &[usize], row: usize, across: usize, page: Pixels, cx: &App) -> Div {
     let library = &hub.session.read(cx).library;
-    let pair = (row * 2..places.len().min(row * 2 + 2)).filter_map(|n| {
+    let width = (page - SIDE * 2. - GAP * (across - 1) as f32) / across as f32;
+    let some = (row * across..places.len().min((row + 1) * across)).filter_map(|n| {
         let (place, album) = (places[n], library.albums.get(places[n])?);
         Some(lists::album_tile(("album", n), album, place, album.artist.clone(), width, hub, cx))
     });
     // The room under a row is its own, since rows of such a list have none
     // between them.
-    h_flex().w_full().h(lists::tile_height(width) + px(14.)).items_start().px(SIDE).gap(GAP).children(pair)
+    h_flex().w_full().h(lists::tile_height(width) + px(14.)).items_start().px(SIDE).gap(GAP).children(some)
 }
 
 /// The artists, by name as the library has them, or whoever has something new

@@ -217,18 +217,35 @@ pub fn small(text: impl Into<SharedString>, p: Palette) -> Div {
     div().truncate().text_size(px(12.5)).line_height(relative(1.4)).text_color(p.on_surface_variant).child(text.into())
 }
 
+/// An album as a row, for a list of them.
+pub fn album_row(id: impl Into<ElementId>, place: usize, hub: &Hub, cx: &App) -> AnyElement {
+    let p = cx.m3();
+    let library = &hub.session.read(cx).library;
+    let Some(album) = library.albums.get(place) else { return div().h(parts::row_height()).into_any_element() };
+    let page = Page::Album { artist: album.artist.clone(), title: album.title.clone() };
+    let year = album.year.map(|year| year.to_string()).unwrap_or_default();
+    let (open, menu) = (hub.clone(), hub.clone());
+    parts::row(id, false, p)
+        .on_click(move |_, window, cx| open.open(page.clone(), window, cx))
+        .map(|row| parts::long_press(row, move |window, cx| album_menu(&menu, place, window, cx)))
+        .child(parts::cover(album.cover.as_ref(), &album.title, parts::row_picture(), px(9.)))
+        .child(parts::two_lines(album.title.clone(), facts([album.artist.clone(), year]), p.on_surface, p))
+        .child(parts::quiet(plural(album.tracks.len(), "track"), p).flex_none().text_size(px(12.5)))
+        .into_any_element()
+}
+
 /// An artist as a row: a round picture, and how much there is of them.
 pub fn artist_row(id: impl Into<ElementId>, place: usize, hub: &Hub, cx: &App) -> AnyElement {
     let p = cx.m3();
     let library = &hub.session.read(cx).library;
-    let Some(artist) = library.artists.get(place) else { return div().h(parts::ROW).into_any_element() };
+    let Some(artist) = library.artists.get(place) else { return div().h(parts::row_height()).into_any_element() };
     let songs = artist.albums.iter().filter_map(|&album| library.albums.get(album)).map(|album| album.tracks.len()).sum();
     let under = facts([plural(artist.albums.len(), "album"), plural(songs, "track")]);
     let (open, menu, name) = (hub.clone(), hub.clone(), artist.name.clone());
     parts::row(id, false, p)
         .on_click(move |_, window, cx| open.open(Page::Artist(name.clone()), window, cx))
         .map(|row| parts::long_press(row, move |window, cx| artist_menu(&menu, place, window, cx)))
-        .child(artist_picture(library, place, px(46.)))
+        .child(artist_picture(library, place, parts::row_picture()))
         .child(parts::two_lines(artist.name.clone(), under, p.on_surface, p))
         .into_any_element()
 }
@@ -257,7 +274,7 @@ pub fn song(
 ) -> AnyElement {
     let session = hub.session.read(cx);
     let Some((place, track)) = list.get(n).and_then(|&place| Some((place, session.library.tracks.get(place)?))) else {
-        return div().h(parts::ROW).into_any_element();
+        return div().h(parts::row_height()).into_any_element();
     };
     let lead = lead(track).unwrap_or_else(|| Lead::Cover(session.library.cover_of(place).cloned()));
     let numbered = matches!(lead, Lead::Number(_));
@@ -265,15 +282,8 @@ pub fn song(
     let pressed = Box::new(track.clone());
     parts::song_row(id, track, lead, under(track), session.is_current(track), cx.m3())
         .when(numbered, |row| row.h(NUMBERED))
-        .on_click(move |_, _, cx| {
-            player.session.update(cx, |session, cx| {
-                let on = list.get(n).and_then(|&place| session.library.tracks.get(place));
-                if on.is_some_and(|track| session.is_current(track)) {
-                    session.toggle(cx);
-                } else {
-                    session.play(list.to_vec(), n, cx);
-                }
-            });
+        .on_click(move |_, window, cx| {
+            player.tapped_song(&list, n, window, cx);
         })
         .map(|row| {
             parts::long_press(row, move |window, cx| {

@@ -6,6 +6,7 @@
 
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
@@ -17,8 +18,25 @@ use super::material::{DISPLAY_FONT, Material as _, Palette, art};
 
 /// The room left at the sides of a page.
 pub const SIDE: Pixels = px(18.);
-/// The height of a row with a cover in it.
-pub const ROW: Pixels = px(60.);
+/// How rows in lists are drawn, as the settings have it: lower, and without
+/// covers. All of them ask, and none is drawn from another thread.
+static COMPACT: AtomicBool = AtomicBool::new(false);
+static COVERS: AtomicBool = AtomicBool::new(true);
+
+pub fn set_rows(compact: bool, covers: bool) {
+    COMPACT.store(compact, Ordering::Relaxed);
+    COVERS.store(covers, Ordering::Relaxed);
+}
+
+/// The height of a row with a cover in it, and the size of that.
+pub fn row_height() -> Pixels {
+    if COMPACT.load(Ordering::Relaxed) { px(48.) } else { px(60.) }
+}
+
+pub fn row_picture() -> Pixels {
+    if COMPACT.load(Ordering::Relaxed) { px(36.) } else { px(46.) }
+}
+
 /// The least a finger can hit for sure.
 pub const TOUCH: Pixels = px(44.);
 
@@ -196,7 +214,7 @@ pub fn two_lines(title: impl Into<SharedString>, under: impl Into<SharedString>,
 pub fn row(id: impl Into<ElementId>, on: bool, p: Palette) -> Stateful<Div> {
     h_flex()
         .id(id)
-        .h(ROW)
+        .h(row_height())
         .mx(px(8.))
         .px(px(10.))
         .gap_3()
@@ -248,7 +266,8 @@ pub fn long_press(row: Stateful<Div>, on: impl Fn(&mut Window, &mut App) + 'stat
 /// does both.
 pub fn song_row(id: impl Into<ElementId>, track: &Track, lead: Lead, under: impl Into<SharedString>, on: bool, p: Palette) -> Stateful<Div> {
     let lead = match lead {
-        Lead::Cover(path) => Some(cover(path.as_ref(), &track.album, px(46.), px(9.))),
+        Lead::Cover(_) if !COVERS.load(Ordering::Relaxed) => None,
+        Lead::Cover(path) => Some(cover(path.as_ref(), &track.album, row_picture(), px(9.))),
         Lead::Number(number) => Some(
             div()
                 .w(px(26.))

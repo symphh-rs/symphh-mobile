@@ -5,12 +5,31 @@
 
 use gpui::{Bounds, DevicePixels, DisplayId, Pixels, PlatformDisplay, Size, px, size};
 use ndk::native_window::NativeWindow;
-use std::{fmt, time::Duration};
+use std::{
+    fmt,
+    sync::atomic::{AtomicU32, Ordering},
+    time::Duration,
+};
 use uuid::Uuid;
 
 /// The baseline density in dots per inch, where one logical pixel is one
 /// device pixel.
 const BASELINE_DPI: i32 = 160;
+
+/// How large the app asked to be drawn, in percent of the phone's own scale.
+static SCALE_PERCENT: AtomicU32 = AtomicU32::new(100);
+
+/// Has everything drawn larger or smaller than the phone's own scale. The
+/// window takes it up with its next frame.
+pub fn set_scale(scale: f32) {
+    let percent = (scale.clamp(0.5, 2.) * 100.).round() as u32;
+    SCALE_PERCENT.store(percent, Ordering::Relaxed);
+}
+
+/// What `set_scale` was last given, in percent.
+pub(super) fn scale_percent() -> u32 {
+    SCALE_PERCENT.load(Ordering::Relaxed)
+}
 
 /// Device pixels per logical pixel for a density in dots per inch. A density
 /// of zero or less uses the baseline density.
@@ -20,7 +39,7 @@ pub(super) fn scale_factor_for_dpi(density_dpi: i32) -> f32 {
     } else {
         BASELINE_DPI
     };
-    density as f32 / BASELINE_DPI as f32
+    density as f32 / BASELINE_DPI as f32 * scale_percent() as f32 / 100.
 }
 
 /// The logical size of a physical size at `scale_factor` device pixels per

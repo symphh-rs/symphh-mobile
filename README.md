@@ -20,11 +20,14 @@ What is in it:
   of the phone's own, and lyrics above or below;
 - playing with the screen off, and the lock screen's controls;
 - songs from servers kept on the phone after playing, up to a size you set,
-  so that they play again without the network.
+  so that they play again without the network;
+- a ten-band equaliser with curves of your own, crossfade, volume levelling and
+  speed;
+- settings, with a search, for what swipes and double taps do, how lists and
+  lyrics look, which tabs there are and what Home shows.
 
-What the desktop app has and this has not yet: the equaliser and the other
-sound settings, renaming and deleting
-playlists, artist biographies.
+What the desktop app has and this has not yet: renaming and deleting playlists,
+artist biographies.
 
 It is written in Rust with [GPUI](https://github.com/zed-industries/gpui), on
 [sympHH's engine](https://github.com/symphh-rs/symphh-engine). On an iPhone it

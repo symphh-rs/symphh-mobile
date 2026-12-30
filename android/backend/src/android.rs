@@ -19,6 +19,7 @@ mod window;
 pub use application::init;
 pub(super) use back::{ask_to_go_back, handles_back};
 pub use back::on_back;
+pub use display::set_scale;
 
 use std::{
     cell::{Cell, RefCell},

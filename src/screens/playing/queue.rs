@@ -46,7 +46,7 @@ impl Carried {
     /// How far below the list's top its row is, for one that is held. It
     /// stays in the list, wherever the finger goes.
     fn top(&self, height: f32) -> f32 {
-        (self.finger - self.grip).clamp(0., (height - f32::from(parts::ROW)).max(0.))
+        (self.finger - self.grip).clamp(0., (height - f32::from(parts::row_height())).max(0.))
     }
 }
 
@@ -138,14 +138,14 @@ impl QueuePane {
 
     /// The row at `y` from the top of the list.
     fn row_at(&self, y: f32, count: usize) -> Option<usize> {
-        let row = ((y + self.scrolled()) / f32::from(parts::ROW)).floor();
+        let row = ((y + self.scrolled()) / f32::from(parts::row_height())).floor();
         (row >= 0. && row < count as f32).then_some(row as usize)
     }
 
     /// Bring what moves up to now. True while it does. The place of a row that
     /// has gone out of sight is given back, to be taken out of the queue.
     fn step(&mut self, seconds: f32, count: usize) -> (bool, Option<usize>) {
-        let row = f32::from(parts::ROW);
+        let row = f32::from(parts::row_height());
         let height = self.height();
         let mut moving = false;
         if let Some((_, share)) = &mut self.closing {
@@ -189,7 +189,7 @@ impl QueuePane {
 
     /// How far row `n` of the queue as it is now is drawn from its place.
     fn moved_by(&self, n: usize) -> f32 {
-        let row = f32::from(parts::ROW);
+        let row = f32::from(parts::row_height());
         if let Some((from, share)) = self.closing {
             return if n >= from { share * row } else { 0. };
         }
@@ -307,7 +307,7 @@ impl NowPlaying {
         .size_full();
         // The carried song floats over the others.
         let float = carried.map(|carried| {
-            let row = f32::from(parts::ROW);
+            let row = f32::from(parts::row_height());
             let top = match carried.rest {
                 None => carried.top(self.queue.height()),
                 Some(rest) => carried.to as f32 * row - self.queue.scrolled() + rest,
@@ -352,7 +352,7 @@ impl NowPlaying {
     fn draw_song(&self, n: usize, cx: &App) -> AnyElement {
         let p = cx.m3();
         let session = self.hub.session.read(cx);
-        let frame = div().relative().w_full().h(parts::ROW);
+        let frame = div().relative().w_full().h(parts::row_height());
         let Some(track) = session.queue.get(n) else { return frame.into_any_element() };
         if let Some(carried) = &self.queue.carried {
             let place = if carried.rest.is_some() { carried.to } else { carried.from };
@@ -406,7 +406,7 @@ impl NowPlaying {
                         from,
                         to: from,
                         gap: from as f32,
-                        grip: (y + self.queue.scrolled()) % f32::from(parts::ROW),
+                        grip: (y + self.queue.scrolled()) % f32::from(parts::row_height()),
                         finger: y,
                         track: Box::new(session.queue.get(from)?.clone()),
                         rest: None,
@@ -431,7 +431,7 @@ impl NowPlaying {
                     }
                 }
                 let top = carried.top(height) + scrolled;
-                carried.rest = Some(top - carried.to as f32 * f32::from(parts::ROW));
+                carried.rest = Some(top - carried.to as f32 * f32::from(parts::row_height()));
                 self.queue.carried = Some(carried);
             }
         }

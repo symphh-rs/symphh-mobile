@@ -9,6 +9,7 @@ use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use symphh_engine::config::LyricsSize;
 use symphh_engine::library::{current_lyric, lyric_move};
 use symphh_engine::romanize::Ruby;
 
@@ -58,6 +59,7 @@ struct Made {
     furigana: bool,
     readings: bool,
     english: bool,
+    size: f32,
     width: Pixels,
     /// Room over the first line, and under the last, so that the sung one is
     /// in the middle from the first to the last. Nothing where no line is sung.
@@ -131,6 +133,7 @@ impl LyricsPane {
             furigana: session.settings.furigana,
             readings: session.settings.romanize_lyrics,
             english: session.show_english,
+            size: size_of(session.settings.lyrics_size),
             width,
             room: match lines.iter().any(|line| line.at.is_some()) {
                 true => self.list.viewport_bounds().size.height / 2.,
@@ -141,7 +144,8 @@ impl LyricsPane {
         if self.made == Some(made) {
             return;
         }
-        let room = f32::from(width) - SIDE * 2.;
+        // Larger letters are as if the page were narrower.
+        let room = (f32::from(width) - SIDE * 2.) * WORDS / made.size;
         let extra = |list: &[Option<String>], n: usize, on: bool| {
             list.get(n).cloned().flatten().filter(|text| on && !text.trim().is_empty()).map(SharedString::from)
         };
@@ -379,11 +383,33 @@ fn draw_top(hub: &Hub, room: Pixels, lacks: bool, p: Palette) -> AnyElement {
         .into_any_element()
 }
 
-fn draw_line(hub: &Hub, held: &Rc<Cell<Option<Instant>>>, line: &Line, n: usize, colour: Hsla) -> AnyElement {
+/// How large the words are on this page.
+fn size_of(size: LyricsSize) -> f32 {
+    match size {
+        LyricsSize::Small => 18.,
+        LyricsSize::Medium => WORDS,
+        LyricsSize::Large => 28.,
+        LyricsSize::Huge => 34.,
+    }
+}
+
+/// How the settings want the lines.
+#[derive(Clone, Copy)]
+struct Looks {
+    size: f32,
+    middle: bool,
+    /// A tap goes to where the line is sung.
+    tap: bool,
+}
+
+fn draw_line(hub: &Hub, held: &Rc<Cell<Option<Instant>>>, line: &Line, n: usize, looks: Looks, colour: Hsla) -> AnyElement {
+    let Looks { size, middle, tap } = looks;
     let words = match &line.ruby {
-        Some(parts) => ruby_line(parts, WORDS),
-        None => div().w_full().text_size(px(WORDS)).line_height(px(WORDS * 1.3)).child(line.text.clone()),
+        Some(parts) => ruby_line(parts, size).when(middle, |line| line.justify_center()),
+        None => div().w_full().text_size(px(size)).line_height(px(size * 1.3)).child(line.text.clone()),
     };
+    // What stands under them grows too, but less.
+    let less = (1. + size / WORDS) / 2.;
     let (hub, held) = (hub.clone(), held.clone());
     v_flex()
         .id(("line", n))
@@ -393,21 +419,23 @@ fn draw_line(hub: &Hub, held: &Rc<Cell<Option<Instant>>>, line: &Line, n: usize,
         .py(px(8.5))
         .text_color(colour)
         .font_weight(FontWeight::MEDIUM)
+        .when(middle, |line| line.text_center())
         .child(words)
         .children(line.reading.clone().map(|reading| {
-            div().w_full().pt(px(2.)).text_size(px(LATIN)).line_height(px(LATIN * 1.4)).font_weight(FontWeight::NORMAL).child(reading)
+            let size = LATIN * less;
+            div().w_full().pt(px(2.)).text_size(px(size)).line_height(px(size * 1.4)).font_weight(FontWeight::NORMAL).child(reading)
         }))
         .children(line.english.clone().map(|english| {
             div()
                 .w_full()
                 .pt(px(1.))
-                .text_size(px(ENGLISH))
-                .line_height(px(ENGLISH * 1.4))
+                .text_size(px(ENGLISH * less))
+                .line_height(px(ENGLISH * less * 1.4))
                 .font_weight(FontWeight::NORMAL)
                 .italic()
                 .child(english)
         }))
-        .when_some(line.at, |row, at| {
+        .when_some(line.at.filter(|_| tap), |row, at| {
             row.on_click(move |_, _, cx| {
                 held.set(None);
                 hub.session.update(cx, |session, cx| {
@@ -470,6 +498,12 @@ impl NowPlaying {
 
     fn draw_lines(&self, p: Palette, cx: &App) -> Div {
         let session = self.hub.session.read(cx);
+        let looks = Looks {
+            size: size_of(session.settings.lyrics_size),
+            middle: session.own.lyrics_middle,
+            tap: session.own.lyrics_tap,
+        };
+        let fades = session.settings.lyrics_fade;
         let lines = self.lyrics.lines.clone();
         let timed = lines.iter().any(|line| line.at.is_some());
         let sung = match &session.lyrics {
@@ -488,7 +522,7 @@ impl NowPlaying {
                     true => p.on_surface_variant.opacity(0.78),
                     false => p.on_surface,
                 };
-                draw_line(&hub, &held, line, n, colour)
+                draw_line(&hub, &held, line, n, looks, colour)
             }
             // The last line has to come up out of the fade at least.
             Some((_, None)) => div().h(room.max(px(72.))).into_any_element(),
@@ -507,8 +541,8 @@ impl NowPlaying {
             .min_h_0()
             .w_full()
             .child(list.size_full())
-            .when(scrolled, |all| all.child(fade(180.).top_0().h(px(36.))))
-            .child(fade(0.).bottom_0().h(relative(0.18)))
+            .when(fades && scrolled, |all| all.child(fade(180.).top_0().h(px(36.))))
+            .when(fades, |all| all.child(fade(0.).bottom_0().h(relative(0.18))))
     }
 }
 

@@ -19,7 +19,15 @@ impl Session {
             },
             cx,
         );
-        let limit = if self.settings.song_cache { self.settings.song_cache_mb } else { 0 };
+        self.shrink_cache(if self.settings.song_cache { self.settings.song_cache_mb } else { 0 }, cx);
+    }
+
+    /// Let go of the songs kept from servers, but not of those in use.
+    pub fn empty_cache(&mut self, cx: &mut Context<Self>) {
+        self.shrink_cache(0, cx);
+    }
+
+    fn shrink_cache(&mut self, limit: u32, cx: &mut Context<Self>) {
         let keep = self.songs_in_use();
         let task = cx.background_executor().spawn(async move {
             sources::shrink_song_cache(limit, &keep);

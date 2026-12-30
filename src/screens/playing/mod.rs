@@ -26,9 +26,10 @@ use super::Hub;
 use crate::look::material::{Material as _, Palette, theme_colours};
 use crate::look::parts;
 use crate::look::seek::Tide;
+use crate::look::skip::Skip;
 use crate::look::touch::Grasp;
 use crate::phone;
-use crate::session::{Lyrics, Session};
+use crate::session::{Lyrics, OpensOn, Session};
 
 /// How lively colours flow while nobody listens to the sound itself.
 const QUIET_ENERGY: f32 = 0.33;
@@ -71,6 +72,11 @@ pub struct NowPlaying {
     /// Where a finger holds the seek bar, 0..=1.
     scrub: Option<f32>,
     seek_grasp: Grasp,
+    /// The cover pushed sideways, to another song.
+    skip: Skip,
+    /// When the cover was tapped last, and when two taps liked the song.
+    tapped: Option<Instant>,
+    liked: Option<Instant>,
     lyrics: LyricsPane,
     queue: QueuePane,
     visual: VisualPane,
@@ -106,6 +112,9 @@ impl NowPlaying {
             tide: Tide::new(),
             scrub: None,
             seek_grasp: Grasp::default(),
+            skip: Skip::new(),
+            tapped: None,
+            liked: None,
             lyrics: LyricsPane::new(),
             queue: QueuePane::new(),
             visual: VisualPane::new(),
@@ -118,6 +127,13 @@ impl NowPlaying {
     pub fn set_open(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.open = open;
         if open {
+            self.shows = match self.hub.session.read(cx).own.opens_on {
+                OpensOn::Last => self.shows,
+                OpensOn::Player => Shows::Player,
+                OpensOn::Lyrics => Shows::Lyrics,
+                OpensOn::Queue => Shows::Queue,
+                OpensOn::Visualiser => Shows::Visual,
+            };
             self.turned_to(cx);
         }
         self.settle(window, cx);
@@ -211,7 +227,7 @@ impl NowPlaying {
     fn is_watched(&self, session: &Session) -> bool {
         match self.shows {
             Shows::Player | Shows::Queue => false,
-            Shows::Lyrics => matches!(&session.lyrics, Lyrics::Ready(lines) if lines.iter().any(|line| line.at.is_some())),
+            Shows::Lyrics => session.own.lyrics_awake && matches!(&session.lyrics, Lyrics::Ready(lines) if lines.iter().any(|line| line.at.is_some())),
             Shows::Visual => session.own.visual_awake,
         }
     }
@@ -252,8 +268,12 @@ impl Render for NowPlaying {
             false => session.cover_colours.clone(),
         };
         let energy = if visual { self.visual.energy() } else { QUIET_ENERGY };
-        let seconds = self.tide.step(playing, energy, colours, dark || visual);
+        // The visualiser takes its colours from here too, and has a switch of
+        // its own for them.
+        let (waves, flows) = (session.settings.wavy_seek, session.settings.animate_progress || visual);
+        let seconds = self.tide.step(playing, energy, waves, flows, colours, dark || visual);
         let mut moving = playing || self.tide.restless();
+        moving |= self.skip.step() || self.liked.is_some_and(|since| since.elapsed() < player::LIKED);
         if visual {
             moving |= self.visual.step(session, &self.hub.over, seconds);
             self.visual.tidy(window, cx);
