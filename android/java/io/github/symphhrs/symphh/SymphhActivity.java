@@ -17,6 +17,11 @@ public final class SymphhActivity extends GpuiActivity {
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
     }
 
+    @Override protected void onResume() {
+        super.onResume();
+        PlaybackService.showAgain(this);
+    }
+
     @Override protected void onDestroy() {
         Phone.leave(this);
         // The app ends in here, and takes the process with it (see src/lib.rs).

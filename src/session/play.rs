@@ -21,6 +21,9 @@ use crate::phone;
 
 /// How often a Jellyfin server is told that a song still plays.
 const STILL_PLAYING_EVERY: Duration = Duration::from_secs(10);
+/// After so many songs in a row that would not play, the music ends: then it
+/// is not the songs.
+const FAILED_AT_MOST: u32 = 3;
 
 /// A fetched song, opened. Reading its first part takes a moment, so it is
 /// done away from the screen where that can be.
@@ -376,8 +379,15 @@ impl Session {
         cx.notify();
     }
 
-    /// Start the song at `at` in the queue, `from` this many seconds in.
+    /// Start the song at `at` in the queue, `from` this many seconds in,
+    /// because someone asked for it.
     fn start_current(&mut self, from: Option<f32>, cx: &mut Context<Self>) {
+        self.on_its_own = false;
+        self.failed = 0;
+        self.put_on(from, cx);
+    }
+
+    fn put_on(&mut self, from: Option<f32>, cx: &mut Context<Self>) {
         self.deck.wait_for_song();
         self.on_deck = false;
         self.playing = false;
@@ -386,8 +396,6 @@ impl Session {
         self.interrupted = false;
         self.begin_song(cx);
         self.elapsed = from.unwrap_or(0.);
-        // The new song shows right away, even while it is still fetched.
-        self.publish();
         let Some(track) = self.current().cloned() else { return };
         match self.ready_audio(self.at) {
             Some(audio) => self.launch(audio, 0., from, cx),
@@ -400,6 +408,7 @@ impl Session {
         let Some(audio) = self.ready_audio(to) else { return };
         self.song_ended();
         self.at = to;
+        self.on_its_own = true;
         self.begin_song(cx);
         self.launch(audio, seconds, None, cx);
     }
@@ -409,10 +418,15 @@ impl Session {
     fn fetch_current(&mut self, track: Track, from: Option<f32>, cx: &mut Context<Self>) {
         let Some(source) = self.source(&track.source_id).cloned() else {
             self.deck.stop();
+            self.publish();
             self.say("This song's source was removed.", cx);
             return;
         };
         self.loading = true;
+        // The new song shows right away, while it is still fetched. The phone
+        // may be locked by the time it is here, and Android starts no service
+        // for it then.
+        self.publish();
         let song_no = self.song_no;
         let copy = self.conversion_for(&track);
         let (limit, keep) = (self.cache_limit(), self.songs_in_use());
@@ -470,17 +484,24 @@ impl Session {
                 self.elapsed = from.unwrap_or(0.);
                 self.on_deck = true;
                 self.playing = true;
+                self.failed = 0;
                 self.song_started();
                 self.plan_next(cx);
             }
             Err(err) => {
-                self.held = false;
+                let paused = std::mem::take(&mut self.held);
                 self.deck.stop();
                 self.on_deck = false;
                 self.playing = false;
                 let title = self.current().map(|track| track.title.clone()).unwrap_or_default();
                 log::warn!("playing {title}: {err:#}");
                 self.say(format!("“{title}” could not be played. {}", super::plainly(&format!("{err:#}"))), cx);
+                self.failed += 1;
+                if self.on_its_own && !paused && self.failed < FAILED_AT_MOST {
+                    // One bad song does not end the music.
+                    self.move_on(cx);
+                    return;
+                }
             }
         }
         self.publish();
@@ -590,7 +611,7 @@ impl Session {
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
-            this.update(cx, |this, _| {
+            this.update(cx, |this, cx| {
                 // Another may be the one to follow by now.
                 if this.preloading.as_ref() != Some(&wanted) {
                     return;
@@ -603,7 +624,26 @@ impl Session {
                     Ok(sources::Fetched { song: sources::Song::Memory(bytes), .. })
                         if this.playing_bytes + bytes.len() > sources::SONG_MEMORY_BUDGET => {}
                     Ok(fetched) => this.preloaded = Some((key, copy, fetched)),
-                    Err(err) => log::warn!("fetching the next song: {err:#}"),
+                    Err(err) => {
+                        log::warn!("fetching the next song: {err:#}");
+                        this.plan_again(cx);
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The next song could not be fetched, which may be over in a moment: a
+    /// phone goes from one network to another. Try again while this one plays.
+    fn plan_again(&mut self, cx: &mut Context<Self>) {
+        let song_no = self.song_no;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(15)).await;
+            this.update(cx, |this, cx| {
+                if this.song_no == song_no && this.playing {
+                    this.plan_next(cx);
                 }
             })
             .ok();
@@ -644,6 +684,8 @@ impl Session {
             // No output to play on. Play opens it again.
             self.elapsed = said.position().as_secs_f32().max(self.elapsed);
             self.playing = false;
+            // Or it would sound again by itself once there is one.
+            self.deck.pause(false);
             if !said.open {
                 self.on_deck = false;
                 self.resume_at = Some(self.elapsed);
@@ -730,7 +772,8 @@ impl Session {
         match self.next_up.take().or_else(|| self.follower(true)) {
             Some(next) => {
                 self.at = next;
-                self.start_current(None, cx);
+                self.on_its_own = true;
+                self.put_on(None, cx);
             }
             None => {
                 self.stop();
@@ -849,6 +892,7 @@ impl Session {
             album: &track.album,
             secs: track.secs,
             position: self.position(),
+            going: self.is_going(),
             playing: self.playing,
             speed: self.settings.playback.speed,
             cover: track.cover.as_deref().filter(|cover| cover.exists()),

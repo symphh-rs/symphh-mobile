@@ -147,6 +147,9 @@ pub struct Session {
     /// How much disk the songs kept from servers take, once it was counted.
     pub cache_used: Option<u64>,
     synced: HashMap<String, Vec<Track>>,
+    /// The sources that were read since the app was started. Until then what
+    /// is `synced` is what was kept from the last time.
+    read: HashSet<String>,
     /// Songs only a server's playlist has brought in, of libraries left out.
     aside: HashMap<String, Vec<Track>>,
     artist_pictures: HashMap<String, Vec<SourceArtist>>,
@@ -192,6 +195,10 @@ pub struct Session {
     /// Paused while the song was still being fetched: it is not to start when
     /// it comes.
     held: bool,
+    /// The song came in its turn; nobody asked for it.
+    on_its_own: bool,
+    /// How many songs in a row could not be played.
+    failed: u32,
     dice: Dice,
     /// The queue and the place in it as they were last written down.
     saved: (u64, Option<keep::Bookmark>),
@@ -229,7 +236,10 @@ impl Session {
         let settings = first_settings(&place);
         let (sources, mut notice) = match config::load_sources() {
             Ok(sources) => (sources, None),
-            Err(err) => (Vec::new(), Some(format!("Your sources could not be read: {err:#}"))),
+            Err(err) => {
+                keep::set_aside(&place.config.join("sources.json"));
+                (Vec::new(), Some(format!("Your sources could not be read: {err:#}")))
+            }
         };
         let collections = config::load_collections().unwrap_or_else(|err| {
             // Saving over a file that could not be read would lose it.
@@ -251,6 +261,7 @@ impl Session {
             connect_error: None,
             cache_used: None,
             synced: HashMap::new(),
+            read: HashSet::new(),
             aside: HashMap::new(),
             artist_pictures: HashMap::new(),
             downloading: HashSet::new(),
@@ -281,6 +292,8 @@ impl Session {
             told: Instant::now(),
             interrupted: false,
             held: false,
+            on_its_own: false,
+            failed: 0,
             dice: Dice::new(),
             saved: (0, None),
             lyrics: Lyrics::Unloaded,
@@ -490,8 +503,15 @@ pub(crate) fn plainly(error: &str) -> String {
 }
 
 fn first_settings(place: &Place) -> Settings {
-    if place.config.join("settings.json").exists() {
-        return config::load_settings();
+    let file = place.config.join("settings.json");
+    if let Ok(text) = std::fs::read_to_string(&file) {
+        // The engine takes one it cannot read for none, and the next change
+        // would be written over it.
+        if serde_json::from_str::<Settings>(&text).is_ok() {
+            return config::load_settings();
+        }
+        log::warn!("the settings could not be read, and are as at first");
+        keep::set_aside(&file);
     }
     Settings { song_cache: true, song_cache_mb: 2048, ..Settings::default() }
 }

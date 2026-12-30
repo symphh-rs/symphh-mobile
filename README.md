@@ -83,10 +83,13 @@ finding out that a build goes down at launch without installing it.
 ## What it sends out
 
 What you play is told to your own servers. For lyrics
-that neither the song nor your server has it asks LRCLIB, and for a missing
-album cover the iTunes Store, MusicBrainz and the Cover Art Archive; they get
-the artist's and the song's or album's name. Both can be switched off in
-Settings. A translation is made by MyMemory, and only when you ask for one.
+that neither the song nor your server has it asks LRCLIB, with the iTunes
+Store's help in finding the song, and for a missing album cover the iTunes
+Store, MusicBrainz and the Cover Art Archive; they get the artist's and the
+song's or album's name. Both can be switched off in Settings. A translation is
+looked for at LRCLIB and made by MyMemory, and only when you ask for one, also
+with the rest switched off. A Japanese dictionary comes from GitHub, once you
+have picked one.
 Your password is used once to sign in and is not kept.
 
 ## Running it on a computer
@@ -104,7 +107,7 @@ go under `~/.cache/symphh-mobile-dev`, away from the desktop app's.
 
 ## Building for Android yourself
 
-With Android's SDK (a platform and build-tools, 35 or later), an NDK and a
+With Android's SDK (platform 36 or later, and build-tools), an NDK and a
 JDK, and `ANDROID_HOME` and `ANDROID_NDK_HOME` naming the first two:
 
 ```bash

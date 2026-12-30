@@ -23,6 +23,8 @@ What was changed to fit it to 0.3.0:
   atlas is an `Arc`, and `on_hit_test_window_control` exists.
 - `src/android/platform.rs`: lists glide as Android's own do, and not as an
   iPhone's, GPUI's default.
+- `src/android/text_input.rs`: a keyboard is asked not to learn from a field
+  without suggestions.
 - `src/android/back.rs` is new: 0.3.0 never says what Back does, so the app
   does, through `on_back`.
 

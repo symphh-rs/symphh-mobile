@@ -187,9 +187,10 @@ impl Slide {
         self.seen = Instant::now();
     }
 
-    /// Move on by the time since the last frame. True while it is under way.
+    /// Move on by the time since the last frame, but never by leaps. True
+    /// while it is under way.
     fn step(&mut self) -> bool {
-        let passed = self.seen.elapsed().as_secs_f32().min(0.05);
+        let passed = self.seen.elapsed().as_secs_f32().min(0.1);
         self.seen = Instant::now();
         self.at = self.to + (self.at - self.to) * (-passed * 16.).exp();
         if (self.at - self.to).abs() < 0.002 {
@@ -725,7 +726,7 @@ impl Focusable for Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.covers.update(cx, |covers, cx| covers.redrawn(cx.entity_id()));
+        self.covers.update(cx, |covers, _| covers.redrawn());
         let mut moving = material::animate(cx);
         for slide in [&mut self.page, &mut self.playing_shown, &mut self.sheet_shown, &mut self.pull.down, &mut self.player_pull.down] {
             moving |= slide.step();

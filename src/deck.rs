@@ -113,6 +113,7 @@ impl Deck {
             paused: true,
             stopped: false,
             lost_since: None,
+            seek_to: None,
             done: 0,
             said: said.clone(),
             troubles: troubles.clone(),
@@ -254,6 +255,8 @@ struct Runner {
     stopped: bool,
     /// Since when a song that should sound has had no output.
     lost_since: Option<Instant>,
+    /// Where in the song to go once it sounds again.
+    seek_to: Option<Duration>,
     done: u64,
     said: Arc<Mutex<Said>>,
     troubles: Arc<Mutex<Vec<String>>>,
@@ -298,8 +301,8 @@ impl Runner {
     /// Have an output that sounds. Says so when there is none to be had.
     fn ready(&mut self) -> bool {
         if self.player.is_none() {
-            if let Err(err) = crate::phone::prepare_sound() {
-                log::warn!("the phone was not told that this app plays music: {err}");
+            if !self.may_sound() {
+                return false;
             }
             match Player::open() {
                 Ok(player) => {
@@ -323,15 +326,32 @@ impl Runner {
             }
         }
         // Playing on an output that is stopped would never come back.
-        let gone = self.stopped || self.player.as_ref().is_some_and(Player::output_lost);
-        !gone || self.reopen()
+        !self.is_cut_off() || self.reopen()
+    }
+
+    /// Tell the phone that this app plays now. Android says no during a call,
+    /// and leaves it to the app to be quiet then.
+    fn may_sound(&self) -> bool {
+        let Err(err) = crate::phone::prepare_sound() else { return true };
+        if cfg!(target_os = "android") {
+            self.trouble(format!("Nothing can play now: {err}."));
+            return false;
+        }
+        log::warn!("the phone was not told that this app plays music: {err}");
+        true
+    }
+
+    /// Whether playing or seeking would never come back: there is an output,
+    /// and it is stopped.
+    fn is_cut_off(&self) -> bool {
+        self.stopped || self.player.as_ref().is_some_and(Player::output_lost)
     }
 
     fn reopen(&mut self) -> bool {
-        let Some(player) = &self.player else { return true };
-        if let Err(err) = crate::phone::prepare_sound() {
-            log::warn!("the phone's sound session: {err}");
+        if !self.may_sound() {
+            return false;
         }
+        let Some(player) = &self.player else { return true };
         match player.reopen_output() {
             Ok(()) => {
                 log::info!("the output was opened again: {}", player.snapshot().output.device);
@@ -350,7 +370,11 @@ impl Runner {
             Order::Play { audio, gain, blend, at, paused } => {
                 self.pause_at = None;
                 self.paused = true;
+                self.seek_to = None;
                 if !self.ready() {
+                    // The song before is still in it, and is not to be taken
+                    // for this one.
+                    self.player = None;
                     return;
                 }
                 let Some(player) = &self.player else { return };
@@ -388,6 +412,11 @@ impl Runner {
                     return;
                 }
                 let Some(player) = &self.player else { return };
+                if let Some(to) = self.seek_to.take()
+                    && let Err(err) = player.seek(to)
+                {
+                    log::warn!("going on from another place: {err:#}");
+                }
                 player.resume();
                 player.fade_to(1., if fade { FADE } else { 0.01 });
                 self.paused = false;
@@ -402,6 +431,8 @@ impl Runner {
                     self.ready();
                 }
             }
+            // At rest another app may have the sound, and is to keep it.
+            Order::Seek(to) if self.paused && self.is_cut_off() => self.seek_to = Some(to),
             Order::Seek(to) => {
                 if !self.ready() {
                     return;
@@ -451,7 +482,7 @@ impl Runner {
         let now = Said {
             done: self.done,
             open: true,
-            lost: lost && !following,
+            lost: (lost || self.stopped) && !following,
             loaded: player.loaded(),
             finished,
             rate: player.song_rate(),

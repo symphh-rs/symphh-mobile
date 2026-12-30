@@ -58,6 +58,8 @@ pub struct NowPlaying<'a> {
     pub secs: u32,
     /// Seconds into the song. The lock screen counts on from here by itself.
     pub position: f32,
+    /// It plays, or will as soon as it has been fetched.
+    pub going: bool,
     pub playing: bool,
     pub speed: f32,
     /// The picture's file, which need not be there yet.

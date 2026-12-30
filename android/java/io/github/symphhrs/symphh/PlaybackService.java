@@ -34,10 +34,8 @@ import java.util.concurrent.Executors;
 public final class PlaybackService extends Service {
     private static final String CHANNEL = "playing";
     private static final int NOTIFICATION = 1;
-    /** How long a paused song keeps its place before Android may end the app. */
-    private static final long REST_MS = 10 * 60 * 1000;
-    /** How long the phone is kept awake after a pause, which may be just the wait for a song. */
-    private static final long AWAKE_MS = 60 * 1000;
+    /** How long the phone is kept awake after a pause, for the app to write down where it was. */
+    private static final long AWAKE_MS = 10 * 1000;
     /** The longest side of a cover on the lock screen. */
     private static final int COVER = 512;
 
@@ -57,11 +55,6 @@ public final class PlaybackService extends Service {
     private Bitmap cover;
     private boolean coverIsNew;
 
-    private final Runnable rest = () -> {
-        // The notification stays, and can be wiped away now.
-        stopForeground(STOP_FOREGROUND_DETACH);
-        inFront = false;
-    };
     private final Runnable sleep = () -> awake.release();
 
     /** The headphones are about to be gone. Android says so before the sound moves elsewhere. */
@@ -71,13 +64,17 @@ public final class PlaybackService extends Service {
         }
     };
 
-    /** Show this song, or nothing. The service starts with the first that plays. */
+    /**
+     * Show this song, or nothing. The service starts with the first that is to play, also while it
+     * is still being fetched: by the time it is there the phone may be locked, and Android lets no
+     * service start from behind a locked screen.
+     */
     static void show(Context context, Phone.Song next) {
         song = next;
         if (running != null) {
             if (next == null) running.stopSelf();
             else running.update();
-        } else if (next != null && next.playing) {
+        } else if (next != null && next.going) {
             try {
                 context.startForegroundService(new Intent(context, PlaybackService.class));
             } catch (IllegalStateException refused) {
@@ -85,6 +82,11 @@ public final class PlaybackService extends Service {
                 Log.w(Phone.TAG, "the playback service may not start now", refused);
             }
         }
+    }
+
+    /** The app is on the screen: what Android refused before is allowed now. */
+    static void showAgain(Context context) {
+        if (running == null) show(context, song);
     }
 
     static void end(Context context) {
@@ -115,8 +117,8 @@ public final class PlaybackService extends Service {
         String pressed = intent == null ? null : intent.getAction();
         if (pressed != null) {
             press(pressed);
-            if (song == null) {
-                // A notification left over from an app that is gone, with nobody to play.
+            if (song == null || pressed.equals("close")) {
+                // Wiped away, or left over from an app that is gone, with nobody to play.
                 notifications.cancel(NOTIFICATION);
                 stopSelf();
             }
@@ -137,7 +139,6 @@ public final class PlaybackService extends Service {
 
     @Override public void onDestroy() {
         running = null;
-        Phone.MAIN.removeCallbacks(rest);
         Phone.MAIN.removeCallbacks(sleep);
         unregisterReceiver(unplugged);
         reader.shutdown();
@@ -173,20 +174,22 @@ public final class PlaybackService extends Service {
                         | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_SKIP_TO_NEXT
                         | PlaybackState.ACTION_SKIP_TO_PREVIOUS | PlaybackState.ACTION_SEEK_TO
                         | PlaybackState.ACTION_STOP)
-                .setState(now.playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED,
+                .setState(now.playing ? PlaybackState.STATE_PLAYING
+                                : now.going ? PlaybackState.STATE_BUFFERING : PlaybackState.STATE_PAUSED,
                         now.positionMs, now.playing ? now.speed : 0, now.at)
                 .build());
         session.setActive(true);
 
-        Phone.MAIN.removeCallbacks(rest);
         Phone.MAIN.removeCallbacks(sleep);
         Notification notification = notification(now);
-        if (now.playing) {
+        if (now.going) {
             awake.acquire();
             goToFront(notification);
         } else {
+            // It stays in the front while paused, or Android would end it within minutes, and the
+            // song could be taken up again from the lock screen no more. It costs nothing there,
+            // and goes when its notification is wiped away.
             notifications.notify(NOTIFICATION, notification);
-            Phone.MAIN.postDelayed(rest, REST_MS);
             Phone.MAIN.postDelayed(sleep, AWAKE_MS);
         }
     }
@@ -206,7 +209,7 @@ public final class PlaybackService extends Service {
             }
             inFront = true;
         } catch (IllegalStateException refused) {
-            // Android 12 and later, for a service that has rested. The music plays all the same,
+            // Android 12 and later, from behind another app. The music plays all the same,
             // for as long as Android leaves the app alone.
             Log.w(Phone.TAG, "the playback service may not come back to the front", refused);
             notifications.notify(NOTIFICATION, notification);
@@ -223,10 +226,11 @@ public final class PlaybackService extends Service {
                 .setCategory(Notification.CATEGORY_TRANSPORT)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setShowWhen(false)
-                .setOngoing(now.playing)
+                .setOngoing(now.going)
+                .setDeleteIntent(press("close"))
                 // Up to Android 12 these are the buttons. Later ones go by the session.
                 .addAction(button(R.drawable.previous, "Previous", "previous"))
-                .addAction(now.playing
+                .addAction(now.going
                         ? button(R.drawable.pause, "Pause", "pause")
                         : button(R.drawable.play, "Play", "play"))
                 .addAction(button(R.drawable.next, "Next", "next"))
@@ -238,10 +242,14 @@ public final class PlaybackService extends Service {
     }
 
     private Notification.Action button(int icon, String name, String action) {
-        PendingIntent press = PendingIntent.getService(this, 0,
+        return new Notification.Action.Builder(Icon.createWithResource(this, icon), name, press(action))
+                .build();
+    }
+
+    private PendingIntent press(String action) {
+        return PendingIntent.getService(this, 0,
                 new Intent(this, PlaybackService.class).setAction(action),
                 PendingIntent.FLAG_IMMUTABLE);
-        return new Notification.Action.Builder(Icon.createWithResource(this, icon), name, press).build();
     }
 
     private PendingIntent openApp() {
@@ -294,6 +302,7 @@ public final class PlaybackService extends Service {
                 Phone.tell(Phone.PLAY, 0);
                 break;
             case "pause":
+            case "close":
                 Phone.tell(Phone.PAUSE, 0);
                 break;
             case "next":

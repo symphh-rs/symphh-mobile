@@ -9,7 +9,7 @@
 # with the tools Gradle would call.
 #
 # Needs the Rust target, cargo-ndk, an NDK (ANDROID_NDK_HOME), a JDK, and an
-# SDK (ANDROID_HOME) with a platform and build-tools, 35 or later.
+# SDK (ANDROID_HOME) with platform 36 or later, and build-tools.
 #
 # Android installs an update only over an app signed with the same key. Name
 # yours with ANDROID_KEYSTORE and ANDROID_KEYSTORE_PASSWORD. Without them the

@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::sync::Arc;
 
-use gpui_kit::{App, EntityId, ImageCache, ImageCacheError, ImageCacheItem, RenderImage, Resource, Window};
+use gpui_kit::{App, ImageCache, ImageCacheError, ImageCacheItem, RenderImage, Resource, Window};
 
 /// How much the unpacked pictures may take together: about a hundred covers
 /// as servers send them. More than any window shows at once, so that
@@ -104,7 +104,8 @@ impl<K: Clone + Eq + Hash, V: Eq + Hash> Ledger<K, V> {
 /// The pictures in memory. Give it to the element everything is drawn in
 /// (`image_cache`), and every picture under it comes from here.
 pub struct Covers {
-    ledger: Ledger<Resource, EntityId>,
+    /// The whole window is one part: nothing in it is drawn without the rest.
+    ledger: Ledger<Resource, ()>,
     pictures: HashMap<Resource, ImageCacheItem>,
 }
 
@@ -113,11 +114,10 @@ impl Covers {
         Self { ledger: Ledger::new(BUDGET), pictures: HashMap::new() }
     }
 
-    /// A part of the window that draws pictures starts to be drawn again.
-    /// Each such part says so first thing, every time: what it asks for
-    /// after that is what it shows until the next time.
-    pub fn redrawn(&mut self, part: EntityId) {
-        self.ledger.redrawn(part);
+    /// The window starts to be drawn again. To be said first thing, every
+    /// time: what is asked for after that is on the screen until the next.
+    pub fn redrawn(&mut self) {
+        self.ledger.redrawn(());
     }
 }
 
@@ -151,7 +151,7 @@ impl ImageCache for Covers {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
-        self.ledger.asked(resource, &window.current_view());
+        self.ledger.asked(resource, &());
         let new = !self.pictures.contains_key(resource);
         let picture =
             self.pictures.entry(resource.clone()).or_insert_with(|| ImageCacheItem::new(resource, cx)).use_image(window);

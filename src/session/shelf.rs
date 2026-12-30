@@ -13,6 +13,12 @@ use super::keep::{self, Remembered};
 use super::{AlbumSort, Found, PHONE_MUSIC, ServerPlaylists, Session, Status, TrackSort};
 use crate::phone;
 
+/// Whether these are the same songs, with the same in them.
+fn same(before: &[Track], now: &[Track]) -> bool {
+    let told = |track: &Track| serde_json::to_string(track).ok();
+    before.len() == now.len() && before.iter().zip(now).all(|(before, now)| told(before) == told(now))
+}
+
 impl Session {
     pub fn source(&self, id: &str) -> Option<&SourceConfig> {
         self.sources.iter().find(|source| source.id == id)
@@ -182,6 +188,7 @@ impl Session {
         keep::forget(&self.place, id);
         self.status.remove(id);
         self.synced.remove(id);
+        self.read.remove(id);
         self.aside.remove(id);
         self.artist_pictures.remove(id);
         self.playlists.remove(id);
@@ -240,6 +247,14 @@ impl Session {
                     Ok(tracks) => {
                         log::info!("{} songs in {}", tracks.len(), source.label());
                         this.status.insert(source.id.clone(), Status::Ready);
+                        // Read again each time the app comes to the front,
+                        // the phone's music is nearly always as it was.
+                        let again = !this.read.insert(source.id.clone());
+                        let local = matches!(source.kind, SourceKind::Local { .. });
+                        if local && again && this.synced.get(&source.id).is_some_and(|before| same(before, &tracks)) {
+                            cx.notify();
+                            return;
+                        }
                         this.synced.insert(source.id.clone(), tracks);
                         this.rebuild(cx);
                         this.remember(&source.id, cx);

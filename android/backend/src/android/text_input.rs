@@ -48,6 +48,7 @@ const IME_ACTION_NEXT: i32 = 0x0000_0005;
 const IME_ACTION_DONE: i32 = 0x0000_0006;
 const IME_ACTION_PREVIOUS: i32 = 0x0000_0007;
 const IME_FLAG_NO_EXTRACT_UI: i32 = 0x1000_0000;
+const IME_FLAG_NO_PERSONALIZED_LEARNING: i32 = 0x0100_0000;
 const IME_FLAG_NO_ENTER_ACTION: i32 = 0x4000_0000;
 
 /// A keyboard edit, as the Java side sends it.
@@ -691,9 +692,12 @@ impl EditorInfo {
             TextInputAction::Search => (IME_ACTION_SEARCH, 0),
             TextInputAction::Send => (IME_ACTION_SEND, 0),
         };
+        // Where nothing is to be suggested, a password say, the keyboard is
+        // not to learn what is typed either.
+        let secret = if configuration.suggestions { 0 } else { IME_FLAG_NO_PERSONALIZED_LEARNING };
         Self {
             input_type,
-            ime_options: action | flags | IME_FLAG_NO_EXTRACT_UI,
+            ime_options: action | flags | secret | IME_FLAG_NO_EXTRACT_UI,
         }
     }
 }
@@ -1043,7 +1047,10 @@ mod tests {
             plain.input_type,
             TYPE_CLASS_TEXT | TYPE_TEXT_FLAG_NO_SUGGESTIONS
         );
-        assert_eq!(plain.ime_options, IME_FLAG_NO_EXTRACT_UI);
+        assert_eq!(
+            plain.ime_options,
+            IME_FLAG_NO_EXTRACT_UI | IME_FLAG_NO_PERSONALIZED_LEARNING
+        );
 
         let done = EditorInfo::for_configuration(&TextInputConfiguration {
             suggestions: true,

@@ -158,9 +158,9 @@ public final class Phone {
 
     /** The song, for the notification and the lock screen. {@code cover} is a file, or null. */
     public static void show(String title, String artist, String album, long lengthMs,
-            long positionMs, boolean playing, float speed, String cover) {
+            long positionMs, boolean going, boolean playing, float speed, String cover) {
         Song song = new Song(title, artist, album, lengthMs, positionMs,
-                SystemClock.elapsedRealtime(), playing, speed, cover);
+                SystemClock.elapsedRealtime(), going, playing, speed, cover);
         MAIN.post(() -> PlaybackService.show(app, song));
     }
 
@@ -176,18 +176,21 @@ public final class Phone {
         final long lengthMs;
         final long positionMs;
         final long at;
+        /** It plays, or will as soon as it has been fetched. */
+        final boolean going;
         final boolean playing;
         final float speed;
         final String cover;
 
         Song(String title, String artist, String album, long lengthMs, long positionMs, long at,
-                boolean playing, float speed, String cover) {
+                boolean going, boolean playing, float speed, String cover) {
             this.title = title;
             this.artist = artist;
             this.album = album;
             this.lengthMs = lengthMs;
             this.positionMs = positionMs;
             this.at = at;
+            this.going = going;
             this.playing = playing;
             this.speed = speed;
             this.cover = cover;

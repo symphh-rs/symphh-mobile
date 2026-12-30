@@ -108,7 +108,9 @@ measure
 
 # The dictionary for Japanese lyrics is offered at the first start: not now.
 tap 100 -52
-sleep 2
+# An emulator without a graphics card draws a few frames a second, and the
+# sheet takes the taps until it is gone.
+sleep 5
 
 # The phone's own music, which Android asks the person about first.
 tap 200 480
