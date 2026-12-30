@@ -6,8 +6,15 @@
 //! before the real screens are built on it. On a computer the same app opens
 //! as a window the size of a phone.
 
+#![recursion_limit = "256"]
+
+mod deck;
+mod look;
+mod order;
+mod phone;
 mod place;
 mod record;
+mod session;
 mod sound;
 mod tone;
 mod trial;

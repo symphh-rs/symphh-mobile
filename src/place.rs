@@ -9,7 +9,12 @@ pub struct Place {
     pub config: PathBuf,
     pub data: PathBuf,
     pub cache: PathBuf,
+    /// Songs the person puts on the phone. On an iPhone it is what the Files
+    /// app shows as the app's folder.
+    pub music: PathBuf,
     pub log: PathBuf,
+    /// The app's own folder, which all of these are in.
+    pub home: PathBuf,
 }
 
 impl Place {
@@ -27,7 +32,9 @@ impl Place {
                 config: home.join("Library/Application Support/symphh"),
                 data: home.join("Library/Application Support/symphh/data"),
                 cache: home.join("Library/Caches/symphh"),
+                music: home.join("Documents"),
                 log: home.join("Documents/symphh.log"),
+                home,
             }
         } else {
             let base = std::env::var_os("SYMPHH_MOBILE_HOME")
@@ -37,7 +44,9 @@ impl Place {
                 config: base.join("config"),
                 data: base.join("data"),
                 cache: base.join("cache"),
+                music: base.join("music"),
                 log: base.join("symphh.log"),
+                home: base,
             }
         };
         // The engine makes its own three. The log's folder is ours to make.

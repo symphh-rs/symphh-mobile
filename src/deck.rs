@@ -1,0 +1,449 @@
+//! The engine's player on a thread of its own.
+//!
+//! Two of the player's calls, playing and seeking, wait for the phone's sound
+//! output to read on, and never come back when it has stopped. A call can stop
+//! it, and so can headphones being pulled out. Made on the thread that draws,
+//! such a call would freeze the app for good. So everything the player is told
+//! goes through here in order, and what it says of itself is written down for
+//! the rest of the app to read at any time.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use symphh_engine::player::{Audio, Effects, Player};
+
+/// How long pausing fades the sound out, and resuming in.
+const FADE: f32 = 0.15;
+
+enum Order {
+    Play { audio: Audio, gain: f32, blend: f32, at: Option<Duration>, paused: bool },
+    LineUp { audio: Audio, gain: f32 },
+    Pause { fade: bool },
+    Resume { fade: bool },
+    Stop,
+    Seek(Duration),
+    Effects(Effects),
+    Speed(f32),
+    /// The phone has stopped the output: open it again before the next sound.
+    OutputStopped,
+}
+
+/// What the player last said of itself.
+#[derive(Clone, Debug)]
+pub struct Said {
+    /// The last order that had been carried out by then.
+    done: u64,
+    /// Whether there is an output to play on. False until the first song.
+    pub open: bool,
+    /// The output went away: nothing is heard until it is opened again.
+    pub lost: bool,
+    /// The songs it holds: the playing one, and one lined up behind it.
+    pub loaded: usize,
+    /// The song has run out, or none was given.
+    pub finished: bool,
+    /// The playing song's own sample rate.
+    pub rate: Option<u32>,
+    position: Duration,
+    read: Instant,
+    moving: bool,
+    speed: f32,
+}
+
+impl Said {
+    fn nothing() -> Self {
+        Self {
+            done: 0,
+            open: false,
+            lost: false,
+            loaded: 0,
+            finished: true,
+            rate: None,
+            position: Duration::ZERO,
+            read: Instant::now(),
+            moving: false,
+            speed: 1.,
+        }
+    }
+
+    /// How far into the song the sound is by now.
+    pub fn position(&self) -> Duration {
+        if !self.moving {
+            return self.position;
+        }
+        // It moves on between two looks. Not for long, though: if the thread
+        // has not looked for a while, the sound may be stuck too.
+        let since = self.read.elapsed().min(Duration::from_millis(250));
+        self.position + since.mul_f32(self.speed)
+    }
+}
+
+/// The newest samples of the sound and their rate, for the visualiser.
+type Samples = (Vec<f32>, u32);
+
+/// An order that takes longer than this will never be carried out.
+const STUCK: Duration = Duration::from_secs(8);
+
+pub struct Deck {
+    orders: Sender<(u64, Order)>,
+    given: u64,
+    /// When the last order was given.
+    given_at: Instant,
+    said: Arc<Mutex<Said>>,
+    troubles: Arc<Mutex<Vec<String>>>,
+    watched: Arc<AtomicBool>,
+    samples: Arc<Mutex<Samples>>,
+}
+
+impl Deck {
+    /// Start the thread. The phone's output is opened with the first song.
+    pub fn start(effects: Effects, speed: f32) -> Self {
+        let (orders, waiting) = channel();
+        let said = Arc::new(Mutex::new(Said::nothing()));
+        let (troubles, watched, samples) =
+            (Arc::<Mutex<Vec<String>>>::default(), Arc::<AtomicBool>::default(), Arc::<Mutex<Samples>>::default());
+        let runner = Runner {
+            player: None,
+            effects,
+            speed,
+            pause_at: None,
+            paused: true,
+            stopped: false,
+            done: 0,
+            said: said.clone(),
+            troubles: troubles.clone(),
+            watched: watched.clone(),
+            samples: samples.clone(),
+        };
+        let started = std::thread::Builder::new().name("deck".into()).spawn(move || runner.run(waiting));
+        if let Err(err) = started {
+            log::error!("the thread for the sound did not start: {err}");
+        }
+        Self { orders, given: 0, given_at: Instant::now(), said, troubles, watched, samples }
+    }
+
+    fn order(&mut self, order: Order) {
+        self.given += 1;
+        self.given_at = Instant::now();
+        if self.orders.send((self.given, order)).is_err() {
+            log::error!("the thread for the sound has stopped");
+        }
+    }
+
+    /// Start a song, replacing whatever plays; over it, when `blend` seconds
+    /// are given. `at` is where in it to begin. `paused`: have it ready only.
+    pub fn play(&mut self, audio: Audio, gain: f32, blend: f32, at: Option<Duration>, paused: bool) {
+        self.order(Order::Play { audio, gain, blend, at, paused });
+    }
+
+    /// Have a song follow the playing one with no gap.
+    pub fn line_up(&mut self, audio: Audio, gain: f32) {
+        self.order(Order::LineUp { audio, gain });
+    }
+
+    pub fn pause(&mut self, fade: bool) {
+        self.order(Order::Pause { fade });
+    }
+
+    pub fn resume(&mut self, fade: bool) {
+        self.order(Order::Resume { fade });
+    }
+
+    pub fn stop(&mut self) {
+        self.order(Order::Stop);
+    }
+
+    pub fn seek(&mut self, to: Duration) {
+        self.order(Order::Seek(to));
+    }
+
+    #[allow(dead_code)] // The equaliser and the rest come with the second round.
+    pub fn set_effects(&mut self, effects: Effects) {
+        self.order(Order::Effects(effects));
+    }
+
+    #[allow(dead_code)] // As above.
+    pub fn set_speed(&mut self, speed: f32) {
+        self.order(Order::Speed(speed));
+    }
+
+    /// The phone has stopped the output, for a call or because headphones were
+    /// pulled out. Nothing on the player's side shows it.
+    pub fn output_stopped(&mut self) {
+        self.order(Order::OutputStopped);
+    }
+
+    /// Whether the thread hangs in one of the player's calls. That can happen
+    /// when the phone stops the output in the middle of one.
+    pub fn is_stuck(&self) -> bool {
+        self.given_at.elapsed() > STUCK && self.said().is_none()
+    }
+
+    /// What the player says of itself, or nothing while it has yet to carry
+    /// out what it was told: until then its word is about a moment ago.
+    pub fn said(&self) -> Option<Said> {
+        let said = self.said.lock().ok()?.clone();
+        (said.done == self.given).then_some(said)
+    }
+
+    /// What went wrong since the last time this was asked, in words for the
+    /// person holding the phone.
+    pub fn troubles(&self) -> Vec<String> {
+        self.troubles.lock().map(|mut troubles| std::mem::take(&mut *troubles)).unwrap_or_default()
+    }
+
+    /// Whether anyone looks at the samples. They are copied only while so.
+    pub fn watch(&self, on: bool) {
+        self.watched.store(on, Ordering::Relaxed);
+    }
+
+    pub fn samples(&self) -> Samples {
+        self.samples.lock().map(|samples| samples.clone()).unwrap_or_default()
+    }
+}
+
+/// The thread's side of it.
+struct Runner {
+    player: Option<Player>,
+    effects: Effects,
+    speed: f32,
+    /// When a fade-out before a pause is over.
+    pause_at: Option<Instant>,
+    paused: bool,
+    /// The phone has stopped the output since it was opened.
+    stopped: bool,
+    done: u64,
+    said: Arc<Mutex<Said>>,
+    troubles: Arc<Mutex<Vec<String>>>,
+    watched: Arc<AtomicBool>,
+    samples: Arc<Mutex<Samples>>,
+}
+
+impl Runner {
+    fn run(mut self, orders: Receiver<(u64, Order)>) {
+        loop {
+            // Often enough for the picture while the sound is watched, for a
+            // join without a gap while it plays, and seldom at rest.
+            let wait = match (self.paused && self.pause_at.is_none(), self.watched.load(Ordering::Relaxed)) {
+                (true, _) => 250,
+                (false, true) => 12,
+                (false, false) => 40,
+            };
+            match orders.recv_timeout(Duration::from_millis(wait)) {
+                Ok((number, order)) => {
+                    self.carry_out(order);
+                    self.done = number;
+                    // Whatever else was said meanwhile, before looking again.
+                    while let Ok((number, order)) = orders.try_recv() {
+                        self.carry_out(order);
+                        self.done = number;
+                    }
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+            self.look();
+        }
+    }
+
+    fn trouble(&self, what: String) {
+        log::warn!("{what}");
+        if let Ok(mut troubles) = self.troubles.lock() {
+            troubles.push(what);
+        }
+    }
+
+    /// Have an output that sounds. Says so when there is none to be had.
+    fn ready(&mut self) -> bool {
+        if self.player.is_none() {
+            if let Err(err) = crate::phone::prepare_sound() {
+                log::warn!("the phone was not told that this app plays music: {err}");
+            }
+            match Player::open() {
+                Ok(player) => {
+                    player.set_effects(&self.effects);
+                    player.set_speed(self.speed);
+                    let output = player.snapshot().output;
+                    log::info!(
+                        "output open: {} / {}, {} Hz, {} channels",
+                        output.host,
+                        output.device,
+                        output.rate,
+                        output.channels
+                    );
+                    self.player = Some(player);
+                    self.stopped = false;
+                }
+                Err(err) => {
+                    self.trouble(format!("The sound could not be started: {err:#}"));
+                    return false;
+                }
+            }
+        }
+        // Playing on an output that is stopped would never come back.
+        let gone = self.stopped || self.player.as_ref().is_some_and(Player::output_lost);
+        !gone || self.reopen()
+    }
+
+    fn reopen(&mut self) -> bool {
+        let Some(player) = &self.player else { return true };
+        if let Err(err) = crate::phone::prepare_sound() {
+            log::warn!("the phone's sound session: {err}");
+        }
+        match player.reopen_output() {
+            Ok(()) => {
+                log::info!("the output was opened again: {}", player.snapshot().output.device);
+                self.stopped = false;
+                true
+            }
+            Err(err) => {
+                self.trouble(format!("The sound could not be started again: {err:#}"));
+                false
+            }
+        }
+    }
+
+    fn carry_out(&mut self, order: Order) {
+        match order {
+            Order::Play { audio, gain, blend, at, paused } => {
+                self.pause_at = None;
+                self.paused = true;
+                if !self.ready() {
+                    return;
+                }
+                let Some(player) = &self.player else { return };
+                player.play(audio, gain, blend);
+                if let Some(at) = at
+                    && let Err(err) = player.seek(at)
+                {
+                    log::warn!("starting part-way in: {err:#}");
+                }
+                if paused {
+                    player.pause();
+                }
+                self.paused = paused;
+            }
+            Order::LineUp { audio, gain } => {
+                if let Some(player) = &self.player {
+                    player.queue(audio, gain);
+                }
+            }
+            Order::Pause { fade } => {
+                let Some(player) = &self.player else { return };
+                if fade && !self.paused && !player.output_lost() {
+                    // Dip the level, then pause once it is down.
+                    player.fade_to(0., FADE);
+                    self.pause_at = Some(Instant::now() + Duration::from_secs_f32(FADE + 0.02));
+                } else {
+                    player.pause();
+                    self.pause_at = None;
+                }
+                self.paused = true;
+            }
+            Order::Resume { fade } => {
+                self.pause_at = None;
+                if !self.ready() {
+                    return;
+                }
+                let Some(player) = &self.player else { return };
+                player.resume();
+                player.fade_to(1., if fade { FADE } else { 0.01 });
+                self.paused = false;
+            }
+            Order::Stop => {
+                self.pause_at = None;
+                self.paused = true;
+                if let Some(player) = &self.player {
+                    player.stop();
+                }
+            }
+            Order::Seek(to) => {
+                if !self.ready() {
+                    return;
+                }
+                let Some(player) = &self.player else { return };
+                if let Err(err) = player.seek(to) {
+                    self.trouble(format!("{err:#}"));
+                }
+            }
+            Order::Effects(effects) => {
+                if let Some(player) = &self.player {
+                    player.set_effects(&effects);
+                }
+                self.effects = effects;
+            }
+            Order::Speed(speed) => {
+                if let Some(player) = &self.player {
+                    player.set_speed(speed);
+                }
+                self.speed = speed;
+            }
+            Order::OutputStopped => self.stopped = true,
+        }
+    }
+
+    /// Housekeeping, and writing down how things stand.
+    fn look(&mut self) {
+        let Some(player) = &self.player else {
+            if let Ok(mut said) = self.said.lock() {
+                *said = Said { done: self.done, ..Said::nothing() };
+            }
+            return;
+        };
+        player.poll();
+        if self.pause_at.is_some_and(|at| Instant::now() >= at) {
+            player.pause();
+            self.pause_at = None;
+        }
+        let finished = player.finished();
+        let lost = player.output_lost();
+        let now = Said {
+            done: self.done,
+            open: true,
+            lost,
+            loaded: player.loaded(),
+            finished,
+            rate: player.song_rate(),
+            position: player.position(),
+            read: Instant::now(),
+            moving: !self.paused && !finished && !lost,
+            speed: self.speed,
+        };
+        if let Ok(mut said) = self.said.lock() {
+            *said = now;
+        }
+        if self.watched.load(Ordering::Relaxed)
+            && let Ok(mut samples) = self.samples.lock()
+        {
+            *samples = player.recent();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_position_moves_on_between_looks_but_not_for_ever() {
+        let mut said = Said { position: Duration::from_secs(10), moving: true, ..Said::nothing() };
+        said.read = Instant::now() - Duration::from_secs(60);
+        assert_eq!(said.position(), Duration::from_millis(10_250));
+        said.moving = false;
+        assert_eq!(said.position(), Duration::from_secs(10));
+    }
+
+    #[test]
+    fn nothing_is_said_until_an_order_is_carried_out() {
+        let mut deck = Deck::start(Effects::default(), 1.);
+        // Nothing was asked for, so what is known is right.
+        assert!(deck.said().is_some_and(|said| said.finished && !said.open));
+        deck.stop();
+        let by = Instant::now() + Duration::from_secs(5);
+        while deck.said().is_none() {
+            assert!(Instant::now() < by, "the order was never carried out");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}

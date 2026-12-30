@@ -1,8 +1,8 @@
 [package]
 name = "symphh-mobile"
-version = "0.0.4"
+version = "0.1.0"
 edition = "2024"
-description = "sympHH for phones. So far a bare test app: one screen that plays a tone through the engine"
+description = "sympHH for phones: a music player for Navidrome, Jellyfin and the music on the phone"
 license = "GPL-3.0-only"
 repository = "https://github.com/symphh-rs/symphh-mobile"
 
@@ -12,14 +12,19 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow = "1.0.105"
+futures = "0.3"
 # GPUI, the toolkit the desktop app is built on, at the version it uses there.
 gpui = { version = "=0.3.0", default-features = false }
 # GPUI Kit: the buttons, text fields, switches and sliders the desktop app's
 # screens are made of. 1.2.0 is the first that leaves GPUI's desktop platform
-# layer out on a phone. It is on trial here: it compiles for iOS, and the
-# test screen finds out whether it works under a finger.
+# layer out on a phone.
 gpui-kit = "=1.2.0"
+# Reads covers, to take colours from them and to blur them.
+image = "0.25"
 log = "0.4.35"
+material-colors = { version = "0.5.0", features = ["quantize"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 # Everything sympHH does without a window. The same commit is named below
 # for the two Symphonia crates; move all three together.
 symphh-engine = { git = "https://github.com/symphh-rs/symphh-engine", rev = "f5f3b48ba633047349ad9004d0b8f0102d5bb7eb" }

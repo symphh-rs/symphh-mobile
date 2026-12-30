@@ -1,0 +1,478 @@
+//! What the app knows and does, whatever is on the screen: the sources and
+//! the library made of them, the queue and the sound, likes and playlists,
+//! lyrics, settings, colours.
+//!
+//! The screens read its fields, and change things only by its methods, which
+//! notify whoever watches it. It draws nothing and goes on working while the
+//! phone is locked: a timer of its own moves it from song to song.
+//!
+//! The rules are the desktop app's. Where a phone differs, it says so.
+
+mod keep;
+mod play;
+mod shelf;
+mod words;
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+use futures::StreamExt as _;
+use gpui_kit::*;
+use symphh_engine::config::{self, Collections, Repeat, Settings, SourceConfig, SourceKind};
+use symphh_engine::dictionary::Dictionary;
+use symphh_engine::history::History;
+use symphh_engine::library::{Library, LyricLine, LyricsTiming, SourceArtist, Track, TrackKey};
+use symphh_engine::romanize::Ruby;
+use symphh_engine::scrobble::{Listening, Reporter};
+use symphh_engine::sources::subsonic::PlaylistInfo;
+use symphh_engine::sources::{self, Conversion};
+
+use crate::deck::Deck;
+use crate::look::material::{self, Rgb};
+use crate::order::Dice;
+use crate::phone;
+use crate::place::Place;
+
+/// The id of the source for the music kept on the phone itself.
+pub const PHONE_MUSIC: &str = "phone-music";
+
+/// How a source's last reading went.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Status {
+    Syncing,
+    Ready,
+    /// Why it could not be read. Songs known from before are still shown.
+    Failed(String),
+}
+
+/// Lyrics of the playing song.
+pub enum Lyrics {
+    /// Not asked for: call `want_lyrics` when they are to be shown.
+    Unloaded,
+    Loading,
+    Ready(Vec<LyricLine>),
+    Missing,
+    /// They could not be asked for, so whether there are any is not known.
+    Failed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Translation {
+    /// Not asked for.
+    None,
+    Working,
+    /// A machine's.
+    Done,
+    /// Real English lyrics of the song.
+    FromLyrics,
+    /// The service's free allowance for the day ran out part-way.
+    CutShort,
+    Failed,
+}
+
+/// The playlists one server keeps, as far as it has told.
+#[derive(Default)]
+pub struct ServerPlaylists {
+    pub lists: Vec<PlaylistInfo>,
+    /// Why the list could not be loaded the last time.
+    pub error: Option<String>,
+    /// The songs last fetched, by playlist id, in the server's order.
+    pub songs: HashMap<String, Vec<TrackKey>>,
+}
+
+/// A dictionary on its way to the phone, or one that did not make it.
+pub struct Download {
+    pub running: bool,
+    pub failed: Option<String>,
+    got: Arc<AtomicU64>,
+    cancel: Arc<AtomicBool>,
+}
+
+impl Download {
+    /// How much of it is here, 0.0 to 1.0.
+    pub fn part(&self, dictionary: Dictionary) -> f32 {
+        (self.got.load(Ordering::Relaxed) as f32 / dictionary.pin().bytes.max(1) as f32).clamp(0., 1.)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TrackSort {
+    Added,
+    Title,
+    Artist,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum AlbumSort {
+    Added,
+    Title,
+    Artist,
+}
+
+/// What a search found, as places in the library.
+#[derive(Default)]
+pub struct Found {
+    pub tracks: Vec<usize>,
+    pub albums: Vec<usize>,
+    pub artists: Vec<usize>,
+}
+
+/// A line for the person holding the phone, shown for a few seconds.
+#[derive(Clone)]
+pub struct Notice {
+    pub text: SharedString,
+    pub since: Instant,
+}
+
+pub struct Session {
+    pub place: Place,
+    pub settings: Settings,
+    pub notice: Option<Notice>,
+
+    // Sources and what is in them.
+    pub sources: Vec<SourceConfig>,
+    pub status: HashMap<String, Status>,
+    pub library: Library,
+    /// Goes up whenever places in the library may have changed.
+    pub library_rev: u64,
+    pub collections: Collections,
+    pub playlists: HashMap<String, ServerPlaylists>,
+    /// Whether a sign-in to a new server is under way, and how the last failed.
+    pub connecting: bool,
+    pub connect_error: Option<String>,
+    /// How much disk the songs kept from servers take, once it was counted.
+    pub cache_used: Option<u64>,
+    synced: HashMap<String, Vec<Track>>,
+    /// Songs only a server's playlist has brought in, of libraries left out.
+    aside: HashMap<String, Vec<Track>>,
+    artist_pictures: HashMap<String, Vec<SourceArtist>>,
+    downloading: HashSet<PathBuf>,
+    fetching: HashSet<String>,
+    cover_epoch: u64,
+    history: History,
+
+    // The queue and the sound.
+    pub queue: Vec<Track>,
+    /// Goes up whenever the queue's songs or their order change.
+    pub queue_rev: u64,
+    /// The place in the queue of the song that is on.
+    pub at: usize,
+    /// Goes up with every song that is put on.
+    pub song_no: u64,
+    pub playing: bool,
+    /// The song is still being fetched.
+    pub loading: bool,
+    pub shuffle: bool,
+    deck: Deck,
+    elapsed: f32,
+    next_up: Option<usize>,
+    preloaded: Option<(TrackKey, Option<Conversion>, sources::Fetched)>,
+    preloading: Option<(TrackKey, Option<Conversion>)>,
+    /// The song handed to the player to follow without a gap: the file it is
+    /// kept in, or what it takes in memory.
+    lined_up: Option<(Option<PathBuf>, usize)>,
+    /// Whether the player holds the song that is on, so that Play goes on with
+    /// it and does not have to fetch it first.
+    on_deck: bool,
+    arrived: HashMap<TrackKey, sources::Arrived>,
+    unconvertible: HashSet<TrackKey>,
+    playing_file: Option<PathBuf>,
+    playing_bytes: usize,
+    /// Where to take a song up again, from the last time the app was open.
+    resume_at: Option<f32>,
+    listening: Option<Listening>,
+    reporter: Reporter,
+    told: Instant,
+    /// Another app or a call took the sound, and it was playing.
+    interrupted: bool,
+    dice: Dice,
+    /// The queue and the place in it as they were last written down.
+    saved: (u64, Option<keep::Bookmark>),
+
+    // The words of the playing song.
+    pub lyrics: Lyrics,
+    /// A reading in Latin letters for each line that needs one.
+    pub readings: Vec<Option<String>>,
+    /// Each Japanese line in pieces, with the readings of its kanji.
+    pub ruby: Vec<Option<Vec<Ruby>>>,
+    pub english: Vec<Option<String>>,
+    pub translation: Translation,
+    pub show_english: bool,
+    pub lyric_timing: LyricsTiming,
+    /// Goes up when the lines on the screen change: others, or taller ones.
+    pub lyrics_rev: u64,
+    language: Option<&'static str>,
+
+    pub dictionaries: HashMap<Dictionary, Download>,
+    removals: Vec<Dictionary>,
+    reader_asked: u64,
+
+    /// The main colours of the playing song's cover.
+    pub cover_colours: Vec<Rgb>,
+    pub cover_accent: Option<Rgb>,
+    scheme_cover: Option<PathBuf>,
+}
+
+impl Session {
+    /// Read what was kept, show it, and ask the sources what is new.
+    pub fn start(place: Place, cx: &mut Context<Self>) -> Self {
+        // An iPhone moves an app's files to a folder of another name with
+        // each update. Before anything kept is read.
+        keep::follow_home(&place);
+        let settings = first_settings(&place);
+        let (sources, mut notice) = match config::load_sources() {
+            Ok(sources) => (sources, None),
+            Err(err) => (Vec::new(), Some(format!("Your sources could not be read: {err:#}"))),
+        };
+        let collections = config::load_collections().unwrap_or_else(|err| {
+            // Saving over a file that could not be read would lose it.
+            keep::set_aside(&place.config.join("collections.json"));
+            notice = Some(format!("Your likes and playlists could not be read: {err:#}"));
+            Collections::default()
+        });
+        let deck = Deck::start(settings.playback.effects.clone(), settings.playback.speed);
+        let mut this = Self {
+            place,
+            notice: None,
+            sources,
+            status: HashMap::new(),
+            library: Library::default(),
+            library_rev: 0,
+            collections,
+            playlists: HashMap::new(),
+            connecting: false,
+            connect_error: None,
+            cache_used: None,
+            synced: HashMap::new(),
+            aside: HashMap::new(),
+            artist_pictures: HashMap::new(),
+            downloading: HashSet::new(),
+            fetching: HashSet::new(),
+            cover_epoch: 0,
+            history: config::load_history(),
+            queue: Vec::new(),
+            queue_rev: 0,
+            at: 0,
+            song_no: 0,
+            playing: false,
+            loading: false,
+            shuffle: false,
+            deck,
+            elapsed: 0.,
+            next_up: None,
+            preloaded: None,
+            preloading: None,
+            lined_up: None,
+            on_deck: false,
+            arrived: HashMap::new(),
+            unconvertible: HashSet::new(),
+            playing_file: None,
+            playing_bytes: 0,
+            resume_at: None,
+            listening: None,
+            reporter: Reporter::start(),
+            told: Instant::now(),
+            interrupted: false,
+            dice: Dice::new(),
+            saved: (0, None),
+            lyrics: Lyrics::Unloaded,
+            readings: Vec::new(),
+            ruby: Vec::new(),
+            english: Vec::new(),
+            translation: Translation::None,
+            show_english: true,
+            lyric_timing: LyricsTiming::default(),
+            lyrics_rev: 0,
+            language: None,
+            dictionaries: HashMap::new(),
+            removals: Vec::new(),
+            reader_asked: 0,
+            cover_colours: Vec::new(),
+            cover_accent: None,
+            scheme_cover: None,
+            settings,
+        };
+        if let Some(text) = notice {
+            this.say(text, cx);
+        }
+        this.restore_queue(cx);
+        this.recall_library(cx);
+        for source in this.sources_on().cloned().collect::<Vec<_>>() {
+            this.sync(source, cx);
+        }
+        this.start_dictionaries(cx);
+        this.watch_phone(cx);
+
+        // Ten times a second: from one song to the next, and keeping track.
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(100)).await;
+                if this.update(cx, |this, cx| this.tick(cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        this
+    }
+
+    /// Tell the person something. The latest takes the place of the one before.
+    pub fn say(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        let text = text.into();
+        log::info!("shown: {text}");
+        self.notice = Some(Notice { text, since: Instant::now() });
+        cx.notify();
+    }
+
+    pub fn dismiss_notice(&mut self, cx: &mut Context<Self>) {
+        self.notice = None;
+        cx.notify();
+    }
+
+    /// Change settings, save them, and let what hangs on them follow.
+    pub fn change_settings(&mut self, change: impl FnOnce(&mut Settings), cx: &mut Context<Self>) {
+        let before = self.settings.clone();
+        change(&mut self.settings);
+        if self.settings == before {
+            return;
+        }
+        if let Err(err) = config::save_settings(&self.settings) {
+            self.say(format!("Your settings could not be saved: {err:#}"), cx);
+        }
+        let now = &self.settings;
+        if now.theme != before.theme || now.color_style != before.color_style || now.cover_color != before.cover_color || now.palette != before.palette {
+            self.scheme_cover = None;
+            self.update_scheme(cx);
+        }
+        if self.settings.song_cache_mb < before.song_cache_mb {
+            let (limit, keep) = (self.settings.song_cache_mb, self.songs_in_use());
+            cx.background_executor().spawn(async move { sources::shrink_song_cache(limit, &keep) }).detach();
+        }
+        if self.settings.auto_fetch && !before.auto_fetch {
+            self.fetch_online_covers(cx);
+        }
+        cx.notify();
+    }
+
+    /// Take the app's colours from the playing song's cover, if that is on,
+    /// and the cover's main colours for the seek bar and the visualiser.
+    fn update_scheme(&mut self, cx: &mut Context<Self>) {
+        let cover = self.current().and_then(|track| track.cover.clone()).filter(|cover| cover.exists());
+        let settings = &self.settings;
+        if cover.is_none() || !settings.cover_color {
+            material::set_source(settings.palette, settings.color_style, settings.theme, None, cx);
+            cx.notify();
+        }
+        let Some(path) = cover else {
+            self.scheme_cover = None;
+            self.cover_colours.clear();
+            self.cover_accent = None;
+            return;
+        };
+        if self.scheme_cover.as_ref() == Some(&path) {
+            return;
+        }
+        self.scheme_cover = Some(path.clone());
+        let task = cx.background_executor().spawn({
+            let path = path.clone();
+            async move { material::colours_from_image(&path) }
+        });
+        cx.spawn(async move |this, cx| {
+            let found = task.await;
+            this.update(cx, |this, cx| {
+                // Another song's cover may have taken over meanwhile.
+                if this.scheme_cover.as_ref() != Some(&path) {
+                    return;
+                }
+                let settings = this.settings.clone();
+                this.cover_accent = found.as_ref().map(|(accent, _)| Rgb::from_u32(*accent));
+                let (source, colours) = found.unwrap_or((settings.palette, Vec::new()));
+                this.cover_colours = colours;
+                if settings.cover_color {
+                    material::set_source(source, settings.color_style, settings.theme, None, cx);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Listen to the lock screen, the headset's button and calls.
+    fn watch_phone(&mut self, cx: &mut Context<Self>) {
+        let (events, mut heard) = futures::channel::mpsc::unbounded();
+        phone::start(events);
+        cx.spawn(async move |this, cx| {
+            while let Some(event) = heard.next().await {
+                if this.update(cx, |this, cx| this.heard(event, cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn heard(&mut self, event: phone::Event, cx: &mut Context<Self>) {
+        use phone::Event;
+        match event {
+            Event::Play => self.set_playing(true, cx),
+            Event::Pause => self.set_playing(false, cx),
+            Event::Toggle => self.set_playing(!self.playing, cx),
+            Event::Next => self.next(cx),
+            Event::Previous => self.previous(cx),
+            Event::SeekTo(secs) => self.seek(secs, cx),
+            // In each of these the phone has stopped the output, and it has to
+            // be opened again before anything else is asked of it. The deck
+            // does so with the next play: at once it would take the sound from
+            // whoever has it now.
+            Event::InterruptionBegan => {
+                self.interrupted |= self.playing;
+                self.halt(cx);
+                self.deck.output_stopped();
+            }
+            Event::InterruptionEnded { resume } => {
+                // Whether to go on by itself is the system's to say: not
+                // after another music app was started on purpose, say.
+                if std::mem::take(&mut self.interrupted) && resume {
+                    self.set_playing(true, cx);
+                }
+            }
+            Event::OutputGone | Event::OutputChanged => {
+                self.interrupted = false;
+                self.halt(cx);
+                self.deck.output_stopped();
+            }
+        }
+    }
+
+    /// The app is on the screen again: music may have been put on the phone,
+    /// and a server that was out of reach may be there now.
+    pub fn came_back(&mut self, cx: &mut Context<Self>) {
+        let again: Vec<SourceConfig> = self
+            .sources_on()
+            .filter(|source| {
+                matches!(source.kind, SourceKind::Local { .. }) || matches!(self.status.get(&source.id), Some(Status::Failed(_)))
+            })
+            .cloned()
+            .collect();
+        for source in again {
+            self.sync(source, cx);
+        }
+    }
+
+    pub fn repeat(&self) -> Repeat {
+        self.settings.playback.repeat
+    }
+}
+
+/// The settings kept, or a phone's own to begin with: songs from servers are
+/// kept on it after playing, since the network comes and goes.
+fn first_settings(place: &Place) -> Settings {
+    if place.config.join("settings.json").exists() {
+        return config::load_settings();
+    }
+    Settings { song_cache: true, song_cache_mb: 2048, ..Settings::default() }
+}

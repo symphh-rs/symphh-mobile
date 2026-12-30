@@ -1,0 +1,888 @@
+//! The queue, and the sound of it.
+
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use gpui_kit::Context;
+use symphh_engine::audio_info::{self, Converted};
+use symphh_engine::config::{self, Repeat, SourceKind};
+use symphh_engine::library::{Locator, Track, TrackKey};
+use symphh_engine::player::Audio;
+use symphh_engine::scrobble::Listening;
+use symphh_engine::sources::{self, Conversion};
+
+use super::keep::Bookmark;
+use super::{Lyrics, Session, Translation};
+use crate::deck::Deck;
+use crate::look::material;
+use crate::order;
+use crate::phone;
+
+/// How often a Jellyfin server is told that a song still plays.
+const STILL_PLAYING_EVERY: Duration = Duration::from_secs(10);
+
+/// A fetched song, opened. Reading its first part takes a moment, so it is
+/// done away from the screen where that can be.
+struct Opened {
+    audio: anyhow::Result<Audio>,
+    file: Option<PathBuf>,
+    bytes: usize,
+    arrived: sources::Arrived,
+}
+
+fn open(track: &Track, fetched: sources::Fetched) -> Opened {
+    let sources::Fetched { song, arrived } = fetched;
+    let (file, bytes, opened) = match song {
+        sources::Song::File(file) => {
+            let opened = Audio::from_file(&file);
+            (Some(file), 0, opened)
+        }
+        sources::Song::Memory(bytes) => (None, bytes.len(), Audio::from_bytes(bytes)),
+    };
+    // A copy whose converter stopped part-way plays like a whole one and ends early.
+    let audio = opened.and_then(|audio| match arrived.whole(audio.total(), track.secs) {
+        true => Ok(audio),
+        false => Err(anyhow::anyhow!("The converted copy of this song is cut short.")),
+    });
+    if let (Some(file), true) = (&file, audio.is_err()) {
+        // Not audio (an error page, a cut-off download): don't keep it.
+        let _ = std::fs::remove_file(file);
+    }
+    Opened { audio, file, bytes, arrived }
+}
+
+/// The copy to ask a server for in place of a song's own file. `failed`: a
+/// copy of this song was no use earlier in this run.
+fn copy_to_ask(wanted: Option<Conversion>, track: &Track, server: bool, failed: bool) -> Option<Conversion> {
+    wanted.filter(|copy| server && !failed && copy.wanted_for(track))
+}
+
+impl Session {
+    pub fn current(&self) -> Option<&Track> {
+        self.queue.get(self.at)
+    }
+
+    pub fn is_current(&self, track: &Track) -> bool {
+        self.current().is_some_and(|now| now.source_id == track.source_id && now.locator == track.locator)
+    }
+
+    /// Seconds into the song, to the fraction.
+    pub fn position(&self) -> f32 {
+        if !self.playing || self.loading {
+            return self.elapsed;
+        }
+        match self.deck.said() {
+            Some(said) if !said.finished => said.position().as_secs_f32(),
+            _ => self.elapsed,
+        }
+    }
+
+    /// The song's length in seconds, 0 when it is not known.
+    pub fn length(&self) -> f32 {
+        self.current().map_or(0., |track| track.secs as f32)
+    }
+
+    /// What the playing song is, on one quiet line: "FLAC · 989 kbps · 44.1 kHz".
+    pub fn quality(&self) -> Option<String> {
+        let track = self.current()?;
+        let converted = self.arrived.get(&track.key()).and_then(|arrived| Converted::of(arrived, track.secs));
+        let rate = self.deck.said().and_then(|said| said.rate).filter(|_| !self.loading);
+        audio_info::quality_label(track, rate, converted.as_ref())
+    }
+
+    /// Samples for the visualiser, once it said that it watches.
+    pub fn samples(&self) -> (Vec<f32>, u32) {
+        self.deck.samples()
+    }
+
+    pub fn watch_sound(&self, on: bool) {
+        self.deck.watch(on);
+    }
+
+    // ---- Putting songs on ----------------------------------------------
+
+    fn of_library(&self, places: Vec<usize>) -> Vec<Track> {
+        places
+            .into_iter()
+            .filter_map(|place| {
+                let mut track = self.library.tracks.get(place)?.clone();
+                track.cover = self.library.cover_of(place).cloned();
+                Some(track)
+            })
+            .collect()
+    }
+
+    /// Replace the queue with these songs of the library and play the one at `start`.
+    pub fn play(&mut self, places: Vec<usize>, start: usize, cx: &mut Context<Self>) {
+        let queue = self.of_library(places);
+        if queue.is_empty() {
+            return;
+        }
+        self.at = start.min(queue.len() - 1);
+        self.queue = queue;
+        self.queue_rev += 1;
+        self.start_current(None, cx);
+    }
+
+    /// Mix songs once and play them in that order. The shuffle mode is left
+    /// off: it would pick another song each time, whatever the queue shows.
+    pub fn play_mixed(&mut self, places: Vec<usize>, cx: &mut Context<Self>) {
+        self.shuffle = false;
+        let dice = &mut self.dice;
+        let mixed = order::mixed(places, |below| dice.below(below));
+        self.play(mixed, 0, cx);
+    }
+
+    /// Put songs in the queue: right after the playing one, or at the end.
+    /// With nothing queued they start to play.
+    pub fn enqueue(&mut self, places: Vec<usize>, next: bool, cx: &mut Context<Self>) {
+        if self.queue.is_empty() {
+            self.play(places, 0, cx);
+            return;
+        }
+        let added = self.of_library(places);
+        let mut at = if next { (self.at + 1).min(self.queue.len()) } else { self.queue.len() };
+        if let Some(lined_up) = self.next_up.as_mut().filter(|_| self.lined_up.is_some()) {
+            // One handed to the player already follows, whatever comes now.
+            if *lined_up == at {
+                at += 1;
+            } else if *lined_up > at {
+                *lined_up += added.len();
+            }
+        }
+        self.queue.splice(at..at, added);
+        self.queue_changed(cx);
+    }
+
+    /// Play the song at a place in the queue.
+    pub fn play_queued(&mut self, place: usize, cx: &mut Context<Self>) {
+        if place < self.queue.len() {
+            self.at = place;
+            self.start_current(None, cx);
+        }
+    }
+
+    pub fn move_queued(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
+        if !self.unline() {
+            return;
+        }
+        if let Some(at) = order::moved(&mut self.queue, self.at, from, to) {
+            self.at = at;
+            self.queue_changed(cx);
+        }
+    }
+
+    /// Take a song out of the queue. The playing one stays.
+    pub fn remove_queued(&mut self, place: usize, cx: &mut Context<Self>) {
+        if place >= self.queue.len() || place == self.at || !self.unline() {
+            return;
+        }
+        self.queue.remove(place);
+        if place < self.at {
+            self.at -= 1;
+        }
+        self.queue_changed(cx);
+    }
+
+    fn queue_changed(&mut self, cx: &mut Context<Self>) {
+        self.queue_rev += 1;
+        self.plan_next(cx);
+        cx.notify();
+    }
+
+    /// Make sure that no song is handed to the player to follow the playing
+    /// one. That is done in a song's last seconds, and cannot be taken back,
+    /// only cut off together with the playing one: which is then put on again
+    /// where it is. False when that cannot be, as with a song held in memory;
+    /// then the queue has to stay as it is for those seconds.
+    fn unline(&mut self) -> bool {
+        if self.lined_up.is_none() {
+            return true;
+        }
+        let at = Duration::from_secs_f32(self.position());
+        let Some(track) = self.current().cloned() else { return false };
+        let file = match (&track.locator, &self.playing_file) {
+            (Locator::File(path), _) | (_, Some(path)) => path,
+            _ => return false,
+        };
+        let audio = match Audio::from_file(file) {
+            Ok(audio) => audio,
+            Err(err) => {
+                log::warn!("putting the song on again: {err:#}");
+                return false;
+            }
+        };
+        self.deck.play(audio, self.gain_of(&track), 0., Some(at), !self.playing);
+        self.lined_up = None;
+        self.next_up = None;
+        true
+    }
+
+    pub fn cycle_repeat(&mut self, cx: &mut Context<Self>) {
+        let next = match self.repeat() {
+            Repeat::Off => Repeat::All,
+            Repeat::All => Repeat::One,
+            Repeat::One => Repeat::Off,
+        };
+        self.change_settings(|settings| settings.playback.repeat = next, cx);
+        self.plan_next(cx);
+    }
+
+    pub fn toggle_shuffle(&mut self, cx: &mut Context<Self>) {
+        self.shuffle = !self.shuffle;
+        self.plan_next(cx);
+        cx.notify();
+    }
+
+    // ---- Transport -----------------------------------------------------
+
+    pub fn toggle(&mut self, cx: &mut Context<Self>) {
+        self.set_playing(!self.playing, cx);
+    }
+
+    pub fn set_playing(&mut self, on: bool, cx: &mut Context<Self>) {
+        if on == self.playing || self.loading || self.current().is_none() {
+            return;
+        }
+        // Asked for by hand now, whatever a call left waiting.
+        self.interrupted = false;
+        let fade = self.settings.playback.fade_on_pause;
+        if !on {
+            self.elapsed = self.position();
+            self.playing = false;
+            self.deck.pause(fade);
+            self.tell_paused(true);
+        } else if !self.on_deck {
+            // Nothing is loaded: the app has just started, or the queue ran
+            // out. A song from last time goes on where it was.
+            let at = self.resume_at.take();
+            self.start_current(at, cx);
+            return;
+        } else {
+            self.deck.resume(fade);
+            self.playing = true;
+            self.tell_paused(false);
+        }
+        self.publish();
+        cx.notify();
+    }
+
+    /// Pause at once: the sound was taken away.
+    pub(super) fn halt(&mut self, cx: &mut Context<Self>) {
+        if !self.playing {
+            return;
+        }
+        self.elapsed = self.position();
+        self.playing = false;
+        self.deck.pause(false);
+        self.tell_paused(true);
+        self.publish();
+        cx.notify();
+    }
+
+    /// Go to the next song, asked for by hand.
+    pub fn next(&mut self, cx: &mut Context<Self>) {
+        if let Some(to) = self.follower(false) {
+            self.at = to;
+            self.start_current(None, cx);
+        }
+    }
+
+    pub fn previous(&mut self, cx: &mut Context<Self>) {
+        if self.queue.is_empty() {
+            return;
+        }
+        self.at = order::before(self.queue.len(), self.at, self.position() as u32);
+        self.start_current(None, cx);
+    }
+
+    /// Go to a point in the song, in seconds.
+    pub fn seek(&mut self, to: f32, cx: &mut Context<Self>) {
+        let length = self.length();
+        if length == 0. || self.loading {
+            return;
+        }
+        let to = to.clamp(0., (length - 1.).max(0.));
+        if self.playing && self.deck.said().is_some_and(|said| said.finished) {
+            // It has only just run out, and the next one is about to start.
+            return;
+        }
+        self.elapsed = to;
+        if !self.on_deck {
+            // Nothing is loaded to seek in: Play takes the song up from here.
+            self.resume_at = (to > 0.).then_some(to);
+        } else {
+            let at = Duration::from_secs_f32(to);
+            self.deck.seek(at);
+            if let Some(listening) = &mut self.listening {
+                listening.moved_to(at);
+            }
+        }
+        self.publish();
+        cx.notify();
+    }
+
+    fn stop(&mut self) {
+        self.song_over();
+        self.song_no += 1;
+        self.deck.stop();
+        self.playing = false;
+        self.loading = false;
+        self.elapsed = 0.;
+        self.next_up = None;
+        self.lined_up = None;
+        self.on_deck = false;
+    }
+
+    /// Forget what belonged to the song before. Leaves the sound alone.
+    fn begin_song(&mut self, cx: &mut Context<Self>) {
+        self.song_over();
+        self.song_no += 1;
+        self.loading = false;
+        self.elapsed = 0.;
+        self.lined_up = None;
+        self.next_up = None;
+        self.lyrics = Lyrics::Unloaded;
+        self.readings.clear();
+        self.ruby.clear();
+        self.english.clear();
+        self.language = None;
+        self.translation = Translation::None;
+        self.lyric_timing = Default::default();
+        self.lyrics_rev += 1;
+        self.update_scheme(cx);
+        cx.notify();
+    }
+
+    /// Start the song at `at` in the queue, `from` this many seconds in.
+    fn start_current(&mut self, from: Option<f32>, cx: &mut Context<Self>) {
+        self.deck.stop();
+        self.on_deck = false;
+        self.playing = false;
+        self.resume_at = None;
+        self.interrupted = false;
+        self.begin_song(cx);
+        self.elapsed = from.unwrap_or(0.);
+        // The new song shows right away, even while it is still fetched.
+        self.publish();
+        let Some(track) = self.current().cloned() else { return };
+        match self.ready_audio(self.at) {
+            Some(audio) => self.launch(audio, 0., from, cx),
+            None => self.fetch_current(track, from, cx),
+        }
+    }
+
+    /// Cross over to the song at `to` while the one before it fades out.
+    fn blend_to(&mut self, to: usize, seconds: f32, cx: &mut Context<Self>) {
+        let Some(audio) = self.ready_audio(to) else { return };
+        self.song_ended();
+        self.at = to;
+        self.begin_song(cx);
+        self.launch(audio, seconds, None, cx);
+    }
+
+    /// Fetch the song and start it. A converted copy that comes and cannot be
+    /// played is given up for the song's own file, once.
+    fn fetch_current(&mut self, track: Track, from: Option<f32>, cx: &mut Context<Self>) {
+        let Some(source) = self.source(&track.source_id).cloned() else {
+            self.say("This song's source was removed.", cx);
+            return;
+        };
+        self.loading = true;
+        let song_no = self.song_no;
+        let copy = self.conversion_for(&track);
+        let (limit, keep) = (self.cache_limit(), self.songs_in_use());
+        let task = cx.background_executor().spawn({
+            let track = track.clone();
+            async move { sources::song(&source, &track, copy, limit, &keep).map(|fetched| open(&track, fetched)) }
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                // Something else was put on while this was on its way.
+                if this.song_no != song_no {
+                    return;
+                }
+                let copied = result.as_ref().is_ok_and(|opened| opened.arrived.converted);
+                let audio = result.and_then(|opened| this.take_in(&track, opened));
+                if let (Err(err), true) = (&audio, copied) {
+                    log::warn!("a converted copy would not play ({err:#}); fetching the song itself");
+                    this.fetch_current(track, from, cx);
+                    return;
+                }
+                this.loading = false;
+                this.launch(audio, 0., from, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Note what an opened song holds on to and what it turned out to be. A
+    /// copy that was no use is remembered, so that none is asked for again.
+    fn take_in(&mut self, track: &Track, opened: Opened) -> anyhow::Result<Audio> {
+        let Opened { audio, file, bytes, arrived } = opened;
+        self.playing_file = file;
+        self.playing_bytes = bytes;
+        let key = track.key();
+        if arrived.fell_back || (arrived.converted && audio.is_err()) {
+            self.unconvertible.insert(key.clone());
+        }
+        self.arrived.insert(key, arrived);
+        audio
+    }
+
+    /// Hand a song to the player and settle what goes with it.
+    fn launch(&mut self, audio: anyhow::Result<Audio>, blend: f32, from: Option<f32>, cx: &mut Context<Self>) {
+        match audio {
+            Ok(audio) => {
+                let gain = self.current().map_or(0., |track| self.gain_of(track));
+                self.deck.play(audio, gain, blend, from.map(Duration::from_secs_f32), false);
+                self.elapsed = from.unwrap_or(0.);
+                self.on_deck = true;
+                self.playing = true;
+                self.song_started();
+                self.plan_next(cx);
+            }
+            Err(err) => {
+                self.playing = false;
+                let title = self.current().map(|track| track.title.clone()).unwrap_or_default();
+                self.say(format!("“{title}” could not be played: {err:#}"), cx);
+            }
+        }
+        self.publish();
+        cx.notify();
+    }
+
+    // ---- What comes next -----------------------------------------------
+
+    /// Where the queue goes from here. `on_its_own`: the song ran out.
+    fn follower(&mut self, on_its_own: bool) -> Option<usize> {
+        let (len, at, shuffle, repeat) = (self.queue.len(), self.at, self.shuffle, self.repeat());
+        let dice = &mut self.dice;
+        order::follows(len, at, shuffle, repeat, on_its_own, |below| dice.below(below))
+    }
+
+    fn is_server(&self, track: &Track) -> bool {
+        self.source(&track.source_id).is_some_and(|source| !matches!(source.kind, SourceKind::Local { .. }))
+    }
+
+    fn conversion_for(&self, track: &Track) -> Option<Conversion> {
+        copy_to_ask(self.settings.conversion(), track, self.is_server(track), self.unconvertible.contains(&track.key()))
+    }
+
+    fn gain_of(&self, track: &Track) -> f32 {
+        self.settings.playback.levelling_of(track).db
+    }
+
+    fn cache_limit(&self) -> Option<u32> {
+        self.settings.song_cache.then_some(self.settings.song_cache_mb)
+    }
+
+    /// Files in the song cache that must stay: the playing one and the next.
+    pub(super) fn songs_in_use(&self) -> Vec<PathBuf> {
+        let next = self.preloaded.iter().filter_map(|(_, _, fetched)| match &fetched.song {
+            sources::Song::File(file) => Some(file),
+            sources::Song::Memory(_) => None,
+        });
+        let lined_up = self.lined_up.iter().filter_map(|(file, _)| file.as_ref());
+        self.playing_file.iter().chain(lined_up).chain(next).cloned().collect()
+    }
+
+    /// Whether a queued song can start at once: a file, or one already here
+    /// as the settings now ask for it.
+    fn is_ready(&self, place: usize) -> bool {
+        self.queue.get(place).is_some_and(|track| match &track.locator {
+            Locator::File(_) => true,
+            _ => self
+                .preloaded
+                .as_ref()
+                .is_some_and(|(key, asked, _)| *key == track.key() && *asked == self.conversion_for(track)),
+        })
+    }
+
+    /// The sound of a queued song, if it can be had without waiting.
+    fn ready_audio(&mut self, place: usize) -> Option<anyhow::Result<Audio>> {
+        let track = self.queue.get(place)?.clone();
+        if let Locator::File(path) = &track.locator {
+            self.playing_file = None;
+            self.playing_bytes = 0;
+            return Some(Audio::from_file(path));
+        }
+        if !self.is_ready(place) {
+            return None;
+        }
+        let (_, _, fetched) = self.preloaded.take()?;
+        let copy = fetched.arrived.converted;
+        match self.take_in(&track, open(&track, fetched)) {
+            // A copy that will not play: the song itself is fetched in its turn.
+            Err(err) if copy => {
+                log::warn!("a converted copy would not play ({err:#}); the song itself is fetched");
+                None
+            }
+            audio => Some(audio),
+        }
+    }
+
+    /// Settle what plays after this song and have it here in time. Called when
+    /// a song starts and whenever something changes the answer.
+    pub(super) fn plan_next(&mut self, cx: &mut Context<Self>) {
+        // Once the next song is handed to the player the plan is fixed.
+        if self.lined_up.is_some() {
+            return;
+        }
+        self.next_up = self.follower(true);
+        let Some(track) = self.next_up.and_then(|place| self.queue.get(place)).cloned() else { return };
+        if matches!(track.locator, Locator::File(_)) {
+            return;
+        }
+        let wanted = (track.key(), self.conversion_for(&track));
+        let here = self.preloaded.as_ref().is_some_and(|(key, asked, _)| (key, asked) == (&wanted.0, &wanted.1));
+        if here || self.preloading.as_ref() == Some(&wanted) {
+            return;
+        }
+        let Some(source) = self.source(&track.source_id).cloned() else { return };
+        let (limit, keep) = (self.cache_limit(), self.songs_in_use());
+        // Held in memory, it waits beside the playing one. Where the two
+        // would be too much, it is fetched when its turn comes.
+        let kbps = wanted.1.map_or(track.bitrate.unwrap_or(0), |copy| copy.kbps);
+        let expected = kbps as usize * 125 * track.secs as usize;
+        if limit.is_none() && self.playing_bytes + expected > sources::SONG_MEMORY_BUDGET {
+            return;
+        }
+        self.preloading = Some(wanted.clone());
+        let task = cx.background_executor().spawn({
+            let (track, copy) = (track.clone(), wanted.1);
+            async move { sources::song(&source, &track, copy, limit, &keep) }
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, _| {
+                // Another may be the one to follow by now.
+                if this.preloading.as_ref() != Some(&wanted) {
+                    return;
+                }
+                this.preloading = None;
+                let (key, copy): (TrackKey, _) = wanted;
+                match result {
+                    _ if copy != this.conversion_for(&track) => {}
+                    // The size was a guess from the bitrate; this is the real one.
+                    Ok(sources::Fetched { song: sources::Song::Memory(bytes), .. })
+                        if this.playing_bytes + bytes.len() > sources::SONG_MEMORY_BUDGET => {}
+                    Ok(fetched) => this.preloaded = Some((key, copy, fetched)),
+                    Err(err) => log::warn!("fetching the next song: {err:#}"),
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    // ---- Ten times a second --------------------------------------------
+
+    pub(super) fn tick(&mut self, cx: &mut Context<Self>) {
+        self.follow_sound(cx);
+        self.save_queue(cx);
+        if self.told.elapsed() >= STILL_PLAYING_EVERY {
+            let jellyfin = self.listening.as_ref().filter(|l| matches!(l.track.locator, Locator::Jellyfin(_)));
+            if let Some(what) = jellyfin.map(|listening| listening.still(!self.playing)) {
+                self.tell(what);
+            }
+        }
+    }
+
+    /// Notice how far the sound has got, and move from one song to the next.
+    fn follow_sound(&mut self, cx: &mut Context<Self>) {
+        // First how things stand, then what went wrong: a failure is written
+        // down before the order that failed counts as carried out.
+        if self.deck.is_stuck() {
+            self.replace_deck(cx);
+            return;
+        }
+        let said = self.deck.said();
+        for trouble in self.deck.troubles() {
+            self.say(trouble, cx);
+        }
+        let Some(said) = said else { return };
+        if !self.playing || self.loading {
+            return;
+        }
+        if !said.open || said.lost {
+            // No output to play on. Play opens it again.
+            self.elapsed = said.position().as_secs_f32().max(self.elapsed);
+            self.playing = false;
+            if !said.open {
+                self.on_deck = false;
+                self.resume_at = Some(self.elapsed);
+            }
+            self.tell_paused(true);
+            self.publish();
+            cx.notify();
+            return;
+        }
+        // The song lined up behind the last one is now the one that sounds.
+        if self.lined_up.is_some() && said.loaded <= 1 {
+            (self.playing_file, self.playing_bytes) = self.lined_up.take().unwrap_or_default();
+            if let Some(next) = self.next_up.take() {
+                self.song_ended();
+                self.at = next;
+                self.begin_song(cx);
+                self.playing = true;
+                self.song_started();
+                self.plan_next(cx);
+                self.publish();
+                // Its source may have been switched off once it was lined up.
+                self.drop_hidden_songs(cx);
+            }
+            return;
+        }
+        if said.finished {
+            self.song_ended();
+            self.move_on(cx);
+            return;
+        }
+        let position = said.position();
+        self.elapsed = position.as_secs_f32();
+        if let Some(what) = self.listening.as_mut().and_then(|listening| listening.reached(position)) {
+            self.note_play();
+            self.tell(what);
+        }
+
+        let secs = self.length();
+        let Some(next) = self.next_up.filter(|_| secs > 0.) else { return };
+        let playback = &self.settings.playback;
+        let left = (secs - self.elapsed) / playback.speed.max(0.25);
+        let crossfade = playback.crossfade;
+        if crossfade > 0. {
+            // Not on songs too short to carry two fades.
+            if left <= crossfade && secs > crossfade * 2.5 && self.is_ready(next) {
+                self.blend_to(next, crossfade, cx);
+            }
+        } else if playback.gapless && self.lined_up.is_none() && left <= 4. && self.is_ready(next) {
+            let gain = self.queue.get(next).map_or(0., |track| self.gain_of(track));
+            // Opening it notes its file as the playing one, which it is not yet.
+            let playing = (self.playing_file.clone(), self.playing_bytes);
+            let audio = self.ready_audio(next);
+            let file = std::mem::replace(&mut self.playing_file, playing.0);
+            let bytes = std::mem::replace(&mut self.playing_bytes, playing.1);
+            match audio {
+                Some(Ok(audio)) => {
+                    self.deck.line_up(audio, gain);
+                    self.lined_up = Some((file, bytes));
+                }
+                Some(Err(err)) => log::warn!("lining up the next song: {err:#}"),
+                None => {}
+            }
+        }
+    }
+
+    /// The sound never came back from a call: the phone stopped its output in
+    /// the middle of one. The thread is left to it, and a new one takes over,
+    /// at rest where the song was.
+    fn replace_deck(&mut self, cx: &mut Context<Self>) {
+        log::error!("the sound is stuck; it is started anew");
+        let playback = &self.settings.playback;
+        self.deck = Deck::start(playback.effects.clone(), playback.speed);
+        self.on_deck = false;
+        self.lined_up = None;
+        self.playing = false;
+        self.resume_at = (self.elapsed > 0.).then_some(self.elapsed);
+        self.tell_paused(true);
+        self.publish();
+        cx.notify();
+    }
+
+    /// The song has ended: go to the one planned, or rest at the queue's end.
+    fn move_on(&mut self, cx: &mut Context<Self>) {
+        match self.next_up.take().or_else(|| self.follower(true)) {
+            Some(next) => {
+                self.at = next;
+                self.start_current(None, cx);
+            }
+            None => {
+                self.stop();
+                self.publish();
+                cx.notify();
+            }
+        }
+    }
+
+    /// Take songs out of the queue whose source was switched off or removed.
+    /// If the playing one is among them, the next one left takes over.
+    pub(super) fn drop_hidden_songs(&mut self, cx: &mut Context<Self>) {
+        let mut queue = std::mem::take(&mut self.queue);
+        let lined_up = self.next_up.filter(|_| self.lined_up.is_some());
+        let thinned = order::thinned(&mut queue, self.at, lined_up, |track| !self.is_on(&track.source_id));
+        self.queue = queue;
+        let Some(thinned) = thinned else { return };
+        self.queue_rev += 1;
+        self.at = thinned.at;
+        self.next_up = thinned.lined_up;
+        if !thinned.playing_went {
+            self.plan_next(cx);
+            cx.notify();
+            return;
+        }
+        let follows = self.at < self.queue.len();
+        let go_on = (self.playing || self.loading)
+            && !self.queue.is_empty()
+            && (follows || self.repeat() == Repeat::All);
+        if !follows {
+            self.at = 0;
+        }
+        self.stop();
+        self.resume_at = None;
+        if go_on {
+            self.start_current(None, cx);
+        } else {
+            self.begin_song(cx);
+            self.publish();
+        }
+    }
+
+    // ---- Telling others ------------------------------------------------
+
+    /// Tell the song's server something about it, unless that is switched off.
+    fn tell(&mut self, what: sources::PlayReport) {
+        if !self.settings.scrobble {
+            return;
+        }
+        let Some(listening) = self.listening.as_ref().filter(|listening| listening.for_server()) else { return };
+        let Some(source) = self.source(&listening.track.source_id) else { return };
+        let converted = self.arrived.get(&listening.track).is_some_and(|arrived| arrived.converted);
+        self.reporter.tell(source, &listening.track.locator, what, converted);
+        self.told = Instant::now();
+    }
+
+    fn tell_paused(&mut self, paused: bool) {
+        if let Some(what) = self.listening.as_ref().map(|listening| listening.paused(paused)) {
+            self.tell(what);
+        }
+    }
+
+    fn song_started(&mut self) {
+        let at = Duration::from_secs_f32(self.elapsed);
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+        self.listening = self.current().map(|track| Listening::begin(track, at, now.as_millis() as u64));
+        if let Some(what) = self.listening.as_ref().map(Listening::started) {
+            self.tell(what);
+        }
+    }
+
+    fn song_ended(&mut self) {
+        if let Some(what) = self.listening.as_mut().and_then(Listening::ended) {
+            self.note_play();
+            self.tell(what);
+        }
+    }
+
+    fn song_over(&mut self) {
+        if let Some(what) = self.listening.as_ref().map(Listening::over) {
+            self.tell(what);
+        }
+        self.listening = None;
+    }
+
+    /// The song counts as played: into the record kept on the phone.
+    fn note_play(&mut self) {
+        let Some(listening) = &self.listening else { return };
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+        self.history.record(&listening.track, now.as_secs() as i64);
+        if let Err(err) = config::save_history(&self.history) {
+            log::warn!("the record of what was played was not saved: {err:#}");
+        }
+    }
+
+    /// Tell servers what plays, or stop telling them. Off: the server is
+    /// first told that the song is over, so that it does not go on showing it.
+    pub fn set_scrobbling(&mut self, on: bool, cx: &mut Context<Self>) {
+        if !on && let Some(what) = self.listening.as_ref().map(Listening::over) {
+            self.tell(what);
+        }
+        self.change_settings(|settings| settings.scrobble = on, cx);
+        if on && let Some(what) = self.listening.as_ref().map(Listening::started) {
+            self.tell(what);
+            if !self.playing {
+                self.tell_paused(true);
+            }
+        }
+    }
+
+    /// What the lock screen shows.
+    pub(super) fn publish(&self) {
+        phone::show(self.current().map(|track| phone::NowPlaying {
+            title: &track.title,
+            artist: &track.artist,
+            album: &track.album,
+            secs: track.secs,
+            position: self.position(),
+            playing: self.playing,
+            speed: self.settings.playback.speed,
+            cover: track.cover.as_deref().filter(|cover| cover.exists()),
+        }));
+    }
+
+    // ---- Between launches ----------------------------------------------
+
+    /// Bring back the queue from the last time, at rest.
+    pub(super) fn restore_queue(&mut self, cx: &mut Context<Self>) {
+        let kept = config::load_session().queue;
+        let was = Bookmark::load(&self.place);
+        let place = was.as_ref().and_then(|was| was.place_in(&kept));
+        // Songs of sources removed or switched off since cannot be played.
+        let on = |track: &Track| self.is_on(&track.source_id);
+        let place = place.filter(|&place| on(&kept[place]));
+        self.at = place.map_or(0, |place| kept[..place].iter().filter(|track| on(track)).count());
+        self.queue = kept.into_iter().filter(|track| self.is_on(&track.source_id)).collect();
+        self.elapsed = was.as_ref().filter(|_| place.is_some()).map_or(0., |was| was.elapsed as f32);
+        self.resume_at = (self.elapsed > 0.).then_some(self.elapsed);
+        self.shuffle = was.is_some_and(|was| was.shuffle);
+        self.queue_rev += 1;
+        self.saved = (self.queue_rev, self.bookmark());
+        let settings = &self.settings;
+        material::set_source(settings.palette, settings.color_style, settings.theme, None, cx);
+        self.update_scheme(cx);
+        self.publish();
+    }
+
+    fn bookmark(&self) -> Option<Bookmark> {
+        // The place in the song every five seconds.
+        let elapsed = self.elapsed as u32 / 5 * 5;
+        Some(Bookmark { track: self.current()?.key(), at: self.at, elapsed, shuffle: self.shuffle })
+    }
+
+    /// Keep the queue and the place in it, if they have changed. The place
+    /// changes all the time and is a line; the queue can be the whole
+    /// library, and is written only when its songs are others.
+    fn save_queue(&mut self, cx: &mut Context<Self>) {
+        let now = (self.queue_rev, self.bookmark());
+        if now == self.saved {
+            return;
+        }
+        if now.0 != self.saved.0 {
+            let kept = config::Session { queue: self.queue.clone(), ..Default::default() };
+            // Two at once would write to one file, and the later has to win.
+            static NEWEST: Mutex<u64> = Mutex::new(0);
+            let rev = self.queue_rev;
+            cx.background_executor()
+                .spawn(async move {
+                    let Ok(mut newest) = NEWEST.lock() else { return };
+                    if rev < *newest {
+                        return;
+                    }
+                    *newest = rev;
+                    if let Err(err) = config::save_session(&kept) {
+                        log::warn!("the queue was not saved: {err:#}");
+                    }
+                })
+                .detach();
+        }
+        if let Some(mark) = now.1.as_ref().filter(|_| now.1 != self.saved.1)
+            && let Err(err) = mark.save(&self.place)
+        {
+            log::warn!("the place in the queue was not saved: {err:#}");
+        }
+        self.saved = now;
+    }
+}

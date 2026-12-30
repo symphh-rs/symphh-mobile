@@ -4372,6 +4372,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "material-colors"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "57a5bf6a9d1cf6319a36cebc589b9a681a6b1c699e162f27c020877783579cc7"
+dependencies = [
+ "ahash",
+ "indexmap",
+ "serde",
+]
+
+[[package]]
 name = "maybe-rayon"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7127,15 +7138,20 @@ dependencies = [
 
 [[package]]
 name = "symphh-mobile"
-version = "0.0.4"
+version = "0.1.0"
 dependencies = [
  "anyhow",
+ "futures",
  "gpui",
  "gpui-kit",
  "gpui_platform",
  "gpui_platform_ios",
+ "image",
  "log",
+ "material-colors",
  "objc2-avf-audio",
+ "serde",
+ "serde_json",
  "symphh-engine",
 ]
 
