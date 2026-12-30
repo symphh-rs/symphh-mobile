@@ -4,9 +4,9 @@
 local folders, Navidrome and other Subsonic servers, and Jellyfin. This is
 its version for phones: the same engine, with screens made for a finger.
 
-**It is new, and for iPhone only so far.** It has been tried on one iPhone 11.
-There is no Android build: GPUI, the toolkit it is drawn with, has no Android
-backend of its own yet.
+**It is new.** The Android app has run in an emulator and not yet on a real
+phone. For the iPhone there has been a test app, tried on one iPhone 11; the
+real one comes after Android's.
 
 What is in it:
 
@@ -16,7 +16,7 @@ What is in it:
 - lyrics that follow the song, with furigana and a reading in Latin letters
   over and under Japanese, and a translation;
 - a queue you can rearrange, a visualiser, colours taken from the cover;
-- playing with the screen locked, and the lock screen's controls;
+- playing with the screen off, and the lock screen's controls;
 - songs from servers kept on the phone after playing, up to a size you set,
   so that they play again without the network.
 
@@ -24,16 +24,43 @@ What the desktop app has and this has not yet: the equaliser and the other
 sound settings, eleven of the twelve visualisers, renaming and deleting
 playlists, artist biographies.
 
-It is written in Rust with [GPUI](https://github.com/zed-industries/gpui),
-using GPUI's own iOS backend, which its authors call experimental, on
-[sympHH's engine](https://github.com/symphh-rs/symphh-engine).
+It is written in Rust with [GPUI](https://github.com/zed-industries/gpui), on
+[sympHH's engine](https://github.com/symphh-rs/symphh-engine). On an iPhone it
+uses GPUI's own iOS backend, which its authors call experimental. For Android
+GPUI has none, so the app carries one that has been proposed to it and not
+reviewed yet; [android/backend](android/backend/README.md) says whose it is and
+what was changed. A little Java around it holds the window, the notification
+and the lock screen's controls.
 
 Like sympHH itself, nearly all of this code was written by AI (Claude) under
 its owner's direction. Every commit says so in a co-author line.
 
+## Installing it on Android
+
+It needs Android 8.0 or later on a 64-bit phone. Every push is built on
+GitHub: open the newest "Android build" under
+[Actions](https://github.com/symphh-rs/symphh-mobile/actions) (downloading
+takes a GitHub account), take `sympHH-arm64-v8a-apk` from its artifacts, unzip
+it and open the APK on the phone. Android asks whether the app you open it
+with may install others.
+
+These are test builds, each signed with a key made for it alone. Android takes
+a newer one only after the older has been uninstalled, and with it go your
+sources, likes, playlists and queue.
+
+**Your own music:** "Phone music" asks whether sympHH may read the music on the
+phone, and plays what is in its Music folder. Android shows an app music files
+only, so an `.lrc` file beside a song is not found; lyrics inside the song are.
+
+**Leaving it:** the music plays on when you go home or switch the screen off.
+Wiping the app away from the recent ones ends it.
+
+If something goes wrong, `Android/data/io.github.symphhrs.symphh/files/symphh.log`
+says what. A computer the phone is plugged into can read it.
+
 ## Installing it on an iPhone
 
-Every push is built on GitHub: open the newest run under
+Every push to `main` is built on GitHub: open the newest "iPhone build" under
 [Actions](https://github.com/symphh-rs/symphh-mobile/actions), and take
 `sympHH-unsigned-ipa` from its artifacts. The IPA is not signed. Install it
 with a tool that signs with your own Apple ID as it installs (iloader,
@@ -47,18 +74,20 @@ sources, likes, playlists and queue.
 **A server at home:** iOS asks once whether sympHH may reach your local
 network. Without that it cannot see the server.
 
-**What it sends out:** what you play is told to your own servers. For lyrics
-that neither the song nor your server has it asks LRCLIB, and for a missing
-album cover the iTunes Store, MusicBrainz and the Cover Art Archive; they get
-the artist's and the song's or album's name. Both can be switched off in
-Settings. A translation is made by MyMemory, and only when you ask for one.
-Your password is used once to sign in and is not kept.
-
 If something goes wrong, `symphh.log` in the same folder says what.
 
 A second workflow, "iPhone simulator", started by hand, starts the app in an
 iPhone simulator on GitHub and keeps pictures of it with its log. It is for
 finding out that a build goes down at launch without installing it.
+
+## What it sends out
+
+What you play is told to your own servers. For lyrics
+that neither the song nor your server has it asks LRCLIB, and for a missing
+album cover the iTunes Store, MusicBrainz and the Cover Art Archive; they get
+the artist's and the song's or album's name. Both can be switched off in
+Settings. A translation is made by MyMemory, and only when you ask for one.
+Your password is used once to sign in and is not kept.
 
 ## Running it on a computer
 
@@ -72,6 +101,28 @@ cargo run
 It needs what the desktop app needs to build (on Linux: the development
 packages for Wayland or X11, Vulkan, fontconfig, ALSA and D-Bus). Its files
 go under `~/.cache/symphh-mobile-dev`, away from the desktop app's.
+
+## Building for Android yourself
+
+With Android's SDK (a platform and build-tools, 35 or later), an NDK and a
+JDK, and `ANDROID_HOME` and `ANDROID_NDK_HOME` naming the first two:
+
+```bash
+rustup target add aarch64-linux-android
+```
+
+```bash
+cargo install cargo-ndk --locked
+```
+
+```bash
+android/apk.sh
+```
+
+That leaves `dist/sympHH-arm64-v8a.apk`. There is no Gradle project: the app is
+the Rust library, a few Java classes, the icons and the manifest. The head of
+the script says how to sign with a key of your own, so that an update keeps
+what is in the app.
 
 ## Building for an iPhone yourself
 
