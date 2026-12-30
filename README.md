@@ -18,8 +18,8 @@ on it:
   on a phone: a text field with the phone's keyboard, a slider, a switch and
   a button.
 
-The first four have been seen to work on an iPhone 11. The last is what the
-current build asks.
+All five have been seen to work on an iPhone 11. The current build is about
+keeping the text field clear of the keyboard.
 
 It is written in Rust with [GPUI](https://github.com/zed-industries/gpui),
 using GPUI's own iOS backend, which its authors call experimental. There is
@@ -32,8 +32,7 @@ its owner's direction. Every commit says so in a co-author line.
 
 Every push is built on GitHub: open the newest run under
 [Actions](https://github.com/symphh-rs/symphh-mobile/actions), and take
-`sympHH-unsigned-ipa-…` from its artifacts (there can be two, built on two
-kinds of Mac; they are the same app). The IPA is not signed. Install it
+`sympHH-unsigned-ipa` from its artifacts. The IPA is not signed. Install it
 with a tool that signs with your own Apple ID as it installs (iloader,
 AltStore, SideStore). With a free Apple ID the app has to be signed again
 every seven days.
@@ -44,8 +43,9 @@ The app writes what happens into `symphh.log`, which shows in the Files app
 under *On My iPhone → sympHH*, and which a computer the phone is plugged into
 can copy. If something goes wrong, that file says what.
 
-The same run keeps a picture of the app started in an iPhone simulator
-(`simulator` among the artifacts), with the app's log beside it.
+A second workflow, "iPhone simulator", started by hand, starts the app in an
+iPhone simulator on GitHub and keeps pictures of it with its log. It is for
+finding out that a build goes down at launch without installing it.
 
 ## Running it on a computer
 

@@ -1,6 +1,6 @@
 [package]
 name = "symphh-mobile"
-version = "0.0.3"
+version = "0.0.4"
 edition = "2024"
 description = "sympHH for phones. So far a bare test app: one screen that plays a tone through the engine"
 license = "GPL-3.0-only"

@@ -12,7 +12,7 @@
 
 use std::time::Duration;
 
-use gpui::{Context, Entity, FontWeight, Stateful, Window, div, prelude::*, px, rgb};
+use gpui::{Context, Entity, FontWeight, Pixels, ScrollHandle, Stateful, Window, div, prelude::*, px, rgb};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState, SliderValue};
@@ -57,7 +57,18 @@ pub struct Trial {
     level: f32,
     switched: bool,
     pressed: usize,
+    /// The page as a whole scrolls, so that what is being typed in can be
+    /// brought up above the phone's keyboard.
+    page: ScrollHandle,
+    /// How much of the screen the keyboard covered at the last drawing.
+    keyboard: Pixels,
+    /// A keyboard to pretend to, on a computer that has none on screen:
+    /// `SYMPHH_TRIAL_KEYBOARD=336` covers that much a few seconds in.
+    pretend_keyboard: Option<Pixels>,
 }
+
+/// Where GPUI Kit's parts are among the page's children, counted from 0.
+const KIT_PARTS: usize = 6;
 
 impl Trial {
     pub fn new(place: Place, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -81,6 +92,17 @@ impl Trial {
                 let _ = this.update_in(cx, |this, _, cx| {
                     log::info!("playing by itself, as SYMPHH_TRIAL_AUTOPLAY asks");
                     this.play();
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+
+        if let Some(height) = std::env::var("SYMPHH_TRIAL_KEYBOARD").ok().and_then(|text| text.parse::<f32>().ok()) {
+            cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor().timer(Duration::from_secs(6)).await;
+                let _ = this.update_in(cx, |this, _, cx| {
+                    this.pretend_keyboard = Some(px(height));
                     cx.notify();
                 });
             })
@@ -121,6 +143,9 @@ impl Trial {
             level: 0.8,
             switched: false,
             pressed: 0,
+            page: ScrollHandle::new(),
+            keyboard: px(0.),
+            pretend_keyboard: None,
         }
     }
 
@@ -272,9 +297,18 @@ fn clock(time: Duration) -> String {
 impl Render for Trial {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let edges = window.insets().safe_area;
-        // Room for the phone's keyboard when it is up, so that it covers the
-        // list and not the field being typed in.
-        let keyboard = window.insets().ime.bottom;
+        // The phone's keyboard, when it is up, covers the bottom of the
+        // screen. The page ends above it, and as it comes up the page is
+        // scrolled so that the part being typed in is at the top of what is
+        // left, where a keyboard never reaches.
+        let keyboard = self.pretend_keyboard.unwrap_or(window.insets().ime.bottom);
+        if keyboard != self.keyboard {
+            log::info!("the keyboard covers {:.0} of the screen's {:.0}", f32::from(keyboard), f32::from(window.viewport_size().height));
+            if keyboard > self.keyboard {
+                self.page.scroll_to_top_of_item(KIT_PARTS);
+            }
+            self.keyboard = keyboard;
+        }
         let typed = self.typed.read(cx).value().to_string();
         let level = self.level;
         let size = window.viewport_size();
@@ -413,18 +447,16 @@ impl Render for Trial {
                 )
         });
 
-        div()
-            .size_full()
+        // One page that scrolls as a whole. `KIT_PARTS` says which of its
+        // children the Kit's parts are: keep the two in step.
+        let page = div()
+            .id("page")
+            .flex_1()
+            .overflow_y_scroll()
+            .track_scroll(&self.page)
             .flex()
             .flex_col()
             .gap_4()
-            .bg(rgb(SURFACE))
-            .text_color(rgb(ON_SURFACE))
-            .font_family("Rubik")
-            .pt(edges.top + px(16.))
-            .pb(edges.bottom.max(keyboard) + px(8.))
-            .pl(edges.left + px(20.))
-            .pr(edges.right + px(20.))
             .child(
                 div()
                     .flex()
@@ -444,6 +476,19 @@ impl Render for Trial {
             // A line of Japanese, as lyrics will be: 夜明けのうた.
             .child(div().text_color(rgb(DIM)).child("夜明けのうた　君の声が遠くで響く"))
             .child(kit)
-            .child(div().id("rows").flex_1().overflow_y_scroll().flex().flex_col().gap_1().children(rows))
+            .child(div().flex().flex_col().gap_1().children(rows));
+
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(rgb(SURFACE))
+            .text_color(rgb(ON_SURFACE))
+            .font_family("Rubik")
+            .pt(edges.top + px(16.))
+            .pb(edges.bottom.max(keyboard) + px(8.))
+            .pl(edges.left + px(20.))
+            .pr(edges.right + px(20.))
+            .child(page)
     }
 }

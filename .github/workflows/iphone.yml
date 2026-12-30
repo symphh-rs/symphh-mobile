@@ -1,6 +1,5 @@
-# Builds the app for an iPhone, starts it in a simulator and keeps a picture
-# of what it drew. Nothing is published: the IPA and the picture are kept
-# with the run, to be downloaded.
+# Builds the app for an iPhone. Nothing is published: the IPA is kept with the
+# run, to be downloaded.
 #
 # Nothing but a Mac can build for iOS, so this is the only place it happens.
 name: iPhone build
@@ -42,32 +41,12 @@ jobs:
       - name: Build
         run: cargo build --locked
 
-  # One Mac for everything: they are scarce, and a job that waits too long
-  # for one is cancelled. The simulator comes first, so that an app that goes
-  # down at launch is found out before anybody installs it.
-  #
-  # It is asked of two kinds of Mac. Either makes the same IPA for a phone;
-  # they differ only in which simulator they can run.
-  #
-  # Which Macs to ask for matters. Through December 2026 jobs asking for
-  # `macos-15` (GitHub's older Apple-silicon image) were often never given a
-  # machine and cancelled after a quarter of an hour
-  # (github.com/actions/runner-images/issues/15291), while `macos-26`, the
-  # one `macos-latest` means, was picked up. The Intel Mac is a second lot to
-  # draw from when the first is short.
-  iphone:
-    name: Build for iPhone and try it in a simulator (${{ matrix.mac }} Mac)
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - mac: Apple silicon
-            runner: macos-26
-            simulator: aarch64-apple-ios-sim
-          - mac: Intel
-            runner: macos-15-intel
-            simulator: x86_64-apple-ios
+  # GitHub's Macs: `macos-26` is the one `macos-latest` means. Jobs asking for
+  # the older `macos-15` were often never given a machine through December
+  # 2026 (github.com/actions/runner-images/issues/15291).
+  ipa:
+    name: Build the IPA
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v5
         with:
@@ -76,83 +55,22 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-ios,${{ matrix.simulator }}
+          targets: aarch64-apple-ios
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Build for the simulator
-        run: ios/bundle.sh ${{ matrix.simulator }}
-
-      # The first iPhone the machine has. The app is told to press Play by
-      # itself, since nobody is there to; the pictures and the app's own log
-      # then show whether it drew and whether the sound output opened. A
-      # simulator on a machine with no speakers proves little about sound,
-      # but an app that goes down on the way there fails this step.
-      - name: Start it and take pictures
-        run: |
-          mkdir -p seen
-          device="$(xcrun simctl list devices available --json | python3 -c '
-          import json, sys
-          for runtime, devices in json.load(sys.stdin)["devices"].items():
-              if "iOS" not in runtime:
-                  continue
-              for device in devices:
-                  if device["name"].startswith("iPhone"):
-                      print(device["udid"])
-                      sys.exit(0)
-          sys.exit("no iPhone simulator on this machine")
-          ')"
-          xcrun simctl list devices available | grep "$device" || true
-          xcrun simctl boot "$device"
-          xcrun simctl bootstatus "$device" -b
-          xcrun simctl install "$device" dist/sympHH.app
-          SIMCTL_CHILD_SYMPHH_TRIAL_AUTOPLAY=1 xcrun simctl launch "$device" io.github.symphhrs.symphh
-          sleep 10
-          xcrun simctl io "$device" screenshot seen/simulator-10s.png
-          sleep 15
-          xcrun simctl io "$device" screenshot seen/simulator-25s.png
-          container="$(xcrun simctl get_app_container "$device" io.github.symphhrs.symphh data)"
-          cp "$container/Documents/symphh.log" seen/symphh.log || echo "the app wrote no log" > seen/symphh.log
-          echo "----- the app's log -----"
-          cat seen/symphh.log
-          if grep -q '^PANIC' seen/symphh.log; then
-            echo "::error::The app panicked in the simulator. Its log is above and among the artifacts."
-            exit 1
-          fi
-          if ! grep -q 'the window is open' seen/symphh.log; then
-            echo "::error::The app never said its window was open."
-            exit 1
-          fi
-          if ! xcrun simctl spawn "$device" launchctl list | grep -qi symphh; then
-            echo "::error::The app is not running any more."
-            exit 1
-          fi
-
-      - name: Keep what was seen
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: simulator-${{ matrix.runner }}
-          path: seen/
-
-      # The phone's build is made even when the simulator's went wrong, so
-      # that there is something to compare with; the job still fails. Not when
-      # the run was cancelled, though: a newer push must be able to stop it.
-      - name: Build the IPA
-        if: ${{ !cancelled() }}
+      - name: Build and put the app together
         run: ios/bundle.sh aarch64-apple-ios
 
       - name: Say what is in it
-        if: ${{ !cancelled() }}
         run: |
           file dist/sympHH.app/symphh
           ls -la dist/sympHH.app
           plutil -p dist/sympHH.app/Info.plist | head -40
 
       - name: Keep the IPA
-        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          name: sympHH-unsigned-ipa-${{ matrix.runner }}
+          name: sympHH-unsigned-ipa
           path: dist/sympHH-unsigned.ipa
           if-no-files-found: error
