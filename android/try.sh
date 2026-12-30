@@ -1,17 +1,19 @@
 #!/usr/bin/env bash
-# Installs an APK on a running emulator, starts it, and keeps what was seen:
+# Installs an APK on a running emulator, plays a song with it as a person would,
+# and keeps what was seen:
 #
 #   android/try.sh dist/sympHH-x86_64.apk seen/
 #
-# Fails when the app does not draw, breaks, or is gone at the end. Nobody taps
-# here: this is the app as it opens for the first time. For an emulator only,
-# since it takes away what an earlier sympHH kept.
+# Fails when the app does not draw, breaks, stops playing behind another app, or
+# does not do what the lock screen's buttons ask. Needs ffmpeg for the songs.
+# For an emulator only: it takes away what an earlier sympHH kept.
 
 set -euo pipefail
 
 apk="${1:?name the APK}"
 seen="${2:?name a folder for what is seen}"
 app=io.github.symphhrs.symphh
+here="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "$seen"
 
 case "$(adb get-serialno)" in
@@ -40,6 +42,43 @@ says() {
     return 1
 }
 
+# Android's own word on what sympHH plays: PLAYING, PAUSED, or nothing.
+state() {
+    adb shell dumpsys media_session | tr -d '\r' | awk -v app="$app" '
+        /package=/ { ours = index($0, "package=" app) }
+        ours && /state=PlaybackState/ { print; exit }' |
+        sed -E 's/.*state=PlaybackState \{state=([A-Z]*)\(?([0-9]*).*/\1\2/; s/^3$/PLAYING3/; s/^2$/PAUSED2/; s/[0-9]*$//'
+}
+becomes() {
+    for _ in $(seq 20); do
+        [ "$(state)" = "$1" ] && return 0
+        sleep 0.5
+    done
+    echo "Android says: $(adb shell dumpsys media_session | grep -A12 "package=$app" | head -30)"
+    return 1
+}
+# Tap at $1 across and $2 down, in the app's own pixels. A place down that is
+# less than 0 counts from the bottom. The bars of the system are left out.
+measure() {
+    adb shell dumpsys window > "$seen/window.txt"
+    read -r wide high < <(adb shell wm size | tail -1 | tr -d '\r' | sed -E 's/.*: ([0-9]+)x([0-9]+)/\1 \2/')
+    dots="$(adb shell wm density | tail -1 | tr -d '\r' | sed 's/.*: //')"
+    top="$(grep -m1 -oE 'type=statusBars frame=\[0,0\]\[[0-9]+,[0-9]+' "$seen/window.txt" | sed 's/.*,//' || true)"
+    foot="$(grep -m1 -oE 'type=navigationBars frame=\[0,[0-9]+' "$seen/window.txt" | sed 's/.*,//' || true)"
+    top="${top:-0}" foot="${foot:-$high}"
+    echo "screen ${wide}x$high at $dots, bars end at $top and begin at $foot"
+}
+tap() {
+    local x y
+    x=$(($1 * dots / 160))
+    if [ "$2" -lt 0 ]; then y=$((foot + $2 * dots / 160)); else y=$((top + $2 * dots / 160)); fi
+    adb shell input tap "$x" "$y"
+}
+
+"$here/songs.sh" "$seen/songs" && adb shell mkdir -p /sdcard/Music
+adb push "$seen"/songs/*.flac /sdcard/Music/ > /dev/null
+rm -r "$seen/songs"
+
 adb uninstall "$app" > /dev/null 2>&1 || true
 adb install "$apk"
 adb shell input keyevent KEYCODE_WAKEUP
@@ -60,6 +99,65 @@ adb shell am start -W -n "$app/.SymphhActivity"
 sleep 4
 picture 3-back-again
 
+measure
+
+# The phone's own music, which Android asks the person about first.
+tap 200 480
+sleep 3
+picture 4-asked
+adb shell pm grant "$app" android.permission.READ_MEDIA_AUDIO
+adb shell input keyevent KEYCODE_BACK
+sleep 1
+says 1 '6 songs in' || tap 200 480
+says 30 '6 songs in' || fail "the songs on the phone were not found"
+sleep 3
+picture 5-home
+
+third=$((wide * 160 / dots / 4))
+tap $((third + third / 2)) -30
+sleep 2
+picture 6-library
+tap 80 68
+sleep 1
+tap 160 230
+says 20 'output open' || fail "no sound was started"
+becomes PLAYING || fail "Android was not told that a song plays"
+sleep 2
+picture 7-playing
+
+# On behind another app, and by the buttons of the lock screen or a headset.
+adb shell input keyevent KEYCODE_HOME
+sleep 5
+becomes PLAYING || fail "the music stopped behind another app"
+adb shell cmd statusbar expand-notifications
+sleep 2
+picture 8-notification
+adb shell cmd statusbar collapse
+adb shell cmd media_session dispatch pause
+becomes PAUSED || fail "pause did not pause"
+adb shell cmd media_session dispatch play
+becomes PLAYING || fail "play did not play"
+adb shell cmd media_session dispatch next
+sleep 2
+becomes PLAYING || fail "the next song does not play"
+
+adb shell am start -W -n "$app/.SymphhActivity"
+sleep 3
+picture 9-came-back
+tap 150 -92
+sleep 3
+picture 10-player
+# Back closes the player, then goes to Home, then leaves, and the music plays on.
+adb shell input keyevent KEYCODE_BACK
+sleep 2
+picture 11-back
+adb shell input keyevent KEYCODE_BACK
+sleep 1
+adb shell input keyevent KEYCODE_BACK
+sleep 3
+picture 12-left
+becomes PLAYING || fail "the music stopped when Back left the app"
+
 adb logcat -d | grep 'PANIC\|FATAL EXCEPTION\|Fatal signal' && fail "the app broke, see the log"
 adb shell pidof "$app" > /dev/null || fail "the app is not running any more"
-echo "The app opened, drew, left the screen and came back."
+echo "The app opened, found the songs, played, did what the buttons asked, and played on behind."
