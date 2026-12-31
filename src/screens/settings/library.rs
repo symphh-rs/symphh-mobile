@@ -14,7 +14,7 @@ pub fn cards(rows: &Rows, session: &Session, p: Palette) -> Vec<Card> {
     let hub = rows.hub.clone();
     let sources = match session.sources.len() {
         0 => "None yet".into(),
-        some => format!("{} • {}", plural(some, "source"), plural(session.library.shown_tracks, "track")),
+        some => format!("{} / {}", plural(some, "source"), plural(session.library.shown_tracks, "track")),
     };
     vec![
         Card::new().line(

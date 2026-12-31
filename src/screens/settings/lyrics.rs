@@ -145,7 +145,7 @@ fn dictionary_line(session: &Session) -> (String, Option<f32>, bool) {
     let Some(dictionary) = session.settings.japanese_dictionary else { return ("None".into(), None, false) };
     let name = sheets::called(dictionary);
     match sheets::held(session, dictionary) {
-        Held::Here => (format!("{name} • {} MB", dictionary.pin().on_disk_mb), None, false),
+        Held::Here => (format!("{name} / {} MB", dictionary.pin().on_disk_mb), None, false),
         Held::Coming(part) => (format!("Getting {name}, {:.0}%", part * 100.), Some(part), false),
         Held::Failed(_) | Held::No => (format!("{name} could not be fetched"), None, true),
     }

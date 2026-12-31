@@ -115,13 +115,13 @@ sleep 5
 # A server's password is typed without the keyboard starting anew at each key:
 # one that shows its digits would go back to its letters.
 starts() { adb shell dumpsys input_method | grep -oE 'StartInput #[0-9]+' | tail -1 | tr -dc 0-9; }
-shown() { adb shell dumpsys input_method | grep 'mInputShown=true' > /dev/null; }
+shown() { adb shell dumpsys window | grep 'type=ime.*visible=true' > /dev/null; }
 adb shell settings put secure show_ime_with_hard_keyboard 1
 tap 200 388
 sleep 3
 # From the address to the name, and on to the password.
-tap 200 200
-sleep 3
+tap 200 168
+sleep 4
 adb shell input keyevent KEYCODE_ENTER
 sleep 1
 adb shell input keyevent KEYCODE_ENTER
@@ -141,7 +141,7 @@ if shown; then
     adb shell input keyevent KEYCODE_BACK
     sleep 2
 else
-    echo "::warning::no keyboard came up to type a password with"
+    fail "no keyboard came up to type a password with"
 fi
 adb shell input keyevent KEYCODE_BACK
 sleep 3
@@ -195,6 +195,7 @@ becomes PLAYING || fail "the next song does not play"
 adb shell am start -W -n "$app/.SymphhActivity"
 sleep 3
 picture 9-came-back
+if shown; then fail "the keyboard came up with nothing to type in"; fi
 
 # The size of everything, under Settings and Look, which only Android has.
 tap 51 -30

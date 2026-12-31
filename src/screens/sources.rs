@@ -151,7 +151,7 @@ fn said_of(session: &Session, source: &SourceConfig) -> String {
         _ => session.songs_of(&source.id).map(songs),
     };
     match state {
-        Some(state) => format!("{place} • {state}"),
+        Some(state) => format!("{place} / {state}"),
         None => place,
     }
 }

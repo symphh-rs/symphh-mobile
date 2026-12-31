@@ -27,6 +27,9 @@ What was changed to fit it to 0.3.0:
   without suggestions.
 - `java/dev/zed/gpui/MirrorText.java` is new, taken out of `GpuiActivity`: a
   field that hides its text no longer restarts the keyboard at every key.
+- `java/dev/zed/gpui/GpuiActivity.java`: the view that stands for the text
+  field can only have the focus while there is a field. The keyboard came up by
+  itself otherwise when the app was opened again.
 - `src/android/back.rs` is new: 0.3.0 never says what Back does, so the app
   does, through `on_back`.
 - `src/android/display.rs`, `src/android/window.rs`: the app can have all of it

@@ -73,7 +73,7 @@ impl PathSheet {
                 .line_height(px(20.))
                 .opacity(if line.dim && !stage.dim { 0.55 } else { 1. })
                 .child(div().flex_none().text_color(p.on_surface_variant).child(line.name))
-                .child(div().min_w_0().text_right().child(line.value))
+                .child(div().min_w_0().text_right().child(slashed(&line.value)))
         };
         let words = v_flex()
             .flex_1()
@@ -86,8 +86,8 @@ impl PathSheet {
                     .child(div().text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(p.primary).child(stage.name))
                     .when(leads.is_some(), |name| name.child(parts::icon(Lucide::ChevronRight, 18., p.on_surface_variant))),
             )
-            .child(div().text_size(px(16.5)).line_height(px(23.)).font_weight(FontWeight::MEDIUM).child(stage.value))
-            .children(stage.hint.map(|hint| parts::quiet(hint, p).text_size(px(12.5)).line_height(px(18.))))
+            .child(div().text_size(px(16.5)).line_height(px(23.)).font_weight(FontWeight::MEDIUM).child(slashed(&stage.value)))
+            .children(stage.hint.map(|hint| parts::quiet(slashed(&hint), p).text_size(px(12.5)).line_height(px(18.))))
             .child(v_flex().pt(px(5.)).children(stage.lines.into_iter().map(line)));
         let hub = self.hub.clone();
         div()
@@ -129,4 +129,10 @@ impl Render for PathSheet {
         let stages: Vec<_> = report.stages.into_iter().enumerate().map(|(n, stage)| self.draw_stage(n, stage, p)).collect();
         all.child(head).child(parts::quiet(changed, p).pt(px(2.)).pb(px(18.)).line_height(relative(1.4))).children(stages)
     }
+}
+
+/// The engine puts a dot between two facts. Here it is as everywhere in the
+/// app.
+fn slashed(text: &str) -> String {
+    text.replace(" · ", super::lists::BETWEEN)
 }

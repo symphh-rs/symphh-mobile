@@ -100,12 +100,13 @@ impl Session {
         self.current().map_or(0., |track| track.secs as f32)
     }
 
-    /// What the playing song is, on one quiet line: "FLAC · 989 kbps · 44.1 kHz".
+    /// What the playing song is, on one line: "FLAC / 989 kbps / 44.1 kHz".
     pub fn quality(&self) -> Option<String> {
         let track = self.current()?;
         let converted = self.arrived.get(&track.key()).and_then(|arrived| Converted::of(arrived, track.secs));
         let rate = self.deck.said().and_then(|said| said.rate).filter(|_| !self.loading);
-        audio_info::quality_label(track, rate, converted.as_ref())
+        let parts = audio_info::playing_parts(track, rate, converted.as_ref());
+        (!parts.is_empty()).then(|| parts.join(" / "))
     }
 
     /// Samples for the visualiser, once it said that it watches.

@@ -157,7 +157,23 @@ impl NowPlaying {
                 )
         });
         let quality = session.quality().filter(|_| session.own.player_quality);
-        let quality = quality.map(|quality| parts::quiet(quality, p).min_w_0().truncate().text_size(px(12.)));
+        // As on a computer: what the song is, and a sign that there is more to
+        // see behind it.
+        let quality = quality.map(|quality| {
+            h_flex()
+                .max_w_full()
+                .h(px(34.))
+                .pl(px(14.))
+                .pr(px(11.))
+                .gap(px(7.))
+                .rounded_full()
+                .bg(p.surface_container_high)
+                .text_size(px(12.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(p.on_surface_variant)
+                .child(div().min_w_0().truncate().child(quality))
+                .child(parts::icon(Lucide::Info, 15., p.primary))
+        });
         let path = self.hub.clone();
         let middle = room.width / 2.;
 

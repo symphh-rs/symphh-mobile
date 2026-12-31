@@ -297,7 +297,7 @@ impl NowPlaying {
         let names = track.filter(|_| pane.names > 0.01).map(|track| {
             let under = match track.album.is_empty() {
                 true => track.artist.clone(),
-                false => format!("{} • {}", track.artist, track.album),
+                false => format!("{} / {}", track.artist, track.album),
             };
             v_flex()
                 .absolute()

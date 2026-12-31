@@ -316,7 +316,7 @@ impl SheetView {
                     .px(SIDE)
                     .pb(px(10.))
                     .child(parts::headline("Add to playlist", 23.))
-                    .child(parts::quiet(format!("{} • {}", track.title, track.artist), p).mt(px(2.)).truncate()),
+                    .child(parts::quiet(format!("{} / {}", track.title, track.artist), p).mt(px(2.)).truncate()),
             )
             .child(self.draw_new_playlist(p, window, cx))
             .child(self.draw_scrolled(room, rows))
@@ -362,7 +362,7 @@ impl SheetView {
         let whose = match &source.kind {
             SourceKind::Local { .. } if cfg!(target_os = "ios") => "The sympHH folder in the Files app".to_string(),
             SourceKind::Local { path } => path.display().to_string(),
-            SourceKind::Subsonic { url, username } | SourceKind::Jellyfin { url, username, .. } => format!("{username} • {url}"),
+            SourceKind::Subsonic { url, username } | SourceKind::Jellyfin { url, username, .. } => format!("{username} / {url}"),
         };
         let failed = sources::why_failed(session, id);
         let known = session.songs_of(id).filter(|&count| count > 0);

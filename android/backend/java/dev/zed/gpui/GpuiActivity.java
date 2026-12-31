@@ -187,7 +187,7 @@ public class GpuiActivity extends NativeActivity {
             IBinder token = inputProxy.getWindowToken();
             InputMethodManager imm = getSystemService(InputMethodManager.class);
             if (imm != null && token != null) imm.hideSoftInputFromWindow(token, 0);
-            inputProxy.clearFocus();
+            inputProxy.takeFocus(false);
         });
     }
 
@@ -202,7 +202,7 @@ public class GpuiActivity extends NativeActivity {
 
     /** Gives the proxy the focus and asks the IME to show. UI thread, with the window focused. */
     private void showKeyboardNow() {
-        inputProxy.requestFocus();
+        inputProxy.takeFocus(true);
         InputMethodManager imm = getSystemService(InputMethodManager.class);
         if (imm == null) return;
         imm.restartInput(inputProxy);
@@ -328,8 +328,20 @@ public class GpuiActivity extends NativeActivity {
 
         InputProxy() {
             super(GpuiActivity.this);
-            setFocusable(true);
+            setFocusable(false);
+        }
+
+        /**
+         * Takes the focus, or gives it up. Without a field to type in the proxy cannot have it:
+         * Android would give it back as soon as a key is pressed, since there is no other view
+         * for it, and opens the keyboard by itself when a window comes to the front with an
+         * editor in focus.
+         */
+        void takeFocus(boolean on) {
+            setFocusable(on);
+            if (!on) return;
             setFocusableInTouchMode(true);
+            requestFocus();
         }
 
         @Override public boolean onCheckIsTextEditor() {

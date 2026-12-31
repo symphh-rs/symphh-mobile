@@ -200,7 +200,7 @@ impl QueuePane {
     }
 }
 
-/// "12 songs • 38 min"
+/// "12 songs / 38 min"
 fn summary(songs: usize, seconds: u64) -> SharedString {
     // To the nearest minute, and never none at all for a little music.
     let minutes = ((seconds + 30) / 60).max(u64::from(seconds > 0));
@@ -210,7 +210,7 @@ fn summary(songs: usize, seconds: u64) -> SharedString {
         (hours, 0) => format!("{hours} h"),
         (hours, minutes) => format!("{hours} h {minutes} min"),
     };
-    format!("{} • {time}", plural(songs, "song")).into()
+    format!("{} / {time}", plural(songs, "song")).into()
 }
 
 /// The place where a row lands whose top is `top` below that of the first of
@@ -498,10 +498,10 @@ mod tests {
 
     #[test]
     fn a_queue_is_summed_up() {
-        assert_eq!(summary(12, 38 * 60 + 10).as_ref(), "12 songs • 38 min");
-        assert_eq!(summary(1, 20).as_ref(), "1 song • 1 min");
-        assert_eq!(summary(5000, 3600 * 300).as_ref(), "5,000 songs • 300 h");
-        assert_eq!(summary(40, 2 * 3600 + 300).as_ref(), "40 songs • 2 h 5 min");
+        assert_eq!(summary(12, 38 * 60 + 10).as_ref(), "12 songs / 38 min");
+        assert_eq!(summary(1, 20).as_ref(), "1 song / 1 min");
+        assert_eq!(summary(5000, 3600 * 300).as_ref(), "5,000 songs / 300 h");
+        assert_eq!(summary(40, 2 * 3600 + 300).as_ref(), "40 songs / 2 h 5 min");
         assert_eq!(summary(3, 0).as_ref(), "3 songs", "how long is not known");
     }
 

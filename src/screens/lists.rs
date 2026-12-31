@@ -28,9 +28,12 @@ pub const END: Pixels = px(14.);
 
 // ---- Words --------------------------------------------------------------
 
-/// Facts on one line, with a dot between them. Empty ones are left out.
+/// What stands between two facts on one line.
+pub const BETWEEN: &str = " / ";
+
+/// Facts on one line. Empty ones are left out.
 pub fn facts(of: impl IntoIterator<Item = String>) -> String {
-    of.into_iter().filter(|fact| !fact.is_empty()).collect::<Vec<_>>().join(" • ")
+    of.into_iter().filter(|fact| !fact.is_empty()).collect::<Vec<_>>().join(BETWEEN)
 }
 
 /// How long songs take together, to the minute: "7 h 34 min". Empty when no
@@ -493,7 +496,7 @@ mod tests {
 
     #[test]
     fn what_is_not_known_leaves_no_dot() {
-        assert_eq!(facts(["2026".into(), "6 songs".into(), "19 min".into()]), "2026 • 6 songs • 19 min");
+        assert_eq!(facts(["2026".into(), "6 songs".into(), "19 min".into()]), "2026 / 6 songs / 19 min");
         assert_eq!(facts([String::new(), "6 songs".into(), String::new()]), "6 songs");
     }
 
