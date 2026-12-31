@@ -222,10 +222,11 @@ sleep 3
 tap 373 557
 sleep 2
 picture 9d-playback
-volume() { adb shell cmd media_session volume --stream 3 --set "$1" > /dev/null; }
-volume 0
+# By its keys: a script is not allowed to set it outright.
+press() { adb shell input keyevent $(for _ in $(seq "$2"); do echo "$1"; done); }
+press KEYCODE_VOLUME_DOWN 16
 becomes PAUSED || fail "the music did not stop at volume zero"
-volume 5
+press KEYCODE_VOLUME_UP 5
 becomes PLAYING || fail "the music did not go on when the volume came back"
 # And for a call. Not every emulator has a telephone.
 if adb emu gsm call 5550100 > /dev/null 2>&1; then
