@@ -1,6 +1,6 @@
 # sympHH for phones
 
-[sympHH](https://github.com/symphh-rs/symphh-player) is a music player for
+[sympHH](https://github.com/symphh-rs/sympHH-desktop) is a music player for
 local folders, Navidrome and other Subsonic servers, and Jellyfin. This is
 its version for phones: the same engine, with screens made for a finger.
 

@@ -12,7 +12,7 @@ use crate::look::parts::{self, SIDE};
 use crate::screens::setting::{Rows, row};
 
 const SOURCE_CODE: &str = "https://github.com/symphh-rs/symphh-mobile";
-const FOR_COMPUTERS: &str = "https://github.com/symphh-rs/symphh-player";
+const FOR_COMPUTERS: &str = "https://github.com/symphh-rs/sympHH-desktop";
 
 /// What stands before a name.
 #[derive(Clone, Copy)]
