@@ -32,7 +32,8 @@ enum Order {
     Await,
     Seek { to: Duration, fade: f32 },
     Effects(Effects),
-    Speed(f32),
+    /// The speed, and whether the pitch is kept at it.
+    Speed(f32, bool),
     Volume(f32),
     /// The levelling of the playing song and, if there is one, of the song
     /// lined up behind it, in decibels.
@@ -118,7 +119,7 @@ pub struct Deck {
 
 impl Deck {
     /// Start the thread. The phone's output is opened with the first song.
-    pub fn start(effects: Effects, speed: f32, volume: f32) -> Self {
+    pub fn start(effects: Effects, speed: f32, keep_pitch: bool, volume: f32) -> Self {
         let (orders, waiting) = channel();
         let said = Arc::new(Mutex::new(Said::nothing()));
         let (troubles, watched, samples) =
@@ -128,6 +129,7 @@ impl Deck {
             player: None,
             effects,
             speed,
+            keep_pitch,
             volume,
             pause_at: None,
             paused: true,
@@ -197,8 +199,8 @@ impl Deck {
         self.order(Order::Effects(effects));
     }
 
-    pub fn set_speed(&mut self, speed: f32) {
-        self.order(Order::Speed(speed));
+    pub fn set_speed(&mut self, speed: f32, keep_pitch: bool) {
+        self.order(Order::Speed(speed, keep_pitch));
     }
 
     /// 0.0 to 1.0.
@@ -295,6 +297,7 @@ struct Runner {
     player: Option<Player>,
     effects: Effects,
     speed: f32,
+    keep_pitch: bool,
     volume: f32,
     /// When a fade-out before a pause is over.
     pause_at: Option<Instant>,
@@ -361,7 +364,7 @@ impl Runner {
             match Player::open() {
                 Ok(player) => {
                     player.set_effects(&self.effects);
-                    player.set_speed(self.speed);
+                    player.set_speed(self.speed, self.keep_pitch);
                     player.set_volume(self.volume);
                     let output = player.snapshot().output;
                     log::info!(
@@ -533,11 +536,12 @@ impl Runner {
                 }
                 self.effects = effects;
             }
-            Order::Speed(speed) => {
+            Order::Speed(speed, keep_pitch) => {
                 if let Some(player) = &self.player {
-                    player.set_speed(speed);
+                    player.set_speed(speed, keep_pitch);
                 }
                 self.speed = speed;
+                self.keep_pitch = keep_pitch;
             }
             Order::Volume(volume) => {
                 if let Some(player) = &self.player {
@@ -649,7 +653,7 @@ mod tests {
 
     #[test]
     fn nothing_is_said_until_an_order_is_carried_out() {
-        let mut deck = Deck::start(Effects::default(), 1., 1.);
+        let mut deck = Deck::start(Effects::default(), 1., true, 1.);
         // Nothing was asked for, so what is known is right.
         assert!(deck.said().is_some_and(|said| said.finished && !said.open));
         deck.stop();

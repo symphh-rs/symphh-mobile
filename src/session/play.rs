@@ -754,9 +754,9 @@ impl Session {
             self.note_tuning();
             self.deck.set_effects(now.effects.clone());
         }
-        if now.speed != before.speed {
+        if (now.speed, now.keep_pitch) != (before.speed, before.keep_pitch) {
             self.elapsed = self.position();
-            self.deck.set_speed(now.speed);
+            self.deck.set_speed(now.speed, now.keep_pitch);
             self.publish();
         }
         let level = |playback: &Playback| (playback.levelling, playback.levelling_preamp, playback.unlevelled_gain);
@@ -1142,7 +1142,8 @@ impl Session {
     fn replace_deck(&mut self, cx: &mut Context<Self>) {
         log::error!("the sound is stuck; it is started anew");
         let playback = &self.settings.playback;
-        self.deck = Deck::start(playback.effects.clone(), playback.speed, self.own.volume as f32 / 100.);
+        let volume = self.own.volume as f32 / 100.;
+        self.deck = Deck::start(playback.effects.clone(), playback.speed, playback.keep_pitch, volume);
         self.on_deck = false;
         self.lined_up = None;
         self.playing = false;

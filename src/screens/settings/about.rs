@@ -39,13 +39,14 @@ const SERVICES: [Credit; 7] = [
 ];
 
 /// The software, data and fonts inside sympHH.
-const BUILT_WITH: [Credit; 14] = [
+const BUILT_WITH: [Credit; 15] = [
     Credit("Language", "Rust", "https://www.rust-lang.org", Own("rust.png")),
     Credit("Interface", "GPUI", "https://github.com/zed-industries/gpui", Own("gpui.png")),
     Credit("On Android", "GPUI's Android proposal", "https://github.com/zed-industries/gpui/pull/861", Sign(Lucide::Smartphone)),
     Credit("Widgets", "GPUI Kit", "https://github.com/longbridge/gpui-kit", Own("gpui-kit.png")),
     Credit("Icons", "Lucide", "https://lucide.dev", Own("lucide.png")),
     Credit("Audio", "rodio, Symphonia, opus1 and rubato", "https://github.com/RustAudio/rodio", Own("rodio.png")),
+    Credit("Speed", "timestretch", "https://github.com/robmorgan/timestretch-rs", Sign(Lucide::Gauge)),
     Credit("Tags", "Lofty", "https://github.com/Serial-ATA/lofty-rs", Sign(Lucide::Tags)),
     Credit("Japanese words", "Lindera and IPADIC", "https://github.com/lindera/lindera", Own("lindera.png")),
     Credit("Japanese dictionary", "SudachiDict", "https://github.com/WorksApplications/SudachiDict", Own("sudachidict.png")),

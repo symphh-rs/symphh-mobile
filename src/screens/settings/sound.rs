@@ -35,6 +35,13 @@ pub fn draw_speed(rows: &Rows, session: &Session, p: Palette) -> Div {
     })
 }
 
+pub fn draw_pitch(rows: &Rows, session: &Session, p: Palette) -> Stateful<Div> {
+    let about = "Voices stay as high as they are at any speed";
+    rows.switch("keep-pitch", "Keep the pitch", Some(about), session.settings.playback.keep_pitch, p, |session, on, cx| {
+        session.change_settings(|settings| settings.playback.keep_pitch = on, cx)
+    })
+}
+
 pub fn cards(rows: &Rows, session: &Session, p: Palette) -> Vec<Card> {
     let playback = &session.settings.playback;
     let effects = &playback.effects;
@@ -99,6 +106,7 @@ pub fn cards(rows: &Rows, session: &Session, p: Palette) -> Vec<Card> {
         Card::named("Playing")
             .line("Volume in sympHH app level fine", draw_volume(rows, session, p))
             .line("Speed tempo faster slower", draw_speed(rows, session, p))
+            .line("Keep the pitch speed tempo key nightcore slowed", draw_pitch(rows, session, p))
             .line(
                 "Mono one ear both",
                 rows.switch("mono", "Mono", Some("Both ears hear everything"), effects.mono, p, |session, on, cx| {
