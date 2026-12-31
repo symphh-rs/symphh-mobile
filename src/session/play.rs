@@ -89,6 +89,21 @@ impl Session {
         self.waits
     }
 
+    /// How much of the song that is on is here, from its beginning on, as a
+    /// part of the whole. 1 where none of it has to come, or nobody can tell.
+    pub fn loaded(&self) -> f32 {
+        // One that was paused before it began waits with the ones to follow.
+        let begun = || {
+            let key = self.current()?.key();
+            self.preloaded.as_ref().filter(|(ahead, ..)| *ahead == key).map(|(_, _, fetched)| &fetched.song)
+        };
+        match self.playing_song.as_ref().or_else(begun) {
+            Some(song) => song.loaded().unwrap_or(1.),
+            None if self.loading => 0.,
+            None => 1.,
+        }
+    }
+
     /// The song's length in seconds, 0 when it is not known.
     pub fn length(&self) -> f32 {
         self.current().map_or(0., |track| track.secs as f32)
@@ -527,7 +542,8 @@ impl Session {
     }
 
     /// This is what holds the song that is on. What held the one before is let
-    /// go of, and if that was still on its way it stops coming.
+    /// go of, and if that was still on its way it stops coming. The engine has
+    /// it for some minutes more, for when it is gone back to.
     fn keep_hold(&mut self, song: Option<Song>) {
         self.coming = matches!(&song, Some(Song::Arriving(song)) if !song.is_over());
         self.playing_song = song;
@@ -902,6 +918,7 @@ impl Session {
 
     pub(super) fn tick(&mut self, cx: &mut Context<Self>) {
         self.follow_arrival(cx);
+        self.show_arrival(cx);
         self.follow_sound(cx);
         self.follow_wait(cx);
         self.look_at_clock(cx);
@@ -940,6 +957,17 @@ impl Session {
         }
         self.plan_next(cx);
         cx.notify();
+    }
+
+    /// The seek bar shows how much of the song is here, also while it stands
+    /// still. In steps of about a pixel.
+    fn show_arrival(&mut self, cx: &mut Context<Self>) {
+        const STEPS: f32 = 400.;
+        let loaded = (self.loaded() * STEPS) as u16;
+        if loaded != self.shown_loaded {
+            self.shown_loaded = loaded;
+            cx.notify();
+        }
     }
 
     /// Say that a song is waited for, once that has taken a moment.

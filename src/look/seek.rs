@@ -1,5 +1,6 @@
 //! The seek bar: the part that was played as a wave in the cover's colours,
-//! a thumb, and a straight line for the rest. The desktop app's, for a finger.
+//! a thumb, and a straight line for the rest, fainter where the song has yet to
+//! arrive. The desktop app's, for a finger.
 
 use std::f32::consts::TAU;
 use std::time::{Duration, Instant};
@@ -14,6 +15,9 @@ pub const BAR: Pixels = px(20.);
 
 /// Room at both ends for the round ends of the line.
 const END: f32 = 2.;
+
+/// How much of its colour the line keeps where the song is not here yet.
+const YET_TO_COME: f32 = 0.4;
 
 /// What moves in the bar from one frame to the next.
 pub struct Tide {
@@ -68,15 +72,16 @@ impl Tide {
         }
     }
 
-    /// The bar with `part` (0..=1) of the song played.
-    pub fn wave(&self, part: f32, rest: Hsla) -> Wave {
-        Wave { part, ink: self.ink(), travel: self.travel, swell: self.swell, rest }
+    /// The bar with `part` (0..=1) of the song played, and `loaded` of it here.
+    pub fn wave(&self, part: f32, loaded: f32, rest: Hsla) -> Wave {
+        Wave { part, loaded, ink: self.ink(), travel: self.travel, swell: self.swell, rest }
     }
 }
 
 /// The bar as it is at one moment.
 pub struct Wave {
     part: f32,
+    loaded: f32,
     ink: Ink,
     travel: f32,
     swell: f32,
@@ -116,10 +121,16 @@ impl Wave {
         let thumb = Bounds::new(point(left + px(split - 2.), mid - px(10.)), size(px(4.), px(20.)));
         window.paint_quad(fill(thumb, self.ink.at(self.part)).corner_radii(px(2.)));
         let begins = split + 8.;
-        if begins < whole {
-            let rest = Bounds::new(point(left + px(begins), mid - px(HALF)), size(px(whole - begins), px(2. * HALF)));
-            window.paint_quad(fill(rest, self.rest).corner_radii(px(HALF)));
+        let mut line = |to: f32, colour: Hsla| {
+            if begins < to {
+                let line = Bounds::new(point(left + px(begins), mid - px(HALF)), size(px(to - begins), px(2. * HALF)));
+                window.paint_quad(fill(line, colour).corner_radii(px(HALF)));
+            }
+        };
+        if self.loaded < 1. {
+            line(whole, self.rest.opacity(YET_TO_COME));
         }
+        line(whole * self.loaded.min(1.), self.rest);
     }
 }
 

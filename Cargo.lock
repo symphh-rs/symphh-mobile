@@ -7165,8 +7165,8 @@ dependencies = [
 
 [[package]]
 name = "symphh-engine"
-version = "0.3.0"
-source = "git+https://github.com/symphh-rs/symphh-engine?rev=e793d299fb80929bea4799b19568528fb21b468f#e793d299fb80929bea4799b19568528fb21b468f"
+version = "0.3.1"
+source = "git+https://github.com/symphh-rs/symphh-engine?rev=a54bbb09686471498ae9dc3f17c46cf7387d9b5f#a54bbb09686471498ae9dc3f17c46cf7387d9b5f"
 dependencies = [
  "anyhow",
  "dirs 7.0.0",
@@ -7220,7 +7220,7 @@ dependencies = [
 [[package]]
 name = "symphh-opus"
 version = "0.1.0"
-source = "git+https://github.com/symphh-rs/symphh-engine?rev=e793d299fb80929bea4799b19568528fb21b468f#e793d299fb80929bea4799b19568528fb21b468f"
+source = "git+https://github.com/symphh-rs/symphh-engine?rev=a54bbb09686471498ae9dc3f17c46cf7387d9b5f#a54bbb09686471498ae9dc3f17c46cf7387d9b5f"
 dependencies = [
  "opus1",
  "symphonia-core",
@@ -7229,7 +7229,7 @@ dependencies = [
 [[package]]
 name = "symphonia"
 version = "0.5.5"
-source = "git+https://github.com/symphh-rs/symphh-engine?rev=e793d299fb80929bea4799b19568528fb21b468f#e793d299fb80929bea4799b19568528fb21b468f"
+source = "git+https://github.com/symphh-rs/symphh-engine?rev=a54bbb09686471498ae9dc3f17c46cf7387d9b5f#a54bbb09686471498ae9dc3f17c46cf7387d9b5f"
 dependencies = [
  "lazy_static",
  "symphh-opus",
@@ -7272,7 +7272,7 @@ dependencies = [
 [[package]]
 name = "symphonia-codec-aac"
 version = "0.5.5"
-source = "git+https://github.com/symphh-rs/symphh-engine?rev=e793d299fb80929bea4799b19568528fb21b468f#e793d299fb80929bea4799b19568528fb21b468f"
+source = "git+https://github.com/symphh-rs/symphh-engine?rev=a54bbb09686471498ae9dc3f17c46cf7387d9b5f#a54bbb09686471498ae9dc3f17c46cf7387d9b5f"
 dependencies = [
  "lazy_static",
  "log",

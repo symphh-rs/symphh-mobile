@@ -202,6 +202,8 @@ pub struct Session {
     playing_song: Option<sources::Song>,
     /// Whether that is still on its way while it plays.
     coming: bool,
+    /// How much of it the seek bar shows as here, in steps.
+    shown_loaded: u16,
     /// Where the song was asked for again, after it had broken off there.
     taken_up: Option<f32>,
     /// Since when a song that is to sound has been waited for.
@@ -321,6 +323,7 @@ impl Session {
             unconvertible: HashSet::new(),
             playing_song: None,
             coming: false,
+            shown_loaded: 0,
             taken_up: None,
             silent_since: None,
             waits: false,

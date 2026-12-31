@@ -67,7 +67,8 @@ impl NowPlaying {
     /// way above and, over the times, below.
     pub(super) fn draw_seek(&self, p: Palette, cx: &mut Context<Self>) -> Div {
         const BESIDE: Pixels = px(8.);
-        let wave = self.tide.wave(self.reached(cx).0, p.outline_variant);
+        let loaded = self.hub.session.read(cx).loaded();
+        let wave = self.tide.wave(self.reached(cx).0, loaded, p.outline_variant);
         let view = cx.entity().downgrade();
         let hold = held(&self.seek_grasp, |_, _| true, move |hold, at, bounds, _, cx| {
             let part = seek::part_at(
