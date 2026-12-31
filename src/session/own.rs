@@ -203,6 +203,8 @@ pub struct Own {
     pub jump_secs: u32,
     /// The queue goes on with other songs of the library when it ends.
     pub goes_on: bool,
+    /// How many songs of the queue its page shows before it is asked for all.
+    pub queue_shows: usize,
     /// Music begins as soon as the app is started.
     pub plays_on_start: bool,
 
@@ -266,6 +268,7 @@ impl Default for Own {
             previous_restarts: true,
             jump_secs: 10,
             goes_on: false,
+            queue_shows: 20,
             plays_on_start: false,
             call_resumes: true,
             notices: Notices::Quieter,

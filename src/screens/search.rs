@@ -82,7 +82,7 @@ pub struct Search {
     waiting: Option<Task<()>>,
     /// The state of the library that was got ready to be searched.
     ready_for: Option<u64>,
-    scroll: ListState,
+    scroll: lists::Lines,
     albums_scroll: ScrollHandle,
     _watching: Subscription,
 }
@@ -160,7 +160,12 @@ impl Search {
 
     fn lay_out(&mut self) {
         self.lines = lines_for(self.songs.len(), self.albums.len(), self.artists.len(), self.all_songs);
-        lists::resize(&self.scroll, self.lines.len());
+        lists::resize(&self.scroll, self.lines.len(), |n| match self.lines[n] {
+            Line::Albums => lists::tile_height(lists::TILE),
+            Line::Song(_) | Line::Artist(_) => parts::row_height(),
+            Line::Heading(_) | Line::AllSongs => parts::TOUCH,
+            Line::End => lists::END,
+        });
     }
 
     /// The first search in a library takes longer than those after it: the

@@ -2,6 +2,7 @@
 //! in a row and in a grid, people, and the head of a page that is about a
 //! number of songs.
 
+use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -15,6 +16,7 @@ use symphh_engine::words::plural;
 use super::{Hub, Page, Sheet};
 use crate::look::material::{Material as _, Palette, art};
 use crate::look::parts::{self, Lead, SIDE};
+use crate::look::scrollbar::{self, ScrollBar, Scrolls};
 use crate::session::Session;
 
 /// How wide an album is in a row of them.
@@ -22,7 +24,7 @@ pub const TILE: Pixels = px(146.);
 /// The room between two albums, in a row and in a grid.
 pub const GAP: Pixels = px(12.);
 /// The height of a song's row with its number in place of a cover.
-const NUMBERED: Pixels = px(52.);
+pub const NUMBERED: Pixels = px(52.);
 /// The room under the last line of a page.
 pub const END: Pixels = px(14.);
 
@@ -58,15 +60,82 @@ pub fn secs_of(library: &Library, songs: &[usize]) -> u32 {
 // ---- Lists --------------------------------------------------------------
 
 /// A list that draws only what can be seen, for a page whose head scrolls
-/// along with its rows.
-pub fn new_list() -> ListState {
-    ListState::new(0, ListAlignment::Top, px(240.))
+/// along with its rows. It measures a line when that comes to be seen, and
+/// goes by about how high it is until then. Without that its scroll bar would
+/// know nothing of the lines further down.
+#[derive(Clone)]
+pub struct Lines {
+    state: ListState,
+    /// So many lines about so high, from the first one on.
+    about: Rc<RefCell<Vec<(usize, Pixels)>>>,
+    /// How wide the list was when it was told. Whenever that changes, and when
+    /// it is first laid out, it forgets every height.
+    told: Rc<Cell<Option<Pixels>>>,
+    /// There are buttons at its right edge, which the scroll bar leaves room.
+    buttons: bool,
+}
+
+impl std::ops::Deref for Lines {
+    type Target = ListState;
+
+    fn deref(&self) -> &ListState {
+        &self.state
+    }
+}
+
+impl Lines {
+    pub fn with_buttons(mut self) -> Self {
+        self.buttons = true;
+        self
+    }
+
+    /// Tell the list about its lines, and leave it scrolled to where it is.
+    fn tell(&self) {
+        let top = self.logical_scroll_top();
+        self.splice(0..self.item_count(), 0);
+        for &(count, high) in self.about.borrow().iter() {
+            let from = self.item_count();
+            self.splice(from..from, count);
+            // Goes to those that have no height yet.
+            let _ = self.state.clone().with_uniform_item_height(high);
+        }
+        self.scroll_to(top);
+        // The line at the top may have become a lower one.
+        self.remeasure_items(0..self.item_count());
+    }
+
+    /// To lay after the list. It draws nothing.
+    fn keeps_told(&self) -> impl IntoElement {
+        let list = self.clone();
+        let tell = move |bounds: Bounds<Pixels>, _: &mut Window, _: &mut App| {
+            if list.told.replace(Some(bounds.size.width)) != Some(bounds.size.width) {
+                list.tell();
+            }
+        };
+        canvas(tell, |_, _, _, _| {}).absolute().top_0().left_0().size_full()
+    }
+}
+
+pub fn new_list() -> Lines {
+    Lines { state: ListState::new(0, ListAlignment::Top, px(240.)), about: Rc::default(), told: Rc::default(), buttons: false }
 }
 
 /// The list of a page, going on behind the small player and ending clear of
-/// it. `line` draws the nth one.
+/// it, with its scroll bar. `line` draws the nth one.
 pub fn draw<V: Render>(
-    list: &ListState,
+    list: &Lines,
+    hub: &Hub,
+    line: impl Fn(&mut V, usize, &mut Window, &mut Context<V>) -> AnyElement + 'static,
+    window: &Window,
+    cx: &mut Context<V>,
+) -> AnyElement {
+    draw_below(px(0.), list, hub, line, window, cx)
+}
+
+/// The same with this much of its top covered.
+pub fn draw_below<V: Render>(
+    covered: Pixels,
+    list: &Lines,
     hub: &Hub,
     line: impl Fn(&mut V, usize, &mut Window, &mut Context<V>) -> AnyElement + 'static,
     window: &Window,
@@ -76,8 +145,10 @@ pub fn draw<V: Render>(
     div()
         .relative()
         .size_full()
-        .child(end_glides(list))
-        .child(gpui_kit::list(list.clone(), cx.processor(line)).size_full().pb(room))
+        .child(end_glides(&list.state))
+        .child(gpui_kit::list(list.state.clone(), cx.processor(line)).size_full().pb(room))
+        .child(list.keeps_told())
+        .child(scrollbar::bar(Scrolls::List(list.state.clone()), room).below(covered).when(list.buttons, ScrollBar::beside))
         .into_any_element()
 }
 
@@ -123,15 +194,18 @@ pub(super) fn stop_gliding(position: Point<Pixels>, window: &mut Window, cx: &mu
     }
 }
 
-/// Give a list another number of lines, and leave it scrolled to where it is.
-pub fn resize(list: &ListState, lines: usize) {
-    let now = list.item_count();
-    if lines > now {
-        list.splice(now..now, lines - now);
-    } else {
-        list.splice(lines..now, 0);
+/// Give a list other lines, and leave it scrolled to where it is. `high` says
+/// about how high the nth one is.
+pub fn resize(list: &Lines, lines: usize, high: impl Fn(usize) -> Pixels) {
+    let mut about: Vec<(usize, Pixels)> = Vec::new();
+    for height in (0..lines).map(high) {
+        match about.last_mut() {
+            Some((count, same)) if *same == height => *count += 1,
+            _ => about.push((1, height)),
+        }
     }
-    list.remeasure_items(0..lines);
+    *list.about.borrow_mut() = about;
+    list.tell();
 }
 
 /// The tiles of a row that can be seen, with one more on either side, when it
@@ -482,8 +556,25 @@ pub fn sign(name: Lucide, size: Pixels, radius: Pixels, back: Hsla, front: Hsla)
 
 #[cfg(test)]
 mod tests {
-    use super::{facts, faces, in_sight, length};
+    use super::{facts, faces, in_sight, length, new_list, resize};
+    use gpui_kit::{ListOffset, px};
     use symphh_engine::library::{Library, Locator, Track};
+
+    #[test]
+    fn a_list_stays_where_it_is_when_its_lines_change() {
+        let list = new_list();
+        let high = |n| if n == 0 { px(200.) } else { px(60.) };
+        resize(&list, 700, high);
+        assert_eq!(*list.about.borrow(), [(1, px(200.)), (699, px(60.))]);
+        // All of it counts for the scroll bar, though none was seen yet.
+        assert_eq!(list.max_offset_for_scrollbar().y, px(200. + 699. * 60.));
+        list.scroll_to(ListOffset { item_ix: 300, offset_in_item: px(12.) });
+        resize(&list, 650, high);
+        let top = list.logical_scroll_top();
+        assert_eq!((list.item_count(), top.item_ix, top.offset_in_item), (650, 300, px(12.)));
+        resize(&list, 10, high);
+        assert_eq!((list.item_count(), list.logical_scroll_top().item_ix), (10, 10), "it ends sooner now");
+    }
 
     #[test]
     fn a_length_reads_as_drawn() {

@@ -61,7 +61,7 @@ type Places = Rc<Vec<usize>>;
 
 pub struct Home {
     hub: Hub,
-    scroll: ListState,
+    scroll: lists::Lines,
     rows: HashMap<Section, ScrollHandle>,
     /// The session has changed since the rest was made: see `refresh`.
     stale: bool,
@@ -85,7 +85,7 @@ impl Home {
         let watching = cx.observe(&hub.session, |this, _, _| this.stale = true);
         Self {
             hub,
-            scroll: lists::new_list(),
+            scroll: lists::new_list().with_buttons(),
             rows: HashMap::new(),
             stale: true,
             made: None,
@@ -132,7 +132,12 @@ impl Home {
             self.places.insert(section, Rc::new(places));
         }
         self.lines.push(Line::End);
-        lists::resize(&self.scroll, self.lines.len());
+        lists::resize(&self.scroll, self.lines.len(), |n| match self.lines[n] {
+            Line::Whole(_) => px(66.) + lists::tile_height(lists::TILE),
+            Line::Song(..) => parts::row_height(),
+            Line::Head | Line::Heading(_) => px(66.),
+            Line::End => lists::END,
+        });
     }
 
     /// What a section shows, as places in the library.

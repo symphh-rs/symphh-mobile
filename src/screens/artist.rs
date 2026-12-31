@@ -21,7 +21,7 @@ const BEFORE: usize = 3;
 pub struct Artist {
     hub: Hub,
     name: String,
-    scroll: ListState,
+    scroll: lists::Lines,
     albums_scroll: ScrollHandle,
     /// The state of the library that the rest was made from.
     rev: Option<u64>,
@@ -57,7 +57,10 @@ impl Artist {
         let albums = self.place.map(|place| albums_newest_first(library, &library.artists[place])).unwrap_or_default();
         self.songs = Rc::new(songs(library, &albums));
         self.albums = Rc::new(albums);
-        lists::resize(&self.scroll, BEFORE + self.songs.len() + 1);
+        lists::resize(&self.scroll, BEFORE + self.songs.len() + 1, |n| match n {
+            0 | 1 => px(230.),
+            _ => parts::row_height(),
+        });
     }
 
     fn line(&mut self, n: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {

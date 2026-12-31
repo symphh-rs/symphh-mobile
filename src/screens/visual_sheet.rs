@@ -12,6 +12,7 @@ use crate::look::drawing::Ink;
 use crate::look::material::{Material as _, Palette};
 use crate::look::parts::{self, SIDE};
 use crate::look::scene::{Cover, Style, sample};
+use crate::look::scrollbar::{self, Scrolls};
 use crate::look::slider::Scale;
 use crate::session::{Session, Translation};
 
@@ -268,6 +269,7 @@ impl Render for VisualSheet {
         v_flex().size_full().child(div().flex_none().px(SIDE).pb(px(12.)).child(tabs)).child(
             div()
                 .id("visual-room")
+                .relative()
                 .flex_1()
                 .min_h_0()
                 .on_scroll(move |event, _, cx| {
@@ -284,7 +286,8 @@ impl Render for VisualSheet {
                         .track_scroll(&self.scroll)
                         .px(SIDE)
                         .child(shown.pb(px(8.))),
-                ),
+                )
+                .child(scrollbar::bar(Scrolls::Page(self.scroll.clone()), px(0.)).beside()),
         )
     }
 }

@@ -9,6 +9,7 @@ use symphh_engine::config::{SourceConfig, SourceKind};
 use super::{Hub, Page, Sheet};
 use crate::look::material::{Material as _, Palette};
 use crate::look::parts::{self, SIDE};
+use crate::look::scrollbar;
 use crate::session::{PHONE_MUSIC, Session, Status};
 
 pub struct Sources {
@@ -75,34 +76,33 @@ impl Render for Sources {
         let where_to = format!("Phone music plays the songs in {}.", session.place.music_folder());
         let hub = self.hub.clone();
         let note = |text: String| parts::quiet(text, p).px(SIDE).line_height(relative(1.5));
-        v_flex().size_full().child(parts::page_bar(&self.hub, Some("Sources".into()), None, cx)).child(
-            div()
-                .id("sources")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .restrict_scroll_to_axis()
-                .pt(px(8.))
-                .pb(px(24.) + self.hub.room_for_player(window, cx))
-                .children(rows)
-                .child(
-                    h_flex()
-                        .px(SIDE)
-                        .mt(px(18.))
-                        .mb(px(16.))
-                        .gap(px(10.))
-                        .child(
-                            parts::pill("add-server", Some(Lucide::Plus), "Add server", true, p)
-                                .on_click(move |_, window, cx| hub.open(Page::AddServer, window, cx)),
-                        )
-                        .children(phone_music),
-                )
-                .child(note(
-                    "The switch hides a source's songs everywhere without removing it. Your password is used once to sign in and is never saved."
-                        .into(),
-                ))
-                .child(note(where_to).pt(px(10.))),
-        )
+        let end = self.hub.room_for_player(window, cx);
+        let all = div()
+            .id("sources")
+            .pt(px(8.))
+            .pb(px(24.) + end)
+            .children(rows)
+            .child(
+                h_flex()
+                    .px(SIDE)
+                    .mt(px(18.))
+                    .mb(px(16.))
+                    .gap(px(10.))
+                    .child(
+                        parts::pill("add-server", Some(Lucide::Plus), "Add server", true, p)
+                            .on_click(move |_, window, cx| hub.open(Page::AddServer, window, cx)),
+                    )
+                    .children(phone_music),
+            )
+            .child(note(
+                "The switch hides a source's songs everywhere without removing it. Your password is used once to sign in and is never saved."
+                    .into(),
+            ))
+            .child(note(where_to).pt(px(10.)));
+        v_flex()
+            .size_full()
+            .child(parts::page_bar(&self.hub, Some("Sources".into()), None, cx))
+            .child(scrollbar::page(all, end))
     }
 }
 

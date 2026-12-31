@@ -17,6 +17,7 @@ use super::sources::{self, songs};
 use super::{Hub, Page, Sheet, settings};
 use crate::look::material::{Material as _, Palette};
 use crate::look::parts::{self, SIDE};
+use crate::look::scrollbar::{self, Scrolls};
 use crate::look::typing;
 use crate::session::Session;
 
@@ -337,6 +338,7 @@ impl SheetView {
         let scroll = self.lists_scroll.clone();
         div()
             .id("playlists-room")
+            .relative()
             .on_scroll(move |event, _, cx| {
                 if event.touch_phase == TouchPhase::Started && scroll.offset().y < px(-1.) {
                     cx.stop_propagation();
@@ -351,6 +353,7 @@ impl SheetView {
                     .track_scroll(&self.lists_scroll)
                     .children(rows),
             )
+            .child(scrollbar::bar(Scrolls::Page(self.lists_scroll.clone()), px(0.)).beside())
     }
 
     // ---- A source -------------------------------------------------------

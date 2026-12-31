@@ -18,7 +18,7 @@ use crate::session::Session;
 pub struct Playlist {
     hub: Hub,
     page: Page,
-    scroll: ListState,
+    scroll: lists::Lines,
     /// The session has changed since the rest was made. Likes and playlists
     /// have no number that goes up with them, so then they are compared.
     stale: bool,
@@ -67,7 +67,7 @@ impl Playlist {
         self.keys = keys.map(<[TrackKey]>::to_vec);
         self.faces = lists::faces(&session.library, &songs);
         self.songs = Rc::new(songs);
-        lists::resize(&self.scroll, self.songs.len() + 2);
+        lists::resize(&self.scroll, self.songs.len() + 2, |n| if n == 0 { px(230.) } else { parts::row_height() });
     }
 
     fn line(&mut self, n: usize, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {

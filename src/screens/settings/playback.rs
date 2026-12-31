@@ -8,6 +8,7 @@ use crate::screens::setting::Rows;
 use crate::session::{Notices, Session, Twice};
 use gpui_kit::prelude::*;
 
+const QUEUED: [(&str, usize); 5] = [("20", 20), ("40", 40), ("60", 60), ("80", 80), ("100", 100)];
 const JUMPS: [(&str, u32); 4] = [("5 s", 5), ("10 s", 10), ("15 s", 15), ("30 s", 30)];
 
 pub fn cards(rows: &Rows, session: &Session, p: Palette) -> Vec<Card> {
@@ -49,6 +50,12 @@ pub fn cards(rows: &Rows, session: &Session, p: Palette) -> Vec<Card> {
                 .into_any_element()
             }),
         Card::named("Queue")
+            .line(
+                "Songs shown at first queue length show more limit",
+                rows.pill_row("queue-shows", "Songs shown", &QUEUED, own.queue_shows, p, |session, songs, cx| {
+                    session.change_own(|own| own.queue_shows = songs, cx)
+                }),
+            )
             .line(
                 "Go on when the queue ends autoplay endless random similar",
                 rows.switch(

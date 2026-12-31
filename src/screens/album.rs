@@ -49,7 +49,7 @@ pub struct Album {
     hub: Hub,
     artist: String,
     title: String,
-    scroll: ListState,
+    scroll: lists::Lines,
     /// The state of the library that the rest was made from.
     rev: Option<u64>,
     place: Option<usize>,
@@ -82,7 +82,12 @@ impl Album {
         self.songs = Rc::new(self.place.map(|place| library.albums[place].tracks.clone()).unwrap_or_default());
         let discs: Vec<u32> = self.songs.iter().map(|&song| library.tracks[song].disc).collect();
         self.lines = lines_for(&discs);
-        lists::resize(&self.scroll, self.lines.len());
+        lists::resize(&self.scroll, self.lines.len(), |n| match self.lines[n] {
+            Line::Head => px(390.),
+            Line::Disc(_) => px(48.),
+            Line::Song(_) => lists::NUMBERED,
+            Line::End => lists::END,
+        });
     }
 
     fn line(&mut self, n: usize, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {

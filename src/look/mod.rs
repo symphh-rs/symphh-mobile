@@ -10,6 +10,7 @@ pub mod graph;
 pub mod material;
 pub mod parts;
 pub mod scene;
+pub mod scrollbar;
 pub mod seek;
 pub mod skip;
 pub mod slider;

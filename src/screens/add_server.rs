@@ -12,6 +12,7 @@ use symphh_engine::sources::ServerKind;
 use super::{Hub, Page, Slide};
 use crate::look::material::{Material as _, Palette};
 use crate::look::parts::{self, SIDE};
+use crate::look::scrollbar;
 use crate::look::typing::{OnReturn, focus, listen_for_return};
 use crate::session::plainly;
 
@@ -259,19 +260,12 @@ impl Render for AddServer {
         );
         self.keep_clear(places, window, cx);
 
-        v_flex().size_full().child(parts::page_bar(&self.hub, Some("Add server".into()), None, cx)).child(
-            div()
-                .id("add-server")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .restrict_scroll_to_axis()
-                .track_scroll(&self.scroll)
-                .px(SIDE)
-                .pt(px(8.))
-                .pb(px(16.) + self.hub.room_for_player(window, cx))
-                .children(parts_of_it),
-        )
+        let end = self.hub.room_for_player(window, cx);
+        let form = div().id("add-server").px(SIDE).pt(px(8.)).pb(px(16.) + end).children(parts_of_it);
+        v_flex()
+            .size_full()
+            .child(parts::page_bar(&self.hub, Some("Add server".into()), None, cx))
+            .child(scrollbar::page(form, end).track_scroll(&self.scroll))
     }
 }
 

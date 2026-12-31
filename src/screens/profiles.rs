@@ -15,6 +15,7 @@ use super::Hub;
 use crate::look::field;
 use crate::look::material::{Material as _, Palette};
 use crate::look::parts::{self, SIDE};
+use crate::look::scrollbar;
 use crate::phone;
 
 /// More than this nobody reads through. Another letter finds it sooner.
@@ -179,20 +180,12 @@ impl Render for Profiles {
                 body
             }
         };
-        let end = px(16.) + self.hub.room_for_player(window, cx) + parts::keyboard(window);
+        let end = self.hub.room_for_player(window, cx) + parts::keyboard(window);
         let input = &self.input;
         v_flex()
             .size_full()
             .child(parts::page_bar(&self.hub, Some("Find your headphones".into()), None, cx))
             .child(field::search("profiles-search", input, p, |window, cx| window.blur(cx), |_, _| {}, cx).mb(px(4.)))
-            .child(
-                div()
-                    .id("profiles")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .restrict_scroll_to_axis()
-                    .child(v_flex().pb(end).children(body)),
-            )
+            .child(scrollbar::page(div().id("profiles").child(v_flex().pb(px(16.) + end).children(body)), end))
     }
 }

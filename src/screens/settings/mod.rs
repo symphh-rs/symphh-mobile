@@ -29,6 +29,7 @@ use super::{Hub, Page, visual_sheet};
 use crate::look::field;
 use crate::look::material::{Material as _, Palette};
 use crate::look::parts;
+use crate::look::scrollbar;
 use crate::phone;
 use crate::session::Session;
 
@@ -278,11 +279,10 @@ impl Render for GroupPage {
     }
 }
 
-fn scrolled(id: &'static str, hub: &Hub, cards: Vec<AnyElement>, window: &Window, cx: &App) -> Stateful<Div> {
-    let end = px(16.) + hub.room_for_player(window, cx) + parts::keyboard(window);
-    div().id(id).flex_1().min_h_0().overflow_y_scroll().restrict_scroll_to_axis().child(
-        v_flex().pt(px(6.)).pb(end).gap(px(10.)).children(cards),
-    )
+fn scrolled(id: &'static str, hub: &Hub, cards: Vec<AnyElement>, window: &Window, cx: &App) -> scrollbar::Page {
+    let end = hub.room_for_player(window, cx) + parts::keyboard(window);
+    let cards = v_flex().pt(px(6.)).pb(px(16.) + end).gap(px(10.)).children(cards);
+    scrollbar::page(div().id(id).child(cards), end)
 }
 
 /// The first page.

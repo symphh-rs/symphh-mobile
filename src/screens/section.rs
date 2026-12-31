@@ -10,7 +10,7 @@ use symphh_engine::library::Track;
 use symphh_engine::words::plural;
 
 use super::Hub;
-use super::library::{across, draw_albums};
+use super::library::{across, draw_albums, row_of};
 use super::lists::{self, facts, length, secs_of};
 use crate::look::material::Material as _;
 use crate::look::parts::{self, SIDE};
@@ -39,7 +39,7 @@ pub struct SectionPage {
     hub: Hub,
     section: Section,
     kind: Kind,
-    scroll: ListState,
+    scroll: lists::Lines,
     /// The state of the library and of the history that the rest was made from.
     rev: Option<(u64, u64)>,
     /// What it shows, as places in the library.
@@ -57,7 +57,7 @@ impl SectionPage {
         Self { hub, section, kind, scroll: lists::new_list(), rev: None, places, songs, plays: Vec::new() }
     }
 
-    fn refresh(&mut self, cx: &mut Context<Self>) {
+    fn refresh(&mut self, width: Pixels, cx: &mut Context<Self>) {
         let session = self.hub.session.read(cx);
         let rev = (session.library_rev, session.history_rev);
         // What was dealt by chance stays when only something was played.
@@ -73,9 +73,15 @@ impl SectionPage {
             });
             self.places = Rc::new(places);
         }
-        let lines = self.places.len().div_ceil(self.across(cx)) + 2;
+        let across = self.across(cx);
+        let lines = self.places.len().div_ceil(across) + 2;
         if !same || self.scroll.item_count() != lines {
-            lists::resize(&self.scroll, lines);
+            let line = if across > 1 { row_of(width, across) } else { parts::row_height() };
+            lists::resize(&self.scroll, lines, |n| match n {
+                0 => px(90.),
+                n if n + 1 == lines => lists::END,
+                _ => line,
+            });
         }
     }
 
@@ -150,7 +156,7 @@ impl SectionPage {
 
 impl Render for SectionPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.refresh(cx);
+        self.refresh(window.viewport_size().width, cx);
         let body = lists::draw(&self.scroll, &self.hub, Self::line, window, cx);
         v_flex()
             .size_full()

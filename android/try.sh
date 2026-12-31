@@ -219,7 +219,7 @@ sleep 2
 # Under Playback: the music stops when the volume is put at nothing.
 tap 200 201
 sleep 3
-tap 373 557
+tap 373 609
 sleep 2
 picture 9d-playback
 # By its keys: a script is not allowed to set it outright.

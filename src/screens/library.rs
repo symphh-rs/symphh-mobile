@@ -30,6 +30,8 @@ const ARTIST_SORTS: [&str; 2] = ["Name", "Recently added"];
 
 /// How high the heading is: the title, the switcher, and the line that counts.
 const HEAD: Pixels = px(144.);
+/// Play and Shuffle under them, for the tracks.
+const BUTTONS: Pixels = px(54.);
 /// It reaches this far over the page's edge, where it is cut off. On many
 /// phones the edge falls between two pixels, and a line of the list would show
 /// over a heading that ends there too.
@@ -52,14 +54,15 @@ impl Heading {
         Self { gone: Slide::resting(0.), leaving: false, run: 0., settling: None }
     }
 
-    /// The list was moved by this many pixels, up being less than 0.
-    fn moved(&mut self, by: f32) {
+    /// The list was moved by this many pixels, up being less than 0, and the
+    /// heading is this high.
+    fn moved(&mut self, by: f32, height: Pixels) {
         self.run = if self.run * by < 0. { by } else { self.run + by };
         // A finger trembles a little.
         if self.run.abs() > 6. {
             self.leaving = self.run < 0.;
         }
-        self.gone = Slide::resting((self.gone.at - by / f32::from(HEAD)).clamp(0., 1.));
+        self.gone = Slide::resting((self.gone.at - by / f32::from(height)).clamp(0., 1.));
     }
 
     fn settle(&mut self) {
@@ -75,7 +78,7 @@ struct Shelf {
     /// how many of them are beside each other.
     made: Option<(u64, usize, usize)>,
     places: Rc<Vec<usize>>,
-    scroll: ListState,
+    scroll: lists::Lines,
 }
 
 impl Shelf {
@@ -96,7 +99,12 @@ impl LibraryTab {
         Self { hub, shown: ALBUMS, shelves: std::array::from_fn(|_| Shelf::new()), heading: Heading::shown() }
     }
 
-    fn refresh(&mut self, cx: &App) {
+    /// How high the heading is over what is shown.
+    fn head(&self) -> Pixels {
+        head(self.shown, self.shelves[self.shown].places.len())
+    }
+
+    fn refresh(&mut self, width: Pixels, cx: &App) {
         let session = self.hub.session.read(cx);
         let shelf = &mut self.shelves[self.shown];
         let across = if self.shown == ALBUMS { across(session.own.albums_as) } else { 1 };
@@ -112,7 +120,8 @@ impl LibraryTab {
         });
         let lines = shelf.places.len().div_ceil(across);
         // The first line is the room the heading takes.
-        lists::resize(&shelf.scroll, 1 + lines);
+        let (first, line) = (head(self.shown, shelf.places.len()), if across > 1 { row_of(width, across) } else { parts::row_height() });
+        lists::resize(&shelf.scroll, 1 + lines, |n| if n == 0 { first } else { line });
     }
 
     /// The names of the orders of what is shown.
@@ -156,7 +165,7 @@ impl LibraryTab {
         let this = cx.entity().downgrade();
         v_flex()
             .w_full()
-            .h(HEAD + OVER)
+            .h(self.head() + OVER)
             .pt(OVER + px(6.))
             .bg(p.surface)
             .child(
@@ -195,6 +204,7 @@ impl LibraryTab {
                     .child(parts::quiet(count, p))
                     .child(parts::quiet(order, p)),
             )
+            .when(self.head() > HEAD, |head| head.child(lists::play_buttons(&self.hub, &shelf.places, p).pt(px(2.))))
     }
 
     fn scrolled(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -202,7 +212,7 @@ impl LibraryTab {
         if by == 0. {
             return;
         }
-        self.heading.moved(by);
+        self.heading.moved(by, self.head());
         self.heading.settling = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_millis(140)).await;
             this.update(cx, |this, cx| {
@@ -215,7 +225,7 @@ impl LibraryTab {
     }
 
     fn line(&mut self, n: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let Some(n) = n.checked_sub(1) else { return div().h(HEAD).into_any_element() };
+        let Some(n) = n.checked_sub(1) else { return div().h(self.head()).into_any_element() };
         let places = &self.shelves[self.shown].places;
         match self.shown {
             TRACKS => div().w_full().child(self.hub.song(("track", n), places, n, None, cx)).into_any_element(),
@@ -234,6 +244,11 @@ impl LibraryTab {
     }
 }
 
+/// How high the heading is over so many of what is shown.
+fn head(shown: usize, count: usize) -> Pixels {
+    if shown == TRACKS && count > 0 { HEAD + BUTTONS } else { HEAD }
+}
+
 /// How many albums stand beside each other.
 pub(super) fn across(albums: AlbumsAs) -> usize {
     match albums {
@@ -243,17 +258,26 @@ pub(super) fn across(albums: AlbumsAs) -> usize {
     }
 }
 
+/// How wide each of them is on a page this wide.
+fn width_of(page: Pixels, across: usize) -> Pixels {
+    (page - SIDE * 2. - GAP * (across - 1) as f32) / across as f32
+}
+
+/// How high a row of the grid is, with the room under it. That is its own,
+/// since rows of such a list have none between them.
+pub(super) fn row_of(page: Pixels, across: usize) -> Pixels {
+    lists::tile_height(width_of(page, across)) + px(14.)
+}
+
 /// Albums side by side: a row of the grid.
 pub(super) fn draw_albums(hub: &Hub, places: &[usize], row: usize, across: usize, page: Pixels, cx: &App) -> Div {
     let library = &hub.session.read(cx).library;
-    let width = (page - SIDE * 2. - GAP * (across - 1) as f32) / across as f32;
+    let width = width_of(page, across);
     let some = (row * across..places.len().min((row + 1) * across)).filter_map(|n| {
         let (place, album) = (places[n], library.albums.get(places[n])?);
         Some(lists::album_tile(("album", n), album, place, album.artist.clone(), width, hub, cx))
     });
-    // The room under a row is its own, since rows of such a list have none
-    // between them.
-    h_flex().w_full().h(lists::tile_height(width) + px(14.)).items_start().px(SIDE).gap(GAP).children(some)
+    h_flex().w_full().h(row_of(page, across)).items_start().px(SIDE).gap(GAP).children(some)
 }
 
 /// The artists, by name as the library has them, or whoever has something new
@@ -269,8 +293,8 @@ fn artists_by(library: &Library, newest: bool) -> Vec<usize> {
 
 impl Render for LibraryTab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.refresh(cx);
-        let p = cx.m3();
+        self.refresh(window.viewport_size().width, cx);
+        let (p, height) = (cx.m3(), self.head());
         let shelf = &self.shelves[self.shown];
         if shelf.places.is_empty() {
             return v_flex()
@@ -285,22 +309,23 @@ impl Render for LibraryTab {
         // Near its beginning the list still has the heading's room in sight,
         // and the heading goes no faster than that.
         let top = shelf.scroll.logical_scroll_top();
-        let room = if top.item_ix > 0 { 1. } else { f32::from(top.offset_in_item) / f32::from(HEAD) };
+        let room = if top.item_ix > 0 { 1. } else { f32::from(top.offset_in_item) / f32::from(height) };
         let gone = self.heading.gone.at.min(room);
-        let list = lists::draw(&shelf.scroll, &self.hub, Self::line, window, cx);
+        let list = lists::draw_below(height * (1. - gone), &shelf.scroll, &self.hub, Self::line, window, cx);
         div()
             .id("library")
             .relative()
             .size_full()
             .overflow_hidden()
             .on_scroll(cx.listener(Self::scrolled))
-            .child(list)
+            // Each of the three has a scroll bar of its own.
+            .child(div().id(("shelf", self.shown)).size_full().child(list))
             .when(gone < 1., |page| {
                 page.child(
                     div()
                         .absolute()
                         .left_0()
-                        .top(-HEAD * gone - OVER)
+                        .top(-height * gone - OVER)
                         .w_full()
                         // Taps stay with it, and the list can be moved by it.
                         .block_mouse_except_scroll()
@@ -313,24 +338,29 @@ impl Render for LibraryTab {
 
 #[cfg(test)]
 mod tests {
-    use super::{Heading, artists_by};
+    use super::{ALBUMS, BUTTONS, HEAD, Heading, TRACKS, artists_by, head};
     use symphh_engine::library::{Library, Locator, Track};
 
     #[test]
     fn the_heading_leaves_with_the_list_and_comes_back_at_once() {
         let mut heading = Heading::shown();
         for _ in 0..5 {
-            heading.moved(-40.);
+            heading.moved(-40., HEAD + BUTTONS);
         }
         assert_eq!(heading.gone.at, 1.);
         // A tremble as the finger lifts does not bring it back,
-        heading.moved(2.);
+        heading.moved(2., HEAD + BUTTONS);
         heading.settle();
         assert_eq!(heading.gone.to, 1.);
         // and a short move the other way brings back all of it.
-        heading.moved(20.);
+        heading.moved(20., HEAD + BUTTONS);
         heading.settle();
         assert_eq!(heading.gone.to, 0.);
+    }
+
+    #[test]
+    fn only_tracks_have_buttons_to_play_them_all() {
+        assert_eq!([head(TRACKS, 707), head(TRACKS, 0), head(ALBUMS, 601)], [HEAD + BUTTONS, HEAD, HEAD]);
     }
 
     #[test]

@@ -4,6 +4,10 @@
 //! A queue can hold thousands of songs, so only the rows in view are drawn,
 //! and a finger is followed by a layer over the list and not by its rows:
 //! the row it took hold of may be scrolled away under it.
+//!
+//! Of a long one only some songs are shown, from the playing one on, until
+//! all are asked for. Rows are counted from the first one shown: `Shown` says
+//! which place in the queue that is.
 
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::{h_flex, v_flex};
@@ -14,7 +18,8 @@ use symphh_engine::words::plural;
 
 use super::NowPlaying;
 use crate::look::material::{Material as _, Palette};
-use crate::look::parts;
+use crate::look::parts::{self, SIDE};
+use crate::look::scrollbar::{self, Scrolls};
 use crate::look::seek::settled;
 use crate::look::touch::{Aside, Grasp, Hold, held, pulled};
 use crate::screens::Sheet;
@@ -67,11 +72,38 @@ impl Swiped {
     }
 }
 
+/// Which songs of the queue are shown.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Shown {
+    from: usize,
+    /// How many at most, or all of them.
+    most: Option<usize>,
+}
+
+impl Shown {
+    /// From the playing one on. Near the end of the queue it is the last ones,
+    /// so that there are always as many as there can be.
+    fn around(at: usize, most: usize, len: usize) -> Self {
+        Self { from: at.min(len.saturating_sub(most)), most: Some(most) }
+    }
+
+    fn has(&self, at: usize) -> bool {
+        at >= self.from && self.most.is_none_or(|most| at < self.from + most)
+    }
+
+    /// How many that are in a queue of so many songs.
+    fn rows(&self, len: usize) -> usize {
+        let rest = len.saturating_sub(self.from);
+        self.most.map_or(rest, |most| rest.min(most))
+    }
+}
+
 pub struct QueuePane {
     scroll: UniformListScrollHandle,
     /// The queue as this last saw it, and how long it plays.
     rev: u64,
     count: SharedString,
+    shown: Shown,
     grasp: Grasp,
     carried: Option<Carried>,
     swiped: Option<Swiped>,
@@ -87,6 +119,7 @@ impl QueuePane {
             scroll: UniformListScrollHandle::new(),
             rev: u64::MAX,
             count: SharedString::default(),
+            shown: Shown { from: 0, most: None },
             grasp: Grasp::default(),
             carried: None,
             swiped: None,
@@ -95,15 +128,30 @@ impl QueuePane {
         }
     }
 
-    /// Have the playing song in view.
+    /// Have the playing song in view, and no more of a long queue than the
+    /// settings say.
     pub fn opened(&mut self, session: &Session) {
         self.let_go();
-        self.scroll.scroll_to_item_strict(session.at, ScrollStrategy::Center);
+        self.shown = Shown::around(session.at, session.own.queue_shows, session.queue.len());
+        self.scroll.scroll_to_item_strict(session.at - self.shown.from, ScrollStrategy::Center);
+    }
+
+    /// Every song of the queue, with those that are seen where they are.
+    fn show_all(&mut self) {
+        self.let_go();
+        let above = self.shown.from as f32 * f32::from(parts::row_height());
+        self.shown = Shown { from: 0, most: None };
+        // How far it can go is known only once it is laid out.
+        self.scroll.0.borrow().base_handle.set_offset(point(px(0.), px(-self.scrolled() - above)));
     }
 
     /// The session changed. A queue that is not the one a finger works on any
     /// more takes the row out of its hand.
     pub fn heard(&mut self, session: &Session) {
+        // The music has gone on to a song that is not among those shown.
+        if !self.shown.has(session.at) {
+            self.opened(session);
+        }
         if self.rev == session.queue_rev {
             return;
         }
@@ -266,16 +314,16 @@ fn goes_out(x: f32, width: f32) -> bool {
 
 impl NowPlaying {
     pub(super) fn draw_queue(&mut self, seconds: f32, width: Pixels, p: Palette, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let count = self.hub.session.read(cx).queue.len();
+        let count = self.queue.shown.rows(self.hub.session.read(cx).queue.len());
         let (moving, gone) = self.queue.step(seconds, count);
         if moving {
             window.request_animation_frame();
         }
-        if let Some(place) = gone {
+        if let Some(row) = gone {
             // The queue is changed after this frame, not in the middle of it.
             let view = cx.entity().downgrade();
             window.defer(cx, move |_, cx| {
-                view.update(cx, |this, cx| this.take_out(place, f32::from(width), cx)).ok();
+                view.update(cx, |this, cx| this.take_out(row, f32::from(width), cx)).ok();
             });
         }
         v_flex()
@@ -298,10 +346,15 @@ impl NowPlaying {
     fn draw_songs(&self, p: Palette, cx: &mut Context<Self>) -> Div {
         let session = self.hub.session.read(cx);
         let carried = self.queue.carried.as_ref();
+        let Shown { from, .. } = self.queue.shown;
+        let count = self.queue.shown.rows(session.queue.len());
+        let more = session.queue.len() - count;
         let rows = uniform_list(
             "songs",
-            session.queue.len(),
-            cx.processor(|this, range: std::ops::Range<usize>, _, cx| range.map(|n| this.draw_song(n, cx)).collect()),
+            count + usize::from(more > 0),
+            cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                range.map(|n| if n < count { this.draw_song(n, cx) } else { this.draw_more(n, more, cx) }).collect()
+            }),
         )
         .track_scroll(&self.queue.scroll)
         .size_full();
@@ -313,8 +366,8 @@ impl NowPlaying {
                 Some(rest) => carried.to as f32 * row - self.queue.scrolled() + rest,
             };
             let on = match carried.rest {
-                None => session.at == carried.from,
-                Some(_) => session.at == carried.to,
+                None => session.at == from + carried.from,
+                Some(_) => session.at == from + carried.to,
             };
             div().absolute().top(px(top)).left_0().w_full().child(
                 song("carried", &carried.track, on, p)
@@ -346,33 +399,61 @@ impl NowPlaying {
             .children(float)
             .child(swipes)
             .child(grips)
+            .child(scrollbar::bar(Scrolls::Page(self.queue.scroll.0.borrow().base_handle.clone()), px(0.)).beside())
     }
 
-    /// The row for the song at `n`, wherever it is drawn right now.
+    /// The last row, while there are songs that are not shown.
+    fn draw_more(&self, n: usize, more: usize, cx: &mut Context<Self>) -> AnyElement {
+        let p = cx.m3();
+        let show = parts::pill("show-more", None, "Show more", false, p).flex_none().w(px(132.)).on_click(cx.listener(|this, _, _, cx| {
+            this.queue.show_all();
+            cx.notify();
+        }));
+        div()
+            .relative()
+            .w_full()
+            .h(parts::row_height())
+            .child(
+                h_flex()
+                    .absolute()
+                    .top(px(self.queue.moved_by(n)))
+                    .left_0()
+                    .size_full()
+                    .px(SIDE)
+                    .gap(px(14.))
+                    .child(show)
+                    .child(parts::quiet(format!("{} in the queue", plural(more, "other song")), p)),
+            )
+            .into_any_element()
+    }
+
+    /// Row `n`, wherever it is drawn right now.
     fn draw_song(&self, n: usize, cx: &App) -> AnyElement {
         let p = cx.m3();
         let session = self.hub.session.read(cx);
+        let place = self.queue.shown.from + n;
+        let is_on = place == session.at;
         let frame = div().relative().w_full().h(parts::row_height());
-        let Some(track) = session.queue.get(n) else { return frame.into_any_element() };
+        let Some(track) = session.queue.get(place) else { return frame.into_any_element() };
         if let Some(carried) = &self.queue.carried {
-            let place = if carried.rest.is_some() { carried.to } else { carried.from };
-            if place == n {
+            let row = if carried.rest.is_some() { carried.to } else { carried.from };
+            if row == n {
                 return frame.into_any_element();
             }
         }
         let x = self.queue.swiped.as_ref().filter(|swiped| swiped.row == n).map_or(0., |swiped| swiped.x);
         let (hub, menu, pressed) = (self.hub.clone(), self.hub.clone(), Box::new(track.clone()));
-        let row = song(("song", n), track, n == session.at, p).on_click(move |_, _, cx| {
+        let row = song(("song", place), track, is_on, p).on_click(move |_, _, cx| {
             hub.session.update(cx, |session, cx| {
                 // Tapped while it is on: it goes on or stops, not over.
-                if session.at == n { session.toggle(cx) } else { session.play_queued(n, cx) }
+                if session.at == place { session.toggle(cx) } else { session.play_queued(place, cx) }
             });
         });
         let row = parts::long_press(row, move |window, cx| {
-            menu.sheet(Sheet::Song { track: pressed.clone(), queued: Some(n) }, window, cx);
+            menu.sheet(Sheet::Song { track: pressed.clone(), queued: Some(place) }, window, cx);
         });
         // What comes to light behind a row that is pulled away.
-        let bin = (x < 0. && n != session.at).then(|| {
+        let bin = (x < 0. && !is_on).then(|| {
             div()
                 .absolute()
                 .top(px(2.))
@@ -401,14 +482,15 @@ impl NowPlaying {
                 }
                 self.queue.swiped = None;
                 self.queue.closing = None;
-                self.queue.carried = self.queue.row_at(y, session.queue.len()).and_then(|from| {
+                let shown = self.queue.shown;
+                self.queue.carried = self.queue.row_at(y, shown.rows(session.queue.len())).and_then(|from| {
                     Some(Carried {
                         from,
                         to: from,
                         gap: from as f32,
                         grip: (y + self.queue.scrolled()) % f32::from(parts::row_height()),
                         finger: y,
-                        track: Box::new(session.queue.get(from)?.clone()),
+                        track: Box::new(session.queue.get(shown.from + from)?.clone()),
                         rest: None,
                     })
                 });
@@ -425,7 +507,8 @@ impl NowPlaying {
                     carried.to = carried.from;
                 }
                 if carried.to != carried.from {
-                    let moved = self.change_queue(cx, |session, cx| session.move_queued(carried.from, carried.to, cx));
+                    let first = self.queue.shown.from;
+                    let moved = self.change_queue(cx, |session, cx| session.move_queued(first + carried.from, first + carried.to, cx));
                     if !moved {
                         carried.to = carried.from;
                     }
@@ -438,11 +521,12 @@ impl NowPlaying {
         cx.notify();
     }
 
-    fn take_out(&mut self, place: usize, width: f32, cx: &mut Context<Self>) {
+    fn take_out(&mut self, row: usize, width: f32, cx: &mut Context<Self>) {
+        let place = self.queue.shown.from + row;
         if self.change_queue(cx, |session, cx| session.remove_queued(place, cx)) {
-            self.queue.closing = Some((place, 1.));
+            self.queue.closing = Some((row, 1.));
         } else {
-            self.queue.swiped = Some(Swiped { row: place, pulled: 0., x: -width, to: Some(0.) });
+            self.queue.swiped = Some(Swiped { row, pulled: 0., x: -width, to: Some(0.) });
         }
         cx.notify();
     }
@@ -461,7 +545,8 @@ impl NowPlaying {
     /// A row pulled to the side by a finger, `by` so much more, or let go.
     fn pull(&mut self, by: Option<f32>, y: f32, width: f32, cx: &mut Context<Self>) {
         let session = self.hub.session.read(cx);
-        let (at, count) = (session.at, session.queue.len());
+        let shown = self.queue.shown;
+        let (at, count) = (session.at, shown.rows(session.queue.len()));
         // One that is on its way out is not caught up with.
         if self.queue.swiped.as_ref().is_some_and(Swiped::leaves) {
             return;
@@ -478,7 +563,7 @@ impl NowPlaying {
         }
         if let Some(swiped) = &mut self.queue.swiped {
             swiped.pulled += by;
-            swiped.x = swipe_to(swiped.pulled, swiped.row == at);
+            swiped.x = swipe_to(swiped.pulled, shown.from + swiped.row == at);
         }
         cx.notify();
     }
@@ -494,7 +579,7 @@ fn song(id: impl Into<ElementId>, track: &Track, on: bool, p: Palette) -> Statef
 
 #[cfg(test)]
 mod tests {
-    use super::{before, edge_speed, goes_out, landing, room, summary, swipe_to};
+    use super::{Shown, before, edge_speed, goes_out, landing, room, summary, swipe_to};
 
     #[test]
     fn a_queue_is_summed_up() {
@@ -503,6 +588,25 @@ mod tests {
         assert_eq!(summary(5000, 3600 * 300).as_ref(), "5,000 songs / 300 h");
         assert_eq!(summary(40, 2 * 3600 + 300).as_ref(), "40 songs / 2 h 5 min");
         assert_eq!(summary(3, 0).as_ref(), "3 songs", "how long is not known");
+    }
+
+    #[test]
+    fn a_long_queue_is_shown_from_the_playing_song_on() {
+        assert_eq!(Shown::around(0, 20, 707), Shown { from: 0, most: Some(20) });
+        let shown = Shown::around(300, 20, 707);
+        assert_eq!((shown.from, shown.rows(707)), (300, 20));
+        assert!(shown.has(300) && shown.has(319) && !shown.has(320) && !shown.has(299));
+        // Its last ones are as many as the others, and a short one is whole.
+        assert_eq!(Shown::around(700, 20, 707).from, 687);
+        assert_eq!((Shown::around(5, 20, 12).from, Shown::around(5, 20, 12).rows(12)), (0, 12));
+        assert_eq!(Shown::around(0, 20, 0).rows(0), 0);
+    }
+
+    #[test]
+    fn asked_for_all_of_them_it_shows_all() {
+        let all = Shown { from: 0, most: None };
+        assert_eq!(all.rows(707), 707);
+        assert!(all.has(706));
     }
 
     #[test]

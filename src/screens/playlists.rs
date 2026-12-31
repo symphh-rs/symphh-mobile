@@ -50,7 +50,7 @@ enum Line {
 
 pub struct Playlists {
     hub: Hub,
-    scroll: ListState,
+    scroll: lists::Lines,
     /// The session has changed since the rest was made: see `refresh`.
     stale: bool,
     made: Option<Made>,
@@ -179,7 +179,10 @@ impl Playlists {
         }
         self.lines.push(Line::End);
         self.made = Some(made);
-        lists::resize(&self.scroll, self.lines.len());
+        lists::resize(&self.scroll, self.lines.len(), |n| match self.lines[n] {
+            Line::End => lists::END,
+            _ => parts::row_height(),
+        });
     }
 
     fn line(&mut self, n: usize, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
