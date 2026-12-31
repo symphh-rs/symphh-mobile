@@ -22,6 +22,22 @@ pub fn lit(on: bool, p: Palette) -> Hsla {
     if on { p.primary } else { p.on_surface_variant.opacity(0.75) }
 }
 
+/// How large the buttons are: under Lyrics and Queue, in the player of a small
+/// phone, and in that of any other.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Buttons {
+    Small,
+    Middle,
+    Big,
+}
+
+impl Buttons {
+    /// Those the player has room for.
+    pub(super) fn in_player(room: Size<Pixels>) -> Self {
+        if room.width < px(390.) || room.height < px(640.) { Self::Middle } else { Self::Big }
+    }
+}
+
 impl NowPlaying {
     /// The row at the top of Lyrics and Queue.
     pub(super) fn head(&self) -> Div {
@@ -99,10 +115,14 @@ impl NowPlaying {
             .child(time(self.hub.session.read(cx).length()))
     }
 
-    /// Shuffle, back, play, on, repeat. `small` under Lyrics and Queue.
-    pub(super) fn draw_buttons(&self, small: bool, p: Palette, cx: &mut Context<Self>) -> Div {
+    /// Shuffle, back, play, on, repeat.
+    pub(super) fn draw_buttons(&self, size: Buttons, p: Palette, cx: &mut Context<Self>) -> Div {
         let session = self.hub.session.read(cx);
-        let (icon, round, wide, high) = if small { (19., 42., 70., 46.) } else { (22., 52., 92., 62.) };
+        let (icon, round, wide, high, sign) = match size {
+            Buttons::Small => (20., 44., 82., 52., 25.),
+            Buttons::Middle => (23., 52., 98., 64., 30.),
+            Buttons::Big => (24., 56., 112., 76., 33.),
+        };
         let state = if session.is_going() { Lucide::Pause } else { Lucide::Play };
         let (shuffle, repeat) = (session.shuffle, session.repeat());
         let side = |id: &'static str, name: Lucide, on: bool| {
@@ -151,8 +171,9 @@ impl NowPlaying {
             .child(
                 div()
                     .id("play")
-                    .flex_none()
+                    // On a narrow phone it gives way, and not the others.
                     .w(px(wide))
+                    .min_w(px(high))
                     .h(px(high))
                     .flex()
                     .items_center()
@@ -163,7 +184,7 @@ impl NowPlaying {
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.hub.session.update(cx, |session, cx| session.toggle(cx));
                     }))
-                    .child(parts::icon(state, if small { 21. } else { 26. }, p.on_primary)),
+                    .child(parts::icon(state, sign, p.on_primary)),
             )
             .child(skip("next", Lucide::SkipForward).on_click(cx.listener(|this, _, _, cx| {
                 this.hub.session.update(cx, |session, cx| session.next(cx));
@@ -185,6 +206,6 @@ impl NowPlaying {
             .px(SIDE)
             .pt(px(8.))
             .child(self.draw_seek(p, cx))
-            .child(self.draw_buttons(true, p, cx).mt(px(14.)))
+            .child(self.draw_buttons(Buttons::Small, p, cx).mt(px(14.)))
     }
 }

@@ -199,10 +199,10 @@ picture 9-came-back
 # The size of everything, under Settings and Look, which only Android has.
 tap 51 -30
 sleep 2
-tap 373 28
+tap 377 26
 sleep 3
 picture 9a-settings
-tap 200 261
+tap 200 319
 sleep 3
 tap 344 392
 sleep 4
@@ -212,6 +212,31 @@ adb shell pidof "$app" > /dev/null || fail "the app ended when it was to be draw
 tap 205 490
 sleep 4
 picture 9c-as-before
+adb shell input keyevent KEYCODE_BACK
+sleep 2
+
+# Under Playback: the music stops when the volume is put at nothing.
+tap 200 201
+sleep 3
+tap 373 557
+sleep 2
+picture 9d-playback
+volume() { adb shell cmd media_session volume --stream 3 --set "$1" > /dev/null; }
+volume 0
+becomes PAUSED || fail "the music did not stop at volume zero"
+volume 5
+becomes PLAYING || fail "the music did not go on when the volume came back"
+# And for a call. Not every emulator has a telephone.
+if adb emu gsm call 5550100 > /dev/null 2>&1; then
+    sleep 3
+    becomes PAUSED || echo "::warning::the music did not stop for a call"
+    picture 9e-call
+    adb emu gsm cancel 5550100 > /dev/null 2>&1 || true
+    sleep 2
+    becomes PLAYING || { echo "::warning::the music did not go on after a call"; adb shell cmd media_session dispatch play; }
+    adb shell am start -W -n "$app/.SymphhActivity"
+    sleep 2
+fi
 adb shell input keyevent KEYCODE_BACK
 sleep 2
 adb shell input keyevent KEYCODE_BACK

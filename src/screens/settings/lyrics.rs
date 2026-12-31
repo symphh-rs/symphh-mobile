@@ -6,8 +6,10 @@ use symphh_engine::config::LyricsSize;
 
 use super::Card;
 use crate::look::material::Palette;
+use crate::look::slider::Scale;
+use crate::phone;
 use crate::screens::Sheet;
-use crate::screens::setting::Rows;
+use crate::screens::setting::{Rows, spread};
 use crate::screens::sheets::{self, Held};
 use crate::session::Session;
 
@@ -17,6 +19,9 @@ const SIZES: [(&str, LyricsSize); 4] = [
     ("Large", LyricsSize::Large),
     ("Huge", LyricsSize::Huge),
 ];
+/// In seconds: for all songs, and what Bluetooth adds, which is never early.
+const DELAY: Scale = Scale::new(-2., 2., 0.05);
+const LATER: Scale = Scale::new(0., 1., 0.05);
 const STAND: [(&str, bool); 2] = [("Left", false), ("Middle", true)];
 
 pub fn cards(rows: &Rows, session: &Session, p: Palette) -> Vec<Card> {
@@ -54,6 +59,24 @@ pub fn cards(rows: &Rows, session: &Session, p: Palette) -> Vec<Card> {
                 rows.switch("lyrics-awake", "Keep the screen on", None, own.lyrics_awake, p, |session, on, cx| {
                     session.change_own(|own| own.lyrics_awake = on, cx)
                 }),
+            ),
+        Card::named("Timing")
+            .line(
+                "Delay of all songs later earlier sync offset",
+                rows.amount("lyrics-all", "All songs", delayed(own.lyrics_delay), DELAY, own.lyrics_delay, p, |session, secs, cx| {
+                    session.try_own(|own| own.lyrics_delay = secs, cx)
+                }),
+            )
+            .line_if(phone::HAS_MORE, "Delay by Bluetooth more later sync offset", || {
+                let more = own.lyrics_delay_bluetooth;
+                rows.amount("lyrics-bluetooth", "More by Bluetooth", delayed(more), LATER, more, p, |session, secs, cx| {
+                    session.try_own(|own| own.lyrics_delay_bluetooth = secs, cx)
+                })
+                .into_any_element()
+            })
+            .line(
+                "One song timing clock",
+                spread("One song's lyrics are moved in the player, with the clock over them.", p).pb(px(4.)),
             ),
         Card::named("Japanese, Chinese, Korean")
             .line(
@@ -101,6 +124,16 @@ pub fn cards(rows: &Rows, session: &Session, p: Palette) -> Vec<Card> {
     ]
 }
 
+/// "0.25 s later", "0.1 s earlier", "On time".
+fn delayed(secs: f32) -> String {
+    let hundredths = (secs * 100.).round();
+    match hundredths {
+        late if late > 0. => format!("{} s later", late / 100.),
+        early if early < 0. => format!("{} s earlier", -early / 100.),
+        _ => "On time".into(),
+    }
+}
+
 /// The colours with the quiet one turned into that of an error.
 fn alarmed(p: Palette) -> Palette {
     Palette { on_surface_variant: p.error, ..p }
@@ -115,5 +148,16 @@ fn dictionary_line(session: &Session) -> (String, Option<f32>, bool) {
         Held::Here => (format!("{name} • {} MB", dictionary.pin().on_disk_mb), None, false),
         Held::Coming(part) => (format!("Getting {name}, {:.0}%", part * 100.), Some(part), false),
         Held::Failed(_) | Held::No => (format!("{name} could not be fetched"), None, true),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DELAY, delayed};
+
+    #[test]
+    fn a_delay_says_which_way() {
+        assert_eq!([delayed(0.25), delayed(-0.1), delayed(0.), delayed(-0.001)], ["0.25 s later", "0.1 s earlier", "On time", "On time"]);
+        assert_eq!(delayed(DELAY.value(DELAY.part(0.))), "On time", "it can be put back");
     }
 }

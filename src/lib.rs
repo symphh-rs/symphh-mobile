@@ -9,6 +9,7 @@
 
 mod deck;
 mod look;
+mod mixes;
 mod order;
 mod phone;
 mod place;

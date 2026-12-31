@@ -567,7 +567,7 @@ impl Session {
         self.publish();
     }
 
-    fn save_collections(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn save_collections(&mut self, cx: &mut Context<Self>) {
         if let Err(err) = config::save_collections(&self.collections) {
             self.say(format!("Your likes and playlists could not be saved: {err:#}"), cx);
         }

@@ -15,17 +15,22 @@ use symphh_engine::words::plural;
 
 use super::lists::{self, GAP, TILE, facts};
 use super::{Hub, Page};
+use crate::mixes::Mix;
 use crate::look::material::{Material as _, Palette};
 use crate::look::parts::{self, SIDE};
-use crate::session::{Session, Status};
+use crate::session::{Session, Status, Tab};
 
 /// How many Home shows of each kind.
 const ALBUMS: usize = 20;
-const TILES: usize = 6;
+const JUMPS: usize = 8;
 const PICKED: usize = 12;
 const MOST: usize = 5;
-const LIKED: usize = 4;
-const SONGS: usize = 30;
+const LIKED: usize = 6;
+const SONGS: usize = 12;
+/// The covers of the albums to explore: how many beside each other, and in
+/// how many rows.
+const ACROSS: usize = 3;
+const ROWS: usize = 2;
 
 /// What the page has from top to bottom.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -136,13 +141,13 @@ impl Home {
         let (library, history) = (&session.library, session.history());
         match section {
             Section::Featured => self.dealt_from(section, 1, cx),
-            Section::Explore | Section::Artists => self.dealt_from(section, PICKED, cx),
-            Section::JumpBackIn => {
-                let mut albums = home::recent_albums(library, history, TILES);
-                // In whole rows of two.
-                albums.truncate(home::whole_rows(albums.len(), 2));
+            Section::Explore => {
+                let mut albums = self.dealt_from(section, ACROSS * ROWS, cx);
+                albums.truncate(home::whole_rows(albums.len(), ACROSS));
                 albums
             }
+            Section::Artists => self.dealt_from(section, PICKED, cx),
+            Section::JumpBackIn => home::recent_albums(library, history, JUMPS),
             Section::RecentlyAdded => library.recent_albums.iter().take(ALBUMS).copied().collect(),
             Section::RecentlyPlayed => home::recent_albums(library, history, ALBUMS),
             Section::MostPlayed => {
@@ -191,7 +196,7 @@ impl Home {
     fn line(&mut self, n: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         match self.lines.get(n).copied().unwrap_or(Line::End) {
             Line::Head => self.draw_head(cx).into_any_element(),
-            Line::Heading(section) => parts::section(section.name()).w_full().into_any_element(),
+            Line::Heading(section) => self.draw_heading(section, cx).into_any_element(),
             Line::Whole(section) => self.draw_section(section, window, cx),
             Line::Song(section, n) => {
                 let Some(places) = self.places.get(&section) else { return div().into_any_element() };
@@ -220,10 +225,10 @@ impl Home {
         let body = match section {
             // It speaks for itself.
             Section::Featured => return places.first().map_or(div().into_any_element(), |&album| self.draw_banner(album, cx)),
-            Section::JumpBackIn => self.draw_tiles(&places, cx),
+            Section::JumpBackIn => self.draw_jumps(&places, &scroll, window, cx),
             Section::RecentlyAdded => strip("home-added", by),
             Section::RecentlyPlayed => strip("home-played", by),
-            Section::Explore => strip("home-explore", by),
+            Section::Explore => self.draw_covers(&places, window, cx),
             Section::RecentlyReleased => {
                 strip("home-released", |album| facts([album.year.map(|year| year.to_string()).unwrap_or_default(), album.artist.clone()]))
             }
@@ -234,7 +239,7 @@ impl Home {
             },
             Section::MostPlayed | Section::LikedLately | Section::NewTracks => return div().into_any_element(),
         };
-        div().w_full().child(parts::section(section.name())).child(body).into_any_element()
+        div().w_full().child(self.draw_heading(section, cx)).child(body).into_any_element()
     }
 
     /// One album from the library, to be reminded of it.
@@ -247,7 +252,7 @@ impl Home {
         let card = h_flex()
             .id("featured")
             .mx(px(12.))
-            .mt(px(14.))
+            .mt(px(22.))
             .p(px(14.))
             .gap(px(16.))
             .rounded(px(24.))
@@ -280,43 +285,150 @@ impl Home {
         div().w_full().child(card).into_any_element()
     }
 
-    /// Albums as small tiles, two in a row: a cover and a name.
-    fn draw_tiles(&self, places: &[usize], cx: &App) -> AnyElement {
-        const HIGH: Pixels = px(54.);
+    /// The name of a section, which leads to all of what is in it.
+    fn draw_heading(&self, section: Section, cx: &App) -> Stateful<Div> {
         let p = cx.m3();
+        let hub = self.hub.clone();
+        let leads = section != Section::Playlists || hub.session.read(cx).own.shows_tab(Tab::Playlists);
+        h_flex()
+            .id(("heading", section as usize))
+            .w_full()
+            .pl(SIDE)
+            .pr(px(14.))
+            .pt(px(32.))
+            .pb(px(12.))
+            .justify_between()
+            .child(parts::headline(section.name(), 22.).font_weight(FontWeight::SEMIBOLD))
+            .when(leads, |heading| {
+                heading
+                    .active(|heading| heading.opacity(0.6))
+                    .on_click(move |_, window, cx| match section {
+                        Section::LikedLately => hub.open(Page::Liked, window, cx),
+                        Section::Playlists => hub.tab(Tab::Playlists, window, cx),
+                        section => hub.open(Page::Section(section), window, cx),
+                    })
+                    .child(parts::icon(Lucide::ChevronRight, 23., p.primary))
+            })
+    }
+
+    /// The albums heard last, each on a card that has its cover twice: whole,
+    /// and as what is behind it.
+    fn draw_jumps(&self, places: &[usize], scroll: &ScrollHandle, window: &Window, cx: &App) -> AnyElement {
+        const HIGH: Pixels = px(108.);
+        const ROUND: Pixels = px(20.);
+        let p = cx.m3();
+        let session = self.hub.session.read(cx);
+        // One and the beginning of the next.
+        let wide = (window.viewport_size().width * 0.8).min(px(360.));
+        let back = p.surface_container_high;
+        let one = |&place: &usize| {
+            let album = session.library.albums.get(place)?;
+            let page = Page::Album { artist: album.artist.clone(), title: album.title.clone() };
+            let (open, menu) = (self.hub.clone(), self.hub.clone());
+            let behind = album.cover.clone().map(|cover| {
+                img(cover).absolute().top_0().left_0().size_full().rounded(ROUND).object_fit(ObjectFit::Cover).opacity(0.5)
+            });
+            let card = div()
+                .id(("jump", place))
+                .relative()
+                .flex()
+                .flex_none()
+                .w(wide)
+                .h(HIGH)
+                .rounded(ROUND)
+                .bg(back)
+                .active(|card| card.opacity(0.8))
+                .on_click(move |_, window, cx| open.open(page.clone(), window, cx))
+                .map(|card| parts::long_press(card, move |window, cx| lists::album_menu(&menu, place, window, cx)))
+                .children(behind)
+                // The words stand at its foot, where it is nearly plain.
+                .child(div().absolute().top_0().left_0().size_full().rounded(ROUND).bg(linear_gradient(
+                    0.,
+                    linear_color_stop(back.opacity(0.97), 0.18),
+                    linear_color_stop(back.opacity(0.15), 1.),
+                )))
+                .child(
+                    div()
+                        .relative()
+                        .flex_none()
+                        .size(HIGH)
+                        .child(parts::cover(album.cover.as_ref(), &album.title, HIGH, ROUND))
+                        .child(lists::play_over(lists::is_on(session, album), album.tracks.clone(), &self.hub, p)),
+                )
+                .child(
+                    v_flex()
+                        .relative()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .justify_end()
+                        .px(px(14.))
+                        .pb(px(12.))
+                        .child(
+                            div()
+                                .text_size(px(15.5))
+                                .line_height(px(20.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .line_clamp(2)
+                                .text_ellipsis()
+                                .child(album.title.clone()),
+                        )
+                        .child(lists::small(album.artist.clone(), p).text_color(p.on_surface.opacity(0.75))),
+                );
+            Some(card.into_any_element())
+        };
+        sideways("home-jumps", scroll, places.iter().filter_map(one).collect())
+    }
+
+    /// Nothing but covers, side by side over the whole width.
+    fn draw_covers(&self, places: &[usize], window: &Window, cx: &App) -> AnyElement {
+        const BETWEEN: Pixels = px(8.);
         let library = &self.hub.session.read(cx).library;
-        let tile = |&place: &usize| {
+        let wide = (window.viewport_size().width - SIDE * 2. - BETWEEN * (ACROSS - 1) as f32) / ACROSS as f32;
+        let one = |&place: &usize| {
             let album = library.albums.get(place)?;
             let page = Page::Album { artist: album.artist.clone(), title: album.title.clone() };
             let (open, menu) = (self.hub.clone(), self.hub.clone());
-            let tile = h_flex()
-                .id(("tile", place))
+            let one = div()
+                .id(("explore", place))
+                .flex_none()
+                .active(|one| one.opacity(0.75))
+                .on_click(move |_, window, cx| open.open(page.clone(), window, cx))
+                .map(|one| parts::long_press(one, move |window, cx| lists::album_menu(&menu, place, window, cx)))
+                .child(parts::cover(album.cover.as_ref(), &album.title, wide, px(16.)));
+            Some(one)
+        };
+        let rows = places.chunks(ACROSS).map(|row| div().flex().w_full().gap(BETWEEN).children(row.iter().filter_map(one)));
+        v_flex().w_full().px(SIDE).gap(BETWEEN).children(rows).into_any_element()
+    }
+
+    /// Buttons that each play a hand of songs dealt from the library.
+    fn draw_mixes(&self, p: Palette) -> Div {
+        const MIXES: [(&str, Lucide, Mix); 3] = [
+            ("Song mix", Lucide::Shuffle, Mix::Songs),
+            ("Album mix", Lucide::Disc3, Mix::Albums),
+            ("Decade mix", Lucide::CalendarDays, Mix::Decade),
+        ];
+        h_flex().w_full().px(SIDE).pt(px(20.)).gap(px(10.)).children(MIXES.map(|(name, icon, mix)| {
+            let session = self.hub.session.clone();
+            v_flex()
+                .id(name)
                 .flex_1()
                 .min_w_0()
-                .h(HIGH)
-                .pr(px(10.))
-                .gap(px(10.))
-                .rounded(px(14.))
-                .bg(p.surface_container_low)
-                .active(move |tile| tile.bg(p.surface_container_high))
-                .on_click(move |_, window, cx| open.open(page.clone(), window, cx))
-                .map(|tile| parts::long_press(tile, move |window, cx| lists::album_menu(&menu, place, window, cx)))
-                .child(parts::cover(album.cover.as_ref(), &album.title, HIGH, px(14.)))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_size(px(13.))
-                        .line_height(px(17.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .line_clamp(2)
-                        .text_ellipsis()
-                        .child(album.title.clone()),
-                );
-            Some(tile)
-        };
-        let rows = places.chunks(2).map(|pair| div().flex().w_full().gap(px(8.)).children(pair.iter().filter_map(tile)));
-        v_flex().w_full().px(SIDE).gap(px(8.)).children(rows).into_any_element()
+                .h(px(80.))
+                .items_center()
+                .justify_center()
+                .gap(px(7.))
+                .rounded(px(20.))
+                .bg(p.primary_container)
+                .text_color(p.on_primary_container)
+                .text_size(px(13.5))
+                .font_weight(FontWeight::MEDIUM)
+                .active(|button| button.opacity(0.75))
+                .on_click(move |_, _, cx| session.update(cx, |session, cx| session.play_mix(mix, cx)))
+                .child(parts::icon(icon, 25., p.on_primary_container))
+                .child(name)
+        }))
     }
 
     fn draw_artists(&self, places: &[usize], scroll: &ScrollHandle, cx: &App) -> AnyElement {
@@ -347,7 +459,7 @@ impl Home {
         let session = self.hub.session.read(cx);
         let library = &session.library;
         let mut tiles = Vec::new();
-        let mut add = |name: String, songs: usize, page: Page, picture: AnyElement| {
+        let mut add = |name: String, songs: usize, held: Vec<usize>, page: Page, picture: AnyElement| {
             let open = self.hub.clone();
             tiles.push(
                 v_flex()
@@ -356,7 +468,9 @@ impl Home {
                     .w(TILE)
                     .active(|tile| tile.opacity(0.75))
                     .on_click(move |_, window, cx| open.open(page.clone(), window, cx))
-                    .child(picture)
+                    .child(div().relative().flex_none().size(TILE).child(picture).when(!held.is_empty(), |all| {
+                        all.child(lists::play_over(None, held, &self.hub, p))
+                    }))
                     .child(named(name))
                     .child(lists::small(plural(songs, "song"), p))
                     .into_any_element(),
@@ -365,17 +479,19 @@ impl Home {
         let picture = |held: &[usize]| lists::collage(library, &lists::faces(library, held), TILE, px(16.), p);
         let liked = session.liked();
         if !liked.is_empty() {
-            add("Liked songs".into(), liked.len(), Page::Liked, lists::sign(Lucide::Heart, TILE, px(16.), p.primary, p.on_primary));
+            add("Liked songs".into(), liked.len(), liked.clone(), Page::Liked, lists::sign(Lucide::Heart, TILE, px(16.), p.primary, p.on_primary));
         }
         for list in &session.collections.playlists {
             let held = session.held(&list.tracks);
-            add(list.name.clone(), held.len(), Page::Playlist(list.id.clone()), picture(&held));
+            let face = picture(&held);
+            add(list.name.clone(), held.len(), held, Page::Playlist(list.id.clone()), face);
         }
         for source in session.sources_on() {
             for list in session.playlists.get(&source.id).into_iter().flat_map(|kept| &kept.lists) {
                 let held = session.server_playlist(&source.id, &list.id).unwrap_or_default();
                 let page = Page::ServerPlaylist { source: source.id.clone(), id: list.id.clone() };
-                add(list.name.clone(), list.songs, page, picture(&held[..held.len().min(1)]));
+                let face = picture(&held[..held.len().min(1)]);
+                add(list.name.clone(), list.songs, held, page, face);
             }
         }
         (!tiles.is_empty()).then(|| sideways("home-playlists", scroll, tiles))
@@ -397,19 +513,35 @@ impl Home {
             parts::icon_button(id, name, p.on_surface_variant, p)
                 .on_click(move |_, window, cx| hub.open(page.clone(), window, cx))
         };
+        let sources = icon("sources", Lucide::Server, Page::Sources);
+        let settings = icon("settings", Lucide::Settings, Page::Settings);
+        let shown = counts.is_some();
+        let own = &session.own;
+        let sign = own.home_sign && shown;
+        let lines = counts.into_iter().chain(news).map(|line| {
+            parts::quiet(line, p).px(SIDE).line_height(relative(1.4)).when(sign, |line| line.w_full().text_center())
+        });
         v_flex()
             .w_full()
             .pt(px(6.))
-            .child(
-                h_flex()
-                    .w_full()
-                    .pl(SIDE)
-                    .pr(px(16.))
-                    .child(parts::headline("Home", 30.).flex_1())
-                    .child(icon("sources", Lucide::Server, Page::Sources))
-                    .child(icon("settings", Lucide::Settings, Page::Settings)),
-            )
-            .children(counts.into_iter().chain(news).map(|line| parts::quiet(line, p).px(SIDE).line_height(relative(1.4))))
+            .map(|head| match sign {
+                // The app's sign in the middle, and an icon on each side.
+                true => head.child(
+                    h_flex()
+                        .w_full()
+                        .px(px(12.))
+                        .items_start()
+                        .justify_between()
+                        .child(sources)
+                        .child(svg().path("icons/symphh.svg").mt(px(12.)).mb(px(8.)).size(px(100.)).text_color(p.primary))
+                        .child(settings),
+                ),
+                false => head.child(
+                    h_flex().w_full().pl(SIDE).pr(px(16.)).child(parts::headline("Home", 30.).flex_1()).child(sources).child(settings),
+                ),
+            })
+            .children(lines)
+            .when(shown && own.home_mixes, |head| head.child(self.draw_mixes(p)))
     }
 
     /// Nothing was added yet: what sympHH can play, to begin with either.

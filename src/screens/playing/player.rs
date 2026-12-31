@@ -10,11 +10,11 @@ use gpui_kit::*;
 use symphh_engine::config::SourceKind;
 
 use super::NowPlaying;
-use super::controls::{SIDE, lit};
+use super::controls::{Buttons, SIDE, lit};
 use crate::look::material::{DISPLAY_FONT, Palette};
 use crate::look::parts;
 use crate::look::touch::pulled;
-use crate::screens::Page;
+use crate::screens::{Page, Sheet};
 use crate::session::Twice;
 
 /// The size of the song's name, and of one row of it.
@@ -22,7 +22,7 @@ const NAME: f32 = 25.;
 const NAME_ROW: f32 = 29.;
 /// Everything on the page but the cover and the song's name, with the least
 /// room there may be between the buttons and the switcher.
-const REST: f32 = 246.;
+const REST: f32 = 260.;
 
 /// How soon the second of two taps has to come.
 const TWICE: Duration = Duration::from_millis(350);
@@ -130,6 +130,37 @@ impl NowPlaying {
                 .child(parts::icon(if liked { Lucide::Heart } else { Lucide::HeartOff }, 84. + 12. * shown, white()))
         });
 
+        let jump_over = self.jumped.map(|(since, by)| (since.elapsed().as_secs_f32() / LIKED.as_secs_f32(), by));
+        let jump_over = jump_over.filter(|(part, _)| *part < 1.).map(|(part, by)| {
+            let shown = ((1. - part) * 3.).min(1.);
+            let label = if by < 0 { format!("−{} s", -by) } else { format!("+{by} s") };
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .w(relative(0.5))
+                .map(|half| if by < 0 { half.left_0() } else { half.right_0() })
+                .flex()
+                .items_center()
+                .justify_center()
+                .opacity(shown)
+                .child(
+                    div()
+                        .px(px(18.))
+                        .py(px(9.))
+                        .rounded_full()
+                        .bg(black().opacity(0.6))
+                        .text_color(white())
+                        .text_size(px(19.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(label),
+                )
+        });
+        let quality = session.quality().filter(|_| session.own.player_quality);
+        let quality = quality.map(|quality| parts::quiet(quality, p).min_w_0().truncate().text_size(px(12.)));
+        let path = self.hub.clone();
+        let middle = room.width / 2.;
+
         // On a light page the same shade looks like dirt.
         let dark = if p.surface.l > 0.5 { 0.24 } else { 0.4 };
         let shade = BoxShadow::new(px(0.), px(14.), black().opacity(dark)).blur_radius(px(34.));
@@ -143,7 +174,18 @@ impl NowPlaying {
                     .px(px(6.))
                     .justify_between()
                     .child(self.draw_close(p))
-                    .child(parts::quiet(session.quality().filter(|_| session.own.player_quality).unwrap_or_default(), p).min_w_0().truncate().text_size(px(12.)))
+                    .child(
+                        // What it is leads to what becomes of it.
+                        h_flex()
+                            .id("quality")
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .justify_center()
+                            .active(|line| line.opacity(0.6))
+                            .children(quality)
+                            .on_click(move |_, window, cx| path.sheet(Sheet::Path, window, cx)),
+                    )
                     .child(self.draw_menu(p)),
             )
             .child(
@@ -156,9 +198,12 @@ impl NowPlaying {
                         .size(side)
                         .rounded(px(28.))
                         .shadow(vec![shade])
-                        .on_click(cx.listener(|this, _, _, cx| this.cover_tapped(cx)))
+                        .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                            this.cover_tapped(event.position().x > middle, cx)
+                        }))
                         .child(parts::cover(track.cover.as_ref(), &track.album, side, px(28.)))
                         .children(heart_over)
+                        .children(jump_over)
                         .children(pushes),
                 ),
             )
@@ -191,22 +236,25 @@ impl NowPlaying {
                     .child(album)
                     .child(self.draw_seek(p, cx).mt(px(6.)))
                     .child(self.draw_times(p, cx))
-                    .child(self.draw_buttons(false, p, cx).mt(px(10.) + spare * 0.14)),
+                    .child(self.draw_buttons(Buttons::in_player(room), p, cx).mt(px(10.) + spare * 0.14)),
             )
     }
 }
 
 impl NowPlaying {
-    /// One tap on the cover does nothing. Two do what the settings say.
-    fn cover_tapped(&mut self, cx: &mut Context<Self>) {
+    /// One tap on the cover does nothing. Two do what the settings say. Where
+    /// they jump, each further one jumps again.
+    fn cover_tapped(&mut self, right: bool, cx: &mut Context<Self>) {
+        let own = &self.hub.session.read(cx).own;
+        let (does, by) = (own.cover_twice, own.jump_secs as i32 * if right { 1 } else { -1 });
         let twice = self.tapped.is_some_and(|before| before.elapsed() < TWICE);
-        self.tapped = (!twice).then(Instant::now);
+        self.tapped = (!twice || does == Twice::Jump).then(Instant::now);
         if !twice {
             return;
         }
-        let does = self.hub.session.read(cx).own.cover_twice;
         self.hub.session.update(cx, |session, cx| match does {
             Twice::Nothing => {}
+            Twice::Jump => session.jump(by as f32, cx),
             Twice::Pause => session.toggle(cx),
             Twice::Like => {
                 if let Some(key) = session.current().map(|track| track.key()) {
@@ -216,6 +264,10 @@ impl NowPlaying {
         });
         if does == Twice::Like {
             self.liked = Some(Instant::now());
+        }
+        if does == Twice::Jump {
+            let before = self.jumped.filter(|(since, was)| since.elapsed() < LIKED && was.signum() == by.signum());
+            self.jumped = Some((Instant::now(), before.map_or(0, |(_, was)| was) + by));
         }
         cx.notify();
     }

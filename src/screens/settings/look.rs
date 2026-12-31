@@ -163,8 +163,22 @@ fn draw_palettes(rows: &Rows, chosen: u32, p: Palette) -> Div {
 
 /// Home's sections, each with a switch and the way up and down.
 pub fn home_cards(rows: &Rows, session: &Session, p: Palette) -> Vec<Card> {
+    let own = &session.own;
+    let top = Card::named("At the top")
+        .line(
+            "sympHH's sign icon logo",
+            rows.switch("home-sign", "sympHH's sign", None, own.home_sign, p, |session, on, cx| {
+                session.change_own(|own| own.home_sign = on, cx)
+            }),
+        )
+        .line(
+            "Mix buttons songs albums decade random",
+            rows.switch("home-mixes", "Mixes", Some("Buttons that play songs, albums or a decade by chance"), own.home_mixes, p, |session, on, cx| {
+                session.change_own(|own| own.home_mixes = on, cx)
+            }),
+        );
     let sections = home::arranged(&session.settings.home);
-    let mut card = Card::new();
+    let mut card = Card::named("Sections");
     for (n, &(section, on)) in sections.iter().enumerate() {
         let what = match section {
             // The desktop's has more in it.
@@ -204,5 +218,5 @@ pub fn home_cards(rows: &Rows, session: &Session, p: Palette) -> Vec<Card> {
             .child(div().pl(px(8.)).child(parts::toggle(on, p)));
         card = card.line("What Home shows sections", row);
     }
-    vec![card]
+    vec![top, card]
 }

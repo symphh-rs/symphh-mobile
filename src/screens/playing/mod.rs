@@ -77,6 +77,8 @@ pub struct NowPlaying {
     /// When the cover was tapped last, and when two taps liked the song.
     tapped: Option<Instant>,
     liked: Option<Instant>,
+    /// When taps on the cover jumped within the song, and how far together.
+    jumped: Option<(Instant, i32)>,
     lyrics: LyricsPane,
     queue: QueuePane,
     visual: VisualPane,
@@ -115,6 +117,7 @@ impl NowPlaying {
             skip: Skip::new(),
             tapped: None,
             liked: None,
+            jumped: None,
             lyrics: LyricsPane::new(),
             queue: QueuePane::new(),
             visual: VisualPane::new(),
@@ -274,6 +277,7 @@ impl Render for NowPlaying {
         let seconds = self.tide.step(playing, energy, waves, flows, colours, dark || visual);
         let mut moving = playing || self.tide.restless();
         moving |= self.skip.step() || self.liked.is_some_and(|since| since.elapsed() < player::LIKED);
+        moving |= self.jumped.is_some_and(|(since, _)| since.elapsed() < player::LIKED);
         if visual {
             moving |= self.visual.step(session, &self.hub.over, seconds);
             self.visual.tidy(window, cx);
@@ -286,7 +290,11 @@ impl Render for NowPlaying {
         let screen = window.viewport_size();
         let insets = parts::insets(window);
         let foot = FOOT + parts::above_line(insets.bottom, false);
-        let room = size(screen.width, screen.height - insets.top - foot);
+        let mut room = size(screen.width, screen.height - insets.top - foot);
+        if self.hub.over.timing.get() {
+            // The lines keep to what the sheet leaves of the page.
+            room.height = room.height.min(screen.height - insets.top - self.hub.over.height.get()).max(px(120.));
+        }
         let p = if visual { self.colours_on_backdrop(theme, dark, cx) } else { theme };
         let body = match self.shows {
             Shows::Player => self.draw_player(room, p, window, cx).into_any_element(),

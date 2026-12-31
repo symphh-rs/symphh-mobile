@@ -235,7 +235,7 @@ impl LibraryTab {
 }
 
 /// How many albums stand beside each other.
-fn across(albums: AlbumsAs) -> usize {
+pub(super) fn across(albums: AlbumsAs) -> usize {
     match albums {
         AlbumsAs::Two => 2,
         AlbumsAs::Three => 3,
@@ -244,7 +244,7 @@ fn across(albums: AlbumsAs) -> usize {
 }
 
 /// Albums side by side: a row of the grid.
-fn draw_albums(hub: &Hub, places: &[usize], row: usize, across: usize, page: Pixels, cx: &App) -> Div {
+pub(super) fn draw_albums(hub: &Hub, places: &[usize], row: usize, across: usize, page: Pixels, cx: &App) -> Div {
     let library = &hub.session.read(cx).library;
     let width = (page - SIDE * 2. - GAP * (across - 1) as f32) / across as f32;
     let some = (row * across..places.len().min((row + 1) * across)).filter_map(|n| {

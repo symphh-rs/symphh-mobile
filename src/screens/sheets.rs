@@ -165,8 +165,17 @@ impl SheetView {
             action("artist", Lucide::MicVocal, "Go to artist", p)
                 .on_click(cx.listener(move |this, _, window, cx| this.open(page.clone(), window, cx)))
         }));
-        // Of the song that is on: when the music is to stop.
+        // Of the song that is on: how it plays, and when the music is to stop.
         if session.is_current(track) {
+            let row = |id: &'static str, icon: Lucide, label: &'static str, sheet: Sheet| {
+                action(id, icon, label, p).on_click(cx.listener(move |this, _, window, cx| {
+                    if !std::mem::replace(&mut this.done, true) {
+                        this.hub.sheet(sheet.clone(), window, cx);
+                    }
+                }))
+            };
+            rows.push(row("tune", Lucide::SlidersHorizontal, "Sound and playback", Sheet::Tune));
+            rows.push(row("path", Lucide::AudioWaveform, "Sound path", Sheet::Path));
             rows.push(action("sleep", Lucide::Moon, "Sleep timer", p).on_click(cx.listener(|this, _, window, cx| {
                 if !std::mem::replace(&mut this.done, true) {
                     settings::away::pick_sleep(&this.hub, window, cx);
@@ -530,8 +539,8 @@ impl Render for SheetView {
             Sheet::Songs { title, under, songs } => self.draw_songs(title, under, &songs, p, cx),
             Sheet::Source(id) => self.draw_source(&id, p, cx),
             Sheet::Dictionary => self.draw_dictionary(p, cx),
-            // Has a view of its own.
-            Sheet::Visual => v_flex(),
+            // These have views of their own.
+            Sheet::Visual | Sheet::Timing | Sheet::Path | Sheet::Tune => v_flex(),
             Sheet::Name { title, button, .. } => {
                 let field = self.name.as_ref().map(|(name, _)| self.draw_name(name, button, p, window, cx));
                 v_flex().child(parts::headline(title, 23.).px(SIDE).pb(px(8.))).children(field)

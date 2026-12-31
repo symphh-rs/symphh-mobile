@@ -15,9 +15,10 @@ use symphh_engine::words::plural;
 use super::{Hub, Page, Sheet};
 use crate::look::material::{Material as _, Palette, art};
 use crate::look::parts::{self, Lead, SIDE};
+use crate::session::Session;
 
 /// How wide an album is in a row of them.
-pub const TILE: Pixels = px(132.);
+pub const TILE: Pixels = px(146.);
 /// The room between two albums, in a row and in a grid.
 pub const GAP: Pixels = px(12.);
 /// The height of a song's row with its number in place of a cover.
@@ -194,7 +195,14 @@ pub fn album_tile(
         .active(|style| style.opacity(0.75))
         .on_click(move |_, window, cx| open.open(page.clone(), window, cx))
         .map(|tile| parts::long_press(tile, move |window, cx| album_menu(&menu, place, window, cx)))
-        .child(parts::cover(album.cover.as_ref(), &album.title, width, px(16.)))
+        .child(
+            div()
+                .relative()
+                .flex_none()
+                .size(width)
+                .child(parts::cover(album.cover.as_ref(), &album.title, width, px(16.)))
+                .child(play_over(is_on(hub.session.read(cx), album), album.tracks.clone(), hub, p)),
+        )
         .child(
             div()
                 .mt(px(7.))
@@ -205,6 +213,50 @@ pub fn album_tile(
                 .child(album.title.clone()),
         )
         .child(small(under, p))
+}
+
+/// Whether the playing song is of this album, and whether it sounds.
+pub fn is_on(session: &Session, album: &Album) -> Option<bool> {
+    let song = session.current()?;
+    let is_it = |&place: &usize| session.library.tracks.get(place).is_some_and(|track| session.is_current(track));
+    (song.album == album.title && album.tracks.iter().any(is_it)).then(|| session.is_going())
+}
+
+/// The button in the corner of a cover that plays what the cover is of. Where
+/// that is on already, it stops it and has it go on.
+pub fn play_over(on: Option<bool>, songs: Vec<usize>, hub: &Hub, p: Palette) -> Stateful<Div> {
+    let hub = hub.clone();
+    let icon = if on == Some(true) { Lucide::Pause } else { Lucide::Play };
+    // On a light page the theme's colour is dark, as the button is.
+    let colour = if p.surface.l > 0.5 { white() } else { p.primary };
+    // A finger gets a little more than what is seen.
+    div()
+        .id("play-over")
+        .absolute()
+        .left_0()
+        .bottom_0()
+        .size(px(50.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .active(|button| button.opacity(0.6))
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            hub.session.update(cx, |session, cx| match on {
+                Some(_) => session.toggle(cx),
+                None => session.play(songs.clone(), 0, cx),
+            });
+        })
+        .child(
+            div()
+                .size(px(36.))
+                .rounded_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(black().opacity(0.62))
+                .child(parts::icon(icon, 18., colour)),
+        )
 }
 
 /// How high an album is with its two lines.
@@ -447,10 +499,10 @@ mod tests {
 
     #[test]
     fn a_row_draws_only_what_is_in_sight() {
-        // Tiles begin at 18 and every 144 after that.
+        // Tiles begin at 18 and every 158 after that.
         assert_eq!(in_sight(0., 414., 500), 0..4);
         assert_eq!(in_sight(0., 414., 2), 0..2);
-        let middle = in_sight(18. + 144. * 10., 414., 500);
+        let middle = in_sight(18. + 158. * 10., 414., 500);
         assert!(middle.contains(&9) && middle.contains(&13) && middle.len() <= 6, "{middle:?}");
         // Pulled past either end.
         assert_eq!(in_sight(-60., 414., 500).start, 0);

@@ -33,7 +33,7 @@ use objc2_media_player::{
 };
 use objc2_ui_kit::{UIApplication, UIImage};
 
-use super::{Event, NowPlaying};
+use super::{Event, Manners, NowPlaying};
 
 pub fn start(events: UnboundedSender<Event>) {
     take_buttons(&events);
@@ -201,6 +201,13 @@ pub fn open_text() -> oneshot::Receiver<Option<String>> {
 
 /// GPUI takes the scale from the screen here.
 pub fn set_scale(_: f32) {}
+
+/// The system settles that here, see `HAS_MORE`.
+pub fn set_manners(_: Manners) {}
+
+pub fn volume() -> Option<String> {
+    None
+}
 
 pub fn keep_awake(on: bool) {
     match MainThreadMarker::new() {

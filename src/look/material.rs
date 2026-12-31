@@ -33,6 +33,8 @@ pub const TEXT_FONT: &str = "Rubik";
 pub struct Palette {
     pub primary: Hsla,
     pub on_primary: Hsla,
+    pub primary_container: Hsla,
+    pub on_primary_container: Hsla,
     pub secondary_container: Hsla,
     pub on_secondary_container: Hsla,
     pub surface: Hsla,
@@ -53,6 +55,8 @@ impl Palette {
         Self {
             primary: c(s.primary),
             on_primary: c(s.on_primary),
+            primary_container: c(s.primary_container),
+            on_primary_container: c(s.on_primary_container),
             secondary_container: c(s.secondary_container),
             on_secondary_container: c(s.on_secondary_container),
             surface: c(s.surface),
@@ -316,6 +320,8 @@ fn mix(from: &Scheme, to: &Scheme, t: f32) -> Scheme {
     let mut out = *to;
     out.primary = blend(from.primary, to.primary);
     out.on_primary = blend(from.on_primary, to.on_primary);
+    out.primary_container = blend(from.primary_container, to.primary_container);
+    out.on_primary_container = blend(from.on_primary_container, to.on_primary_container);
     out.secondary_container = blend(from.secondary_container, to.secondary_container);
     out.on_secondary_container = blend(from.on_secondary_container, to.on_secondary_container);
     out.surface = blend(from.surface, to.surface);

@@ -7,12 +7,15 @@
 mod about;
 pub mod away;
 mod backup;
-mod equaliser;
+pub mod equaliser;
+pub mod fades;
 mod library;
 mod look;
 mod lyrics;
+mod playback;
 mod player;
-mod sound;
+mod resampling;
+pub mod sound;
 mod storage;
 
 use std::rc::Rc;
@@ -35,8 +38,11 @@ use crate::session::Session;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Group {
     Sound,
-    /// Led to from Sound.
+    /// Led to from Sound, with the two after it.
     Equaliser,
+    Fades,
+    Resampling,
+    Playback,
     Player,
     Look,
     /// Led to from Look.
@@ -56,6 +62,7 @@ impl Group {
     const FIRST: [&'static [Group]; 2] = [
         &[
             Group::Sound,
+            Group::Playback,
             Group::Player,
             Group::Look,
             Group::Visualiser,
@@ -67,9 +74,12 @@ impl Group {
         &[Group::Backup, Group::About],
     ];
     /// All, in the order the search goes through them.
-    const ALL: [Group; 12] = [
+    const ALL: [Group; 15] = [
         Group::Sound,
         Group::Equaliser,
+        Group::Fades,
+        Group::Resampling,
+        Group::Playback,
         Group::Player,
         Group::Look,
         Group::Home,
@@ -91,6 +101,9 @@ impl Group {
         match self {
             Group::Sound => "Sound",
             Group::Equaliser => "Equaliser",
+            Group::Fades => "Crossfade and fades",
+            Group::Resampling => "Resampling and surround",
+            Group::Playback => "Playback",
             Group::Player => "Player",
             Group::Look => "Look",
             Group::Home => "What Home shows",
@@ -107,12 +120,13 @@ impl Group {
     /// What is in it, for the first page.
     fn about(self) -> &'static str {
         match self {
-            Group::Sound => "Equaliser, crossfade, volume levelling, speed",
+            Group::Sound => "Equaliser, crossfade, volume, speed, sound path",
+            Group::Playback => "Buttons, end of the queue, calls and other apps",
             Group::Player => "Small player, gestures, buttons, seek bar",
             Group::Look => "Theme, colours, lists, tabs, Home",
-            Group::Equaliser | Group::Home => "",
+            Group::Equaliser | Group::Fades | Group::Resampling | Group::Home => "",
             Group::Visualiser => "14 styles, colours, words",
-            Group::Lyrics => "Size, furigana, reading, dictionary",
+            Group::Lyrics => "Size, timing, furigana, dictionary",
             Group::Library => "Sources, scrobbling, missing covers",
             Group::Storage => "Quality from servers, kept songs",
             Group::Away => "Plugging in, notification, sleep timer",
@@ -123,7 +137,8 @@ impl Group {
 
     fn icon(self) -> Lucide {
         match self {
-            Group::Sound | Group::Equaliser => Lucide::SlidersHorizontal,
+            Group::Sound | Group::Equaliser | Group::Fades | Group::Resampling => Lucide::SlidersHorizontal,
+            Group::Playback => Lucide::ListMusic,
             Group::Player => Lucide::CirclePlay,
             Group::Look | Group::Home => Lucide::Palette,
             Group::Visualiser => Lucide::AudioLines,
@@ -140,6 +155,9 @@ impl Group {
         match self {
             Group::Sound => sound::cards(rows, session, p),
             Group::Equaliser => equaliser::cards(rows, session, p),
+            Group::Fades => fades::cards(rows, session, p),
+            Group::Resampling => resampling::cards(rows, session, p),
+            Group::Playback => playback::cards(rows, session, p),
             Group::Player => player::cards(rows, session, p),
             Group::Look => look::cards(rows, session, p),
             Group::Home => look::home_cards(rows, session, p),
@@ -247,8 +265,14 @@ impl GroupPage {
 impl Render for GroupPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.m3();
-        let cards = self.group.cards(&self.rows, self.rows.hub.session.read(cx), p);
-        let cards = cards.into_iter().map(|card| card.draw(p).into_any_element()).collect();
+        let cards = match self.group {
+            // Drawn as a whole. The search has rows of it.
+            Group::About => vec![about::page(p).into_any_element()],
+            group => {
+                let cards = group.cards(&self.rows, self.rows.hub.session.read(cx), p).into_iter();
+                cards.map(|card| card.draw(p).into_any_element()).collect()
+            }
+        };
         v_flex()
             .size_full()
             .child(parts::page_bar(&self.rows.hub, Some(self.group.name().into()), None, cx))

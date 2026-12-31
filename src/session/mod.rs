@@ -18,7 +18,7 @@ mod shelf;
 mod words;
 
 pub use away::Sleep;
-pub use own::{AlbumsAs, Curve, MiniButtons, OpensOn, TapPlays, Tab, Twice};
+pub use own::{AlbumsAs, Curve, MiniButtons, Notices, OpensOn, TapPlays, Tab, Twice};
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -231,6 +231,8 @@ pub struct Session {
     pub translation: Translation,
     pub show_english: bool,
     pub lyric_timing: LyricsTiming,
+    /// Whether they were found online, and are not the song's own.
+    lyrics_online: Option<bool>,
     /// Goes up when the lines on the screen change: others, or taller ones.
     pub lyrics_rev: u64,
     language: Option<&'static str>,
@@ -265,8 +267,8 @@ impl Session {
             notice = Some(format!("Your likes and playlists could not be read: {err:#}"));
             Collections::default()
         });
-        let deck = Deck::start(settings.playback.effects.clone(), settings.playback.speed);
         let own = own::Own::load(&place);
+        let deck = Deck::start(settings.playback.effects.clone(), settings.playback.speed, own.volume as f32 / 100.);
         parts::set_rows(own.compact, own.row_covers);
         phone::set_scale(settings.interface_scale());
         let mut this = Self {
@@ -330,6 +332,7 @@ impl Session {
             translation: Translation::None,
             show_english: true,
             lyric_timing: LyricsTiming::default(),
+            lyrics_online: None,
             lyrics_rev: 0,
             language: None,
             dictionaries: HashMap::new(),
@@ -350,6 +353,10 @@ impl Session {
         }
         this.start_dictionaries(cx);
         this.watch_phone(cx);
+        phone::set_manners(this.own.manners());
+        if this.own.plays_on_start {
+            this.set_playing(true, cx);
+        }
 
         // Ten times a second: from one song to the next, and keeping track.
         cx.spawn(async move |this, cx| {
@@ -419,7 +426,11 @@ impl Session {
     }
 
     pub fn try_own(&mut self, change: impl FnOnce(&mut own::Own), cx: &mut Context<Self>) {
+        let before = self.own.manners();
         change(&mut self.own);
+        if self.own.manners() != before {
+            phone::set_manners(self.own.manners());
+        }
         parts::set_rows(self.own.compact, self.own.row_covers);
         // Its buttons and its picture are among them.
         self.publish();
@@ -533,7 +544,7 @@ impl Session {
             Event::InterruptionEnded { resume } => {
                 // Whether to go on by itself is the system's to say: not
                 // after another music app was started on purpose, say.
-                if std::mem::take(&mut self.interrupted) && resume {
+                if std::mem::take(&mut self.interrupted) && resume && self.own.call_resumes {
                     self.set_playing(true, cx);
                 }
             }
@@ -556,6 +567,7 @@ impl Session {
                 }
             }
             Event::Shuffle => self.toggle_shuffle(cx),
+            Event::Silent(silent) => self.silence(silent, cx),
         }
     }
 

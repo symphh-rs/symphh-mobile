@@ -2,7 +2,7 @@
 
 use futures::channel::{mpsc::UnboundedSender, oneshot};
 
-use super::{Event, NowPlaying};
+use super::{Event, Manners, NowPlaying};
 
 /// No events come, and the receiver finds its channel closed.
 pub fn start(_: UnboundedSender<Event>) {}
@@ -11,6 +11,12 @@ pub fn show(_: Option<NowPlaying>) {}
 
 pub fn prepare_sound() -> Result<(), String> {
     Ok(())
+}
+
+pub fn set_manners(_: Manners) {}
+
+pub fn volume() -> Option<String> {
+    None
 }
 
 pub fn keep_awake(_: bool) {}

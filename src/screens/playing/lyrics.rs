@@ -400,10 +400,12 @@ struct Looks {
     middle: bool,
     /// A tap goes to where the line is sung.
     tap: bool,
+    /// A tap says that the line is sung now.
+    timing: bool,
 }
 
 fn draw_line(hub: &Hub, held: &Rc<Cell<Option<Instant>>>, line: &Line, n: usize, looks: Looks, colour: Hsla) -> AnyElement {
-    let Looks { size, middle, tap } = looks;
+    let Looks { size, middle, tap, timing } = looks;
     let words = match &line.ruby {
         Some(parts) => ruby_line(parts, size).when(middle, |line| line.justify_center()),
         None => div().w_full().text_size(px(size)).line_height(px(size * 1.3)).child(line.text.clone()),
@@ -435,13 +437,13 @@ fn draw_line(hub: &Hub, held: &Rc<Cell<Option<Instant>>>, line: &Line, n: usize,
                 .italic()
                 .child(english)
         }))
-        .when_some(line.at.filter(|_| tap), |row, at| {
+        .when_some(line.at.filter(|_| tap || timing), |row, at| {
             row.on_click(move |_, _, cx| {
                 held.set(None);
-                hub.session.update(cx, |session, cx| {
+                hub.session.update(cx, |session, cx| match timing {
+                    true => session.sung_now(at, cx),
                     // A hair past where the line is sung, so that it is the one.
-                    let to = session.lyric_timing.in_song(at) + 0.05;
-                    session.seek(to, cx);
+                    false => session.seek(session.sung_at(at) + 0.05, cx),
                 });
             })
         })
@@ -466,7 +468,8 @@ impl NowPlaying {
             .size_full()
             .child(self.draw_lyrics_head(p, cx))
             .child(body)
-            .child(self.draw_small_controls(p, cx))
+            // Those are in the sheet while the lines are moved.
+            .when(!self.hub.over.timing.get(), |all| all.child(self.draw_small_controls(p, cx)))
     }
 
     fn draw_lyrics_head(&self, p: Palette, cx: &mut Context<Self>) -> Div {
@@ -487,12 +490,18 @@ impl NowPlaying {
                 |this, _, _, cx| this.hub.session.update(cx, |session, cx| session.toggle_translation(cx)),
             ))
         });
+        let time = session.lyrics_timed().then(|| {
+            let hub = self.hub.clone();
+            parts::icon_button("lyrics-timing", Lucide::Timer, lit(session.lyric_timing.is_set(), p), p)
+                .on_click(move |_, window, cx| hub.sheet(Sheet::Timing, window, cx))
+        });
         let cover = parts::cover(track.cover.as_ref(), &track.album, px(40.), px(9.));
         self.head()
             .child(self.draw_close(p))
             .child(cover)
             .child(parts::two_lines(track.title.clone(), under, p.on_surface, p).pl(px(6.)))
             .children(translate)
+            .children(time)
             .child(self.draw_menu(p))
     }
 
@@ -502,6 +511,7 @@ impl NowPlaying {
             size: size_of(session.settings.lyrics_size),
             middle: session.own.lyrics_middle,
             tap: session.own.lyrics_tap,
+            timing: self.hub.over.timing.get(),
         };
         let fades = session.settings.lyrics_fade;
         let lines = self.lyrics.lines.clone();

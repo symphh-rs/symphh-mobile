@@ -13,7 +13,7 @@ pub fn cards(rows: &Rows, session: &Session, p: Palette) -> Vec<Card> {
         ("Previous, play and next".into(), MiniButtons::All),
     ];
     let twice =
-        vec![("Nothing".into(), Twice::Nothing), ("Likes the song".into(), Twice::Like), ("Plays or pauses".into(), Twice::Pause)];
+        vec![("Nothing".into(), Twice::Nothing), ("Likes the song".into(), Twice::Like), ("Plays or pauses".into(), Twice::Pause), ("Jumps back or ahead".into(), Twice::Jump)];
     let opens = vec![
         ("The last page".into(), OpensOn::Last),
         ("Player".into(), OpensOn::Player),
@@ -48,7 +48,7 @@ pub fn cards(rows: &Rows, session: &Session, p: Palette) -> Vec<Card> {
                 }),
             )
             .line(
-                "Double tap the cover twice like pause",
+                "Double tap the cover twice like pause jump seek",
                 rows.pick("cover-twice", "Double tap the cover", twice, &own.cover_twice, p, |session, twice, cx| {
                     session.change_own(|own| own.cover_twice = twice, cx)
                 }),

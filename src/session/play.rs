@@ -1,11 +1,12 @@
 //! The queue, and the sound of it.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui_kit::Context;
-use symphh_engine::audio_info::{self, Converted};
+use symphh_engine::audio_info::{self, Converted, Facts, Line, Report};
 use symphh_engine::config::{self, Playback, Repeat, Settings, SourceKind, StreamingFormat};
 use symphh_engine::library::{Locator, Track, TrackKey};
 use symphh_engine::player::Audio;
@@ -18,6 +19,7 @@ use super::{Lyrics, Session, Sleep, TapPlays, Translation};
 use crate::deck::Deck;
 use crate::look::material;
 use crate::look::skip::To;
+use crate::mixes::{self, Mix};
 use crate::order;
 use crate::phone;
 
@@ -115,6 +117,47 @@ impl Session {
         self.deck.watch(on);
     }
 
+    /// Have what is done to the sound written down, for `sound_path`.
+    pub fn inspect_sound(&self, on: bool) {
+        self.deck.inspect(on);
+    }
+
+    /// What the playing song goes through from its file to the headphones.
+    /// Nothing before anything has played.
+    pub fn sound_path(&self) -> Option<Report> {
+        let (track, snapshot) = (self.current()?, self.deck.snapshot()?);
+        let playback = &self.settings.playback;
+        let mut report = audio_info::report(&Facts {
+            track,
+            playback,
+            levelled: playback.levelling_of(track),
+            volume: self.own.volume as f32 / 100.,
+            snapshot: &snapshot,
+            converted: self.arrived.get(&track.key()).and_then(|arrived| Converted::of(arrived, track.secs)),
+        });
+        let [file, _, _, volume, output] = &mut report.stages;
+        file.lines.insert(0, Line { name: "From", value: self.name_of(&track.source_id).to_string(), dim: false });
+        volume.lines.extend(phone::volume().map(|value| Line { name: "On the phone", value, dim: false }));
+        // The phone says what the sound goes to, which its sound layer does not.
+        if let Some(ears) = self.ears_known() {
+            let system = std::mem::replace(&mut output.value, ears);
+            output.hint = None;
+            output.lines.insert(0, Line { name: "Handed to", value: system, dim: false });
+        }
+        Some(report)
+    }
+
+    /// Set the app's own volume, in percent. `write_settings` keeps it.
+    pub fn set_volume(&mut self, percent: u32, cx: &mut Context<Self>) {
+        self.try_own(|own| own.volume = percent.min(100), cx);
+        self.deck.set_volume(self.own.volume as f32 / 100.);
+    }
+
+    /// How long pausing and going on fade, 0 where they do not.
+    fn pause_fade(&self) -> f32 {
+        if self.settings.playback.fade_on_pause { self.own.fade_secs } else { 0. }
+    }
+
     // ---- Putting songs on ----------------------------------------------
 
     fn of_library(&self, places: Vec<usize>) -> Vec<Track> {
@@ -168,6 +211,20 @@ impl Session {
         let dice = &mut self.dice;
         let mixed = order::mixed(places, |below| dice.below(below));
         self.play(mixed, 0, cx);
+    }
+
+    /// Play a hand of songs dealt from the library.
+    pub fn play_mix(&mut self, mix: Mix, cx: &mut Context<Self>) {
+        let dice = &mut self.dice;
+        let (places, said) = mixes::dealt(mix, &self.library, |below| dice.below(below));
+        if !places.is_empty() {
+            // They are in the order they are meant to be heard in.
+            self.shuffle = false;
+            self.play(places, 0, cx);
+        }
+        if let Some(said) = said {
+            self.say(said, cx);
+        }
     }
 
     /// Put songs in the queue: right after the playing one, or at the end.
@@ -295,7 +352,8 @@ impl Session {
             self.hold(!on, cx);
             return;
         }
-        let fade = self.settings.playback.fade_on_pause;
+        self.hearing.silenced = false;
+        let fade = self.pause_fade();
         if !on {
             self.elapsed = self.position();
             self.playing = false;
@@ -334,7 +392,7 @@ impl Session {
         }
         self.elapsed = self.position();
         self.playing = false;
-        self.deck.pause(false);
+        self.deck.pause(0.);
         self.tell_paused(true);
         self.publish();
         cx.notify();
@@ -359,8 +417,14 @@ impl Session {
         if self.queue.is_empty() {
             return;
         }
-        self.at = order::before(self.queue.len(), self.at, self.position() as u32);
+        let elapsed = if self.own.previous_restarts { self.position() as u32 } else { 0 };
+        self.at = order::before(self.queue.len(), self.at, elapsed);
         self.start_current(None, cx);
+    }
+
+    /// Go so many seconds on in the song, or back.
+    pub fn jump(&mut self, by: f32, cx: &mut Context<Self>) {
+        self.seek(self.position() + by, cx);
     }
 
     /// A finger pushed to the song before or after. Unlike with the button,
@@ -393,7 +457,8 @@ impl Session {
             self.resume_at = (to > 0.).then_some(to);
         } else {
             let at = Duration::from_secs_f32(to);
-            self.deck.seek(at);
+            let fade = if self.own.fade_seek { self.own.fade_secs } else { 0. };
+            self.deck.seek(at, fade);
             if let Some(listening) = &mut self.listening {
                 listening.moved_to(at);
             }
@@ -429,6 +494,7 @@ impl Session {
         self.language = None;
         self.translation = Translation::None;
         self.lyric_timing = Default::default();
+        self.lyrics_online = None;
         self.lyrics_rev += 1;
         self.update_scheme(cx);
         cx.notify();
@@ -695,6 +761,10 @@ impl Session {
             return;
         }
         self.next_up = self.follower(true);
+        if self.next_up.is_none() && self.own.goes_on && self.add_others() {
+            self.next_up = self.follower(true);
+            cx.notify();
+        }
         let Some(track) = self.next_up.and_then(|place| self.queue.get(place)).cloned() else { return };
         if matches!(track.locator, Locator::File(_)) {
             return;
@@ -743,6 +813,35 @@ impl Session {
             .ok();
         })
         .detach();
+    }
+
+    /// Put songs of the library behind the last of the queue, by chance, and
+    /// ones that are not in it if there are any. False where there are none.
+    fn add_others(&mut self) -> bool {
+        const MANY: usize = 25;
+        let queued: HashSet<TrackKey> = self.queue.iter().map(Track::key).collect();
+        let shown = self.library.tracks.iter().take(self.library.shown_tracks);
+        let (known, new): (Vec<&Track>, Vec<&Track>) = shown.partition(|track| queued.contains(&track.key()));
+        let from = if new.is_empty() { known } else { new };
+        let dice = &mut self.dice;
+        let mut added: Vec<Track> = order::mixed(from, |below| dice.below(below)).into_iter().take(MANY).cloned().collect();
+        if added.is_empty() {
+            return false;
+        }
+        self.queue.append(&mut added);
+        self.queue_rev += 1;
+        true
+    }
+
+    /// Whether the song at `next` follows the playing one on their album, and
+    /// is to be joined to it whatever the crossfade is.
+    fn is_joined(&self, next: usize) -> bool {
+        let (Some(song), Some(next)) = (self.current(), self.queue.get(next)) else { return false };
+        self.own.albums_whole
+            && song.source_id == next.source_id
+            && song.album == next.album
+            && song.album_artist == next.album_artist
+            && order::follows_on((song.disc, song.number), (next.disc, next.number))
     }
 
     /// The next song could not be fetched, which may be over in a moment: a
@@ -796,7 +895,7 @@ impl Session {
             self.elapsed = said.position().as_secs_f32().max(self.elapsed);
             self.playing = false;
             // Or it would sound again by itself once there is one.
-            self.deck.pause(false);
+            self.deck.pause(0.);
             if !said.open {
                 self.on_deck = false;
                 self.resume_at = Some(self.elapsed);
@@ -852,13 +951,14 @@ impl Session {
         let Some(next) = self.next_up.filter(|_| secs > 0. && self.sleep != Sleep::AfterSong) else { return };
         let playback = &self.settings.playback;
         let left = (secs - self.elapsed) / playback.speed.max(0.25);
-        let crossfade = playback.crossfade;
+        let joined = self.is_joined(next);
+        let crossfade = if joined { 0. } else { playback.crossfade };
         if crossfade > 0. {
             // Not on songs too short to carry two fades.
             if left <= crossfade && secs > crossfade * 2.5 && self.is_ready(next) {
                 self.blend_to(next, crossfade, cx);
             }
-        } else if playback.gapless && self.lined_up.is_none() && left <= 4. && self.is_ready(next) {
+        } else if (playback.gapless || joined) && self.lined_up.is_none() && left <= 4. && self.is_ready(next) {
             let gain = self.queue.get(next).map_or(0., |track| self.gain_of(track));
             // Opening it notes its file as the playing one, which it is not yet.
             let playing = (self.playing_file.clone(), self.playing_bytes);
@@ -882,7 +982,7 @@ impl Session {
     fn replace_deck(&mut self, cx: &mut Context<Self>) {
         log::error!("the sound is stuck; it is started anew");
         let playback = &self.settings.playback;
-        self.deck = Deck::start(playback.effects.clone(), playback.speed);
+        self.deck = Deck::start(playback.effects.clone(), playback.speed, self.own.volume as f32 / 100.);
         self.on_deck = false;
         self.lined_up = None;
         self.playing = false;

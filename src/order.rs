@@ -41,6 +41,15 @@ pub fn before(len: usize, at: usize, elapsed: u32) -> usize {
     }
 }
 
+/// Whether `next` comes right after `song` on the album both are on, as disc
+/// and number.
+pub fn follows_on(song: (u32, u32), next: (u32, u32)) -> bool {
+    match song.0 == next.0 {
+        true => next.1 == song.1 + 1,
+        false => next.0 == song.0 + 1 && next.1 <= 1,
+    }
+}
+
 /// `items` in a random order. `random` gives a number below the one it gets.
 pub fn mixed<T>(mut items: Vec<T>, mut random: impl FnMut(usize) -> usize) -> Vec<T> {
     // From the end, swap each with one of those not placed yet, or itself.
@@ -157,6 +166,16 @@ mod tests {
         assert_eq!(before(5, 2, 10), 2);
         assert_eq!(before(5, 2, 3), 1);
         assert_eq!(before(5, 0, 0), 4);
+    }
+
+    #[test]
+    fn songs_that_follow_each_other_on_an_album_are_known() {
+        assert!(follows_on((1, 3), (1, 4)));
+        assert!(follows_on((1, 12), (2, 1)), "over to the next disc");
+        assert!(!follows_on((1, 3), (1, 5)));
+        assert!(!follows_on((1, 3), (1, 3)), "a song again is not joined to itself");
+        assert!(!follows_on((1, 0), (1, 0)), "nor are songs without numbers");
+        assert!(!follows_on((1, 12), (2, 2)));
     }
 
     #[test]

@@ -57,6 +57,8 @@ pub(super) struct Hearing {
     pub stopped: bool,
     /// They were, and the music is to go on without them.
     moves: Option<Instant>,
+    /// The music stopped because the phone's volume was put at nothing.
+    pub silenced: bool,
 }
 
 /// Whether headphones that came start the music. `stopped`: it stopped when
@@ -79,6 +81,28 @@ impl Session {
             (None, Some(Ears::Cable)) => "Wired headphones".into(),
             (None, Some(Ears::Bluetooth)) => "Bluetooth headphones".into(),
             (None, _) => "The phone's speaker".into(),
+        }
+    }
+
+    /// The same, once the phone has said what it is.
+    pub(super) fn ears_known(&self) -> Option<String> {
+        self.hearing.ears.map(|_| self.ears())
+    }
+
+    pub(super) fn by_bluetooth(&self) -> bool {
+        self.hearing.ears == Some(Ears::Bluetooth)
+    }
+
+    /// The phone's volume was put at nothing, or up from there.
+    pub(super) fn silence(&mut self, silent: bool, cx: &mut Context<Self>) {
+        if !self.own.silence_pauses {
+            return;
+        }
+        if silent && self.is_going() {
+            self.set_playing(false, cx);
+            self.hearing.silenced = true;
+        } else if !silent && self.hearing.silenced {
+            self.set_playing(true, cx);
         }
     }
 

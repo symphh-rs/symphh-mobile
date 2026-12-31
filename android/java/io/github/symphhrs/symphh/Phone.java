@@ -2,8 +2,10 @@ package io.github.symphhrs.symphh;
 
 import android.Manifest;
 import android.content.ActivityNotFoundException;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.media.AudioAttributes;
 import android.media.AudioDeviceCallback;
@@ -62,6 +64,8 @@ public final class Phone {
     static final int METERED = 13;
     /** The file asked for was written, or has been read: 1. Or it was not: 0. */
     static final int FILE_DONE = 14;
+    /** Whether the phone's volume was put at nothing: 1, or 0 when it goes up from there. */
+    static final int SILENT = 15;
 
     /** What {@link Song#buttons} is made of. */
     static final int CAN_LIKE = 1;
@@ -98,8 +102,7 @@ public final class Phone {
     static void leave(SymphhActivity activity) {
         if (screen == activity) screen = null;
         PlaybackService.end(activity);
-        AudioManager audio = app.getSystemService(AudioManager.class);
-        audio.abandonAudioFocusRequest(FOCUS);
+        release();
     }
 
     public static void keepAwake(boolean on) {
@@ -150,19 +153,22 @@ public final class Phone {
 
     // ---- The sound -------------------------------------------------------
 
-    /**
-     * Whose turn it is to be heard. Android turns music down by itself under a short sound, such
-     * as a message arriving, so that is not told. After a loss for good nothing comes back.
-     */
-    private static final AudioFocusRequest FOCUS =
-            new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                    .setAudioAttributes(new AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_MEDIA)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                            .build())
-                    .setOnAudioFocusChangeListener(Phone::heard, MAIN)
-                    .build();
+    /** What the music does under a short sound, such as a message arriving. */
+    private static final int QUIETER = 0;
+    private static final int PAUSES = 1;
 
+    private static int notices = QUIETER;
+    /** Play along with other apps, and let none but a call stop the music. */
+    private static boolean mixes;
+    /** Whose turn it is to be heard, as asked for the last time. Null: it is not asked. */
+    private static AudioFocusRequest focus;
+    /** One listener for all requests: by it Android knows that they are of one player. */
+    private static final AudioManager.OnAudioFocusChangeListener HEARD = Phone::heard;
+
+    /**
+     * After a loss for good nothing comes back. Under a short sound Android turns the music down
+     * by itself, and tells of it only where it is asked to leave that be.
+     */
     private static void heard(int change) {
         switch (change) {
             case AudioManager.AUDIOFOCUS_GAIN:
@@ -172,15 +178,109 @@ public final class Phone {
             case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT:
                 tell(SOUND_TAKEN, 0);
                 break;
+            case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK:
+                if (notices == PAUSES) tell(SOUND_TAKEN, 0);
+                break;
             default:
                 break;
         }
     }
 
     /** Take the sound, which stops the music of other apps. False during a call. */
-    public static boolean takeSound() {
+    public static synchronized boolean takeSound() {
         AudioManager audio = app.getSystemService(AudioManager.class);
-        return audio.requestAudioFocus(FOCUS) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+        if (mixes) return !inCall(audio.getMode());
+        focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build())
+                .setWillPauseWhenDucked(notices != QUIETER)
+                .setOnAudioFocusChangeListener(HEARD, MAIN)
+                .build();
+        return audio.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+    }
+
+    private static synchronized void release() {
+        if (focus != null) app.getSystemService(AudioManager.class).abandonAudioFocusRequest(focus);
+        focus = null;
+    }
+
+    /** How to get on with other apps from here on, also with the music that plays now. */
+    public static void manners(int notices, boolean mixes, boolean silence) {
+        MAIN.post(() -> {
+            // Before Android 12 nothing tells of a call but the sound being taken.
+            boolean along = mixes && Build.VERSION.SDK_INT >= 31;
+            boolean other = Phone.notices != notices || Phone.mixes != along;
+            boolean had;
+            synchronized (Phone.class) {
+                had = focus != null;
+                Phone.notices = notices;
+                Phone.mixes = along;
+            }
+            if (other && had) {
+                if (along) release();
+                else takeSound();
+            }
+            watchVolume(silence);
+        });
+    }
+
+    // ---- Calls, for music that plays along with other apps ----------------
+
+    private static boolean called;
+
+    private static boolean inCall(int mode) {
+        return mode == AudioManager.MODE_RINGTONE
+                || mode == AudioManager.MODE_IN_CALL
+                || mode == AudioManager.MODE_IN_COMMUNICATION;
+    }
+
+    private static void lookAtMode(int mode) {
+        boolean now = inCall(mode);
+        if (now == called) return;
+        called = now;
+        // Whoever has asked for the sound is told by its being taken.
+        if (mixes) tell(now ? SOUND_TAKEN : SOUND_BACK, 0);
+    }
+
+    // ---- The volume ------------------------------------------------------
+
+    /** Sent by the system at each change, though it is not among the documented ones. */
+    private static final String VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION";
+
+    private static boolean silent;
+    private static BroadcastReceiver volumeWatch;
+
+    private static void watchVolume(boolean on) {
+        if (on == (volumeWatch != null)) return;
+        if (!on) {
+            app.unregisterReceiver(volumeWatch);
+            volumeWatch = null;
+            return;
+        }
+        silent = level() == 0;
+        volumeWatch = new BroadcastReceiver() {
+            @Override public void onReceive(Context context, Intent intent) {
+                boolean now = level() == 0;
+                if (now == silent) return;
+                silent = now;
+                tell(SILENT, now ? 1 : 0);
+            }
+        };
+        IntentFilter filter = new IntentFilter(VOLUME_CHANGED);
+        if (Build.VERSION.SDK_INT >= 33) app.registerReceiver(volumeWatch, filter, Context.RECEIVER_NOT_EXPORTED);
+        else app.registerReceiver(volumeWatch, filter);
+    }
+
+    private static int level() {
+        return app.getSystemService(AudioManager.class).getStreamVolume(AudioManager.STREAM_MUSIC);
+    }
+
+    /** Where the phone's own volume stands, in words. */
+    public static String volume() {
+        return level() + " of "
+                + app.getSystemService(AudioManager.class).getStreamMaxVolume(AudioManager.STREAM_MUSIC);
     }
 
     // ---- Headphones and the network --------------------------------------
@@ -206,6 +306,10 @@ public final class Phone {
                     lookAtEars();
                 }
             }, MAIN);
+            if (Build.VERSION.SDK_INT >= 31) {
+                AudioManager audio = app.getSystemService(AudioManager.class);
+                audio.addOnModeChangedListener(MAIN::post, Phone::lookAtMode);
+            }
             app.getSystemService(ConnectivityManager.class).registerDefaultNetworkCallback(
                     new ConnectivityManager.NetworkCallback() {
                         @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities can) {

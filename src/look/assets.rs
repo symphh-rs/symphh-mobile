@@ -8,14 +8,49 @@ use gpui_kit::{AssetSource, Result, SharedString};
 gpui_kit::assets::icon_assets!(
     MusicIcons,
     [
-        ArchiveRestore, ArrowLeft, ArrowUpDown, AudioLines, BookA, Check, ChevronDown, ChevronRight,
+        ArchiveRestore, ArrowLeft, ArrowUpDown, AudioLines, AudioWaveform, BookA, CalendarDays, Check, ChevronDown, ChevronRight,
         ChevronUp, Circle, CircleAlert, CircleCheck, CirclePlay, CloudDownload, Disc3, Download,
-        EllipsisVertical, Eye, EyeOff, Folder, GripVertical, HardDrive, Headphones, Heart, HeartOff, House,
-        Info, Languages, Library, ListEnd, ListMusic, ListPlus, ListStart, MicVocal, Moon, Music, Music4,
-        Palette, Pause, Play, Plus, RefreshCw, Repeat, Repeat1, Search, Server, Settings, Shuffle, SkipBack,
-        SkipForward, SlidersHorizontal, TextQuote, Trash, X,
+        EllipsisVertical, Eye, EyeOff, FileMusic, Folder, Github, Globe, GripVertical, HardDrive, Headphones, Heart, HeartOff, House,
+        Images, Info, Languages, Library, ListEnd, ListMusic, ListPlus, ListStart, MicVocal, Monitor, Moon, Music, Music4,
+        Palette, Pause, Play, Plus, RefreshCw, Repeat, Repeat1, RotateCcw, Search, Server, Settings, Shuffle, SkipBack,
+        SkipForward, SlidersHorizontal, Smartphone, Tags, TextQuote, Timer, Trash, Volume2, WholeWord, X,
     ]
 );
+
+/// The marks of those the About page thanks, by file name. Where each came
+/// from is in `assets/credits/README.md`.
+macro_rules! credit_marks {
+    ($($name:literal),* $(,)?) => {
+        fn credit_mark(name: &str) -> Option<&'static [u8]> {
+            match name {
+                $($name => Some(include_bytes!(concat!("../../assets/credits/", $name)).as_slice()),)*
+                _ => None,
+            }
+        }
+    };
+}
+
+credit_marks![
+    "apple-music.png",
+    "feishin.png",
+    "github.png",
+    "google-fonts.png",
+    "gpui-kit.png",
+    "gpui.png",
+    "jellyfin.png",
+    "lindera.png",
+    "lrclib.png",
+    "lucide.png",
+    "musicbrainz.png",
+    "mymemory.png",
+    "navidrome.png",
+    "ncs.png",
+    "poweramp.png",
+    "rodio.png",
+    "rust.png",
+    "sudachidict.png",
+    "symfonium.png",
+];
 
 pub struct AppAssets;
 
@@ -24,6 +59,9 @@ impl AssetSource for AppAssets {
         // The app's own mark, in one colour so that the theme can tint it.
         if path == "icons/symphh.svg" {
             return Ok(Some(Cow::Borrowed(include_bytes!("../../assets/icons/symphh.svg"))));
+        }
+        if let Some(name) = path.strip_prefix("credits/") {
+            return Ok(credit_mark(name).map(Cow::Borrowed));
         }
         if let Some(bytes) = MusicIcons.load(path)? {
             return Ok(Some(bytes));

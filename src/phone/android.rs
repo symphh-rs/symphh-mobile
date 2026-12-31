@@ -18,7 +18,8 @@ use jni::{
     refs::Global,
 };
 
-use super::{Ears, Event, NowPlaying};
+use super::{Ears, Event, Manners, NowPlaying};
+use crate::session::Notices;
 
 const PHONE: &str = "io.github.symphhrs.symphh.Phone";
 
@@ -124,6 +125,7 @@ extern "system" fn event(_: EnvUnowned<'_>, _: JClass<'_>, what: i32, value: f32
             }
             return;
         }
+        15 => Event::Silent(value > 0.),
         _ => return,
     };
     log::info!("the phone: {event:?}");
@@ -189,6 +191,22 @@ pub fn open_text() -> oneshot::Receiver<Option<String>> {
 pub fn prepare_sound() -> Result<(), String> {
     let had = phone(|env, class| env.call_static_method(class, jni_str!("takeSound"), jni_sig!("()Z"), &[])?.z())?;
     if had { Ok(()) } else { Err("a call or another app has the sound".into()) }
+}
+
+pub fn set_manners(manners: Manners) {
+    let notices = match manners.notices {
+        Notices::Quieter => 0,
+        Notices::Pause => 1,
+        Notices::Nothing => 2,
+    };
+    let how = [JValue::Int(notices), JValue::Bool(manners.mixes), JValue::Bool(manners.tells_silence)];
+    tell("say how to get on with other apps", |env, class| {
+        env.call_static_method(class, jni_str!("manners"), jni_sig!("(IZZ)V"), &how)?.v()
+    });
+}
+
+pub fn volume() -> Option<String> {
+    text_of("volume")
 }
 
 pub fn keep_awake(on: bool) {

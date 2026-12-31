@@ -8,6 +8,8 @@ use std::path::Path;
 
 use futures::channel::{mpsc::UnboundedSender, oneshot};
 
+use crate::session::Notices;
+
 #[cfg(target_os = "android")]
 #[path = "android.rs"]
 mod system;
@@ -66,6 +68,23 @@ pub enum Event {
     /// The buttons of the notification.
     Like,
     Shuffle,
+    /// The phone's volume was put at nothing, or up from there. Only told
+    /// where `Manners` asks for it.
+    Silent(bool),
+}
+
+/// How the app gets on with others that make a sound. On an iPhone the system
+/// settles it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(not(target_os = "android"), allow(dead_code, reason = "only Android asks"))]
+pub struct Manners {
+    /// What a short sound of another app does to the music.
+    pub notices: Notices,
+    /// Play along with other apps: none is stopped, and none stops the music
+    /// but a call. From Android 12 on, where calls are told of by themselves.
+    pub mixes: bool,
+    /// Tell when the volume is put at nothing.
+    pub tells_silence: bool,
 }
 
 /// The song, for the lock screen.
@@ -109,6 +128,17 @@ pub fn show(now: Option<NowPlaying>) {
 /// thread; blocks briefly.
 pub fn prepare_sound() -> Result<(), String> {
     system::prepare_sound()
+}
+
+/// How to get on with other apps from here on.
+pub fn set_manners(manners: Manners) {
+    system::set_manners(manners);
+}
+
+/// Where the phone's own volume stands: "9 of 17". `None` where that is not
+/// known.
+pub fn volume() -> Option<String> {
+    system::volume()
 }
 
 /// Keep the screen from going dark while the visualiser or lyrics show. Main thread.

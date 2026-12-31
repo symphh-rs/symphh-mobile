@@ -12,10 +12,14 @@ mod playlist;
 mod playlists;
 mod pull;
 mod search;
+mod section;
 mod setting;
 mod settings;
+mod path_sheet;
 mod sheets;
 mod sources;
+mod timing_sheet;
+mod tune_sheet;
 mod visual_sheet;
 
 use std::cell::Cell;
@@ -26,6 +30,7 @@ use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use symphh_engine::home::Section;
 use symphh_engine::library::{Track, TrackKey};
 
 use crate::look::covers::Covers;
@@ -57,6 +62,8 @@ pub enum Page {
     /// One of your own playlists, by its id.
     Playlist(String),
     ServerPlaylist { source: String, id: String },
+    /// All of what Home shows some of.
+    Section(Section),
     Sources,
     AddServer,
     Settings,
@@ -80,6 +87,12 @@ pub enum Sheet {
     Dictionary,
     /// The visualiser's settings, under the picture they change.
     Visual,
+    /// The lyrics moved to fit the song, under the lines of them.
+    Timing,
+    /// What the song goes through on its way to the headphones.
+    Path,
+    /// How the music plays: speed, volume and the like.
+    Tune,
     /// Asks for a name.
     Name { title: SharedString, button: &'static str, on_done: Rc<dyn Fn(String, &mut Window, &mut App)> },
     /// One of a few.
@@ -103,14 +116,27 @@ pub struct Hub {
     pub over: Rc<Over>,
 }
 
-/// What the visualiser's settings take of the screen while they show, so that
-/// the picture keeps to the rest.
+/// What a sheet that goes with a page of the player takes of the screen while
+/// it shows, so that the page keeps to the rest.
 #[derive(Default)]
 pub struct Over {
-    /// How far up from the bottom they reach.
+    /// How far up from the bottom it reaches.
     pub height: Cell<Pixels>,
-    /// The words over the picture are what is being set.
+    /// The words over the visualiser are what is being set.
     pub words: Cell<bool>,
+    /// The lyrics are being moved: a tap on a line says that it is sung now.
+    pub timing: Cell<bool>,
+}
+
+/// What a sheet leaves of the screen over it.
+#[derive(Clone, Copy, PartialEq)]
+enum Leaves {
+    /// Nothing: it is dark, and a tap there puts the sheet away.
+    Dark,
+    /// The picture, whose settings it has. A tap there does the same.
+    Picture,
+    /// The lyrics with all they can do.
+    Lyrics,
 }
 
 /// Each of these is to be called from a tap or the like, never while a screen
@@ -118,6 +144,10 @@ pub struct Over {
 impl Hub {
     pub fn open(&self, page: Page, window: &mut Window, cx: &mut App) {
         self.shell.update(cx, |shell, cx| shell.open(page, window, cx)).ok();
+    }
+
+    pub fn tab(&self, tab: Tab, window: &mut Window, cx: &mut App) {
+        self.shell.update(cx, |shell, cx| shell.pick_tab(tab, window, cx)).ok();
     }
 
     pub fn back(&self, window: &mut Window, cx: &mut App) {
@@ -226,8 +256,7 @@ pub struct Shell {
     /// The small player pushed sideways, to another song.
     skip: Skip,
     sheet: Option<AnyView>,
-    /// It leaves the screen over it as it is.
-    sheet_clear: bool,
+    sheet_leaves: Leaves,
     sheet_shown: Slide,
     /// A finger pulls the sheet down.
     pull: Pull,
@@ -308,7 +337,7 @@ impl Shell {
             playing_shown: Slide::resting(0.),
             skip: Skip::new(),
             sheet: None,
-            sheet_clear: false,
+            sheet_leaves: Leaves::Dark,
             sheet_shown: Slide::resting(0.),
             pull: Pull::none(),
             player_pull: Pull::none(),
@@ -380,6 +409,7 @@ impl Shell {
                 let page = page.clone();
                 cx.new(|cx| playlist::Playlist::new(hub, page, window, cx)).into()
             }
+            Page::Section(section) => cx.new(|cx| section::SectionPage::new(hub, section, window, cx)).into(),
             Page::Sources => cx.new(|cx| sources::Sources::new(hub, window, cx)).into(),
             Page::AddServer => cx.new(|cx| add_server::AddServer::new(hub, window, cx)).into(),
             Page::Settings => cx.new(|cx| settings::SettingsPage::new(hub, window, cx)).into(),
@@ -434,9 +464,16 @@ impl Shell {
     fn show_sheet(&mut self, sheet: Sheet, window: &mut Window, cx: &mut Context<Self>) {
         window.blur(cx);
         let hub = self.hub.clone();
-        self.sheet_clear = matches!(sheet, Sheet::Visual);
+        self.sheet_leaves = match sheet {
+            Sheet::Visual => Leaves::Picture,
+            Sheet::Timing => Leaves::Lyrics,
+            _ => Leaves::Dark,
+        };
         self.sheet = Some(match sheet {
             Sheet::Visual => cx.new(|cx| visual_sheet::VisualSheet::new(hub, cx)).into(),
+            Sheet::Timing => cx.new(|cx| timing_sheet::TimingSheet::new(hub, cx)).into(),
+            Sheet::Path => cx.new(|cx| path_sheet::PathSheet::new(hub, cx)).into(),
+            Sheet::Tune => cx.new(|cx| tune_sheet::TuneSheet::new(hub, cx)).into(),
             sheet => cx.new(|cx| sheets::SheetView::new(hub, sheet, window, cx)).into(),
         });
         self.sheet_shown.go(1.);
@@ -498,6 +535,10 @@ impl Shell {
             return;
         }
         self.playing_shown.go(if open { 1. } else { 0. });
+        if self.sheet_leaves == Leaves::Lyrics {
+            // It goes with the lyrics.
+            self.close_sheet(cx);
+        }
         self.playing.update(cx, |playing, cx| playing.set_open(open, window, cx));
         cx.notify();
     }
@@ -610,7 +651,7 @@ impl Shell {
                 div()
                     .id("mini-play")
                     .flex_none()
-                    .size(px(42.))
+                    .size(px(46.))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -621,7 +662,7 @@ impl Shell {
                         cx.stop_propagation();
                         this.hub.session.update(cx, |session, cx| session.toggle(cx));
                     }))
-                    .child(parts::icon(state, 19., p.on_primary)),
+                    .child(parts::icon(state, 22., p.on_primary)),
             )
             .when(buttons != MiniButtons::Play, |mini| {
                 mini.child(parts::icon_button("mini-next", Lucide::SkipForward, p.on_surface, p).on_click(cx.listener(
@@ -686,14 +727,23 @@ impl Shell {
 
     fn draw_sheet(&self, size: Size<Pixels>, bottom: Pixels, p: Palette, cx: &mut Context<Self>) -> Option<Div> {
         self.hub.over.height.set(px(0.));
+        self.hub.over.timing.set(false);
         let view = self.sheet.clone()?;
         let shown = self.sheet_shown.at * (1. - self.swipe * 0.4);
         let down = self.pull.down.at;
-        let clear = self.sheet_clear;
+        let leaves = self.sheet_leaves;
+        let clear = leaves != Leaves::Dark;
         // Of one height whatever it shows, or the picture over it would jump.
-        let tall = size.height * 0.46 + bottom;
-        if clear {
-            self.hub.over.height.set((tall - size.height * 0.5 * (1. - shown) - px(down)).max(px(0.)));
+        let tall = if leaves == Leaves::Lyrics { timing_sheet::HIGH } else { size.height * 0.46 } + bottom;
+        match leaves {
+            Leaves::Dark => {}
+            Leaves::Picture => self.hub.over.height.set((tall - size.height * 0.5 * (1. - shown) - px(down)).max(px(0.))),
+            // The lines are laid out once for it, and not all the way along.
+            Leaves::Lyrics if self.sheet_shown.to > 0. => {
+                self.hub.over.height.set(tall);
+                self.hub.over.timing.set(true);
+            }
+            Leaves::Lyrics => {}
         }
         let dim = if clear { 0. } else { 0.6 * shown * (1. - down / f32::from(size.height)).max(0.) };
         let panel = v_flex()
@@ -741,7 +791,7 @@ impl Shell {
                 .top_0()
                 .left_0()
                 .size_full()
-                .child(
+                .when(leaves != Leaves::Lyrics, |all| all.child(
                     div()
                         .id("scrim")
                         .absolute()
@@ -751,7 +801,7 @@ impl Shell {
                         .occlude()
                         .bg(black().opacity(dim))
                         .on_click(cx.listener(|this, _, _, cx| this.close_sheet(cx))),
-                )
+                ))
                 .child(panel),
         )
     }

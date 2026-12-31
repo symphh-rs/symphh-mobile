@@ -12,10 +12,10 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use symphh_engine::player::{Audio, Effects, Player};
+use symphh_engine::player::{Audio, Effects, Player, Snapshot};
 
-/// How long pausing fades the sound out, and resuming in.
-const FADE: f32 = 0.15;
+/// How long the sound takes to go before a jump that is faded.
+const DIP: f32 = 0.04;
 
 /// How long nothing has to play before the output is closed. Not at once, so
 /// that seeking about in a paused song does not open and close it each time.
@@ -24,14 +24,16 @@ const REST: Duration = Duration::from_millis(400);
 enum Order {
     Play { audio: Audio, gain: f32, blend: f32, at: Option<Duration>, paused: bool },
     LineUp { audio: Audio, gain: f32 },
-    Pause { fade: bool },
-    Resume { fade: bool },
+    /// Fades are in seconds, and 0 is none.
+    Pause { fade: f32 },
+    Resume { fade: f32 },
     Stop,
     /// Silence until a song that is on its way comes.
     Await,
-    Seek(Duration),
+    Seek { to: Duration, fade: f32 },
     Effects(Effects),
     Speed(f32),
+    Volume(f32),
     /// The levelling of the playing song and, if there is one, of the song
     /// lined up behind it, in decibels.
     Gains(f32, Option<f32>),
@@ -104,19 +106,23 @@ pub struct Deck {
     troubles: Arc<Mutex<Vec<String>>>,
     watched: Arc<AtomicBool>,
     samples: Arc<Mutex<Samples>>,
+    inspected: Arc<AtomicBool>,
+    snapshot: Arc<Mutex<Option<Snapshot>>>,
 }
 
 impl Deck {
     /// Start the thread. The phone's output is opened with the first song.
-    pub fn start(effects: Effects, speed: f32) -> Self {
+    pub fn start(effects: Effects, speed: f32, volume: f32) -> Self {
         let (orders, waiting) = channel();
         let said = Arc::new(Mutex::new(Said::nothing()));
         let (troubles, watched, samples) =
             (Arc::<Mutex<Vec<String>>>::default(), Arc::<AtomicBool>::default(), Arc::<Mutex<Samples>>::default());
+        let (inspected, snapshot) = (Arc::<AtomicBool>::default(), Arc::<Mutex<Option<Snapshot>>>::default());
         let runner = Runner {
             player: None,
             effects,
             speed,
+            volume,
             pause_at: None,
             paused: true,
             stopped: false,
@@ -129,12 +135,14 @@ impl Deck {
             troubles: troubles.clone(),
             watched: watched.clone(),
             samples: samples.clone(),
+            inspected: inspected.clone(),
+            snapshot: snapshot.clone(),
         };
         let started = std::thread::Builder::new().name("deck".into()).spawn(move || runner.run(waiting));
         if let Err(err) = started {
             log::error!("the thread for the sound did not start: {err}");
         }
-        Self { orders, given: 0, given_at: Instant::now(), said, troubles, watched, samples }
+        Self { orders, given: 0, given_at: Instant::now(), said, troubles, watched, samples, inspected, snapshot }
     }
 
     fn order(&mut self, order: Order) {
@@ -156,11 +164,11 @@ impl Deck {
         self.order(Order::LineUp { audio, gain });
     }
 
-    pub fn pause(&mut self, fade: bool) {
+    pub fn pause(&mut self, fade: f32) {
         self.order(Order::Pause { fade });
     }
 
-    pub fn resume(&mut self, fade: bool) {
+    pub fn resume(&mut self, fade: f32) {
         self.order(Order::Resume { fade });
     }
 
@@ -175,8 +183,8 @@ impl Deck {
         self.order(Order::Await);
     }
 
-    pub fn seek(&mut self, to: Duration) {
-        self.order(Order::Seek(to));
+    pub fn seek(&mut self, to: Duration, fade: f32) {
+        self.order(Order::Seek { to, fade });
     }
 
     pub fn set_effects(&mut self, effects: Effects) {
@@ -185,6 +193,11 @@ impl Deck {
 
     pub fn set_speed(&mut self, speed: f32) {
         self.order(Order::Speed(speed));
+    }
+
+    /// 0.0 to 1.0.
+    pub fn set_volume(&mut self, volume: f32) {
+        self.order(Order::Volume(volume));
     }
 
     pub fn set_gains(&mut self, playing: f32, lined_up: Option<f32>) {
@@ -224,6 +237,22 @@ impl Deck {
     pub fn samples(&self) -> Samples {
         self.samples.lock().map(|samples| samples.clone()).unwrap_or_default()
     }
+
+    /// Whether anyone looks at what is done to the sound. It is written down
+    /// only while so.
+    pub fn inspect(&self, on: bool) {
+        let was = self.inspected.swap(on, Ordering::Relaxed);
+        if on != was && let Ok(mut snapshot) = self.snapshot.lock() {
+            // What was seen the last time is of another moment.
+            *snapshot = None;
+        }
+    }
+
+    /// What is known of the sound on its way out. Nothing before the first
+    /// song.
+    pub fn snapshot(&self) -> Option<Snapshot> {
+        self.snapshot.lock().ok()?.clone()
+    }
 }
 
 /// On Android an output ends when the sound is to go elsewhere, to headphones
@@ -260,6 +289,7 @@ struct Runner {
     player: Option<Player>,
     effects: Effects,
     speed: f32,
+    volume: f32,
     /// When a fade-out before a pause is over.
     pause_at: Option<Instant>,
     paused: bool,
@@ -278,6 +308,8 @@ struct Runner {
     troubles: Arc<Mutex<Vec<String>>>,
     watched: Arc<AtomicBool>,
     samples: Arc<Mutex<Samples>>,
+    inspected: Arc<AtomicBool>,
+    snapshot: Arc<Mutex<Option<Snapshot>>>,
 }
 
 impl Runner {
@@ -324,6 +356,7 @@ impl Runner {
                 Ok(player) => {
                     player.set_effects(&self.effects);
                     player.set_speed(self.speed);
+                    player.set_volume(self.volume);
                     let output = player.snapshot().output;
                     log::info!(
                         "output open: {} / {}, {} Hz, {} channels",
@@ -435,10 +468,10 @@ impl Runner {
             Order::Pause { fade } => {
                 self.awaits = false;
                 let Some(player) = &self.player else { return };
-                if fade && !self.paused && !player.output_lost() {
+                if fade > 0. && !self.paused && !player.output_lost() {
                     // Dip the level, then pause once it is down.
-                    player.fade_to(0., FADE);
-                    self.pause_at = Some(Instant::now() + Duration::from_secs_f32(FADE + 0.02));
+                    player.fade_to(0., fade);
+                    self.pause_at = Some(Instant::now() + Duration::from_secs_f32(fade + 0.02));
                 } else {
                     player.pause();
                     self.pause_at = None;
@@ -457,7 +490,7 @@ impl Runner {
                     log::warn!("going on from another place: {err:#}");
                 }
                 player.resume();
-                player.fade_to(1., if fade { FADE } else { 0.01 });
+                player.fade_to(1., fade.max(0.01));
                 self.paused = false;
             }
             Order::Stop | Order::Await => {
@@ -469,13 +502,22 @@ impl Runner {
                 self.awaits = matches!(order, Order::Await) && self.ready();
             }
             // At rest another app may have the sound, and is to keep it.
-            Order::Seek(to) if self.paused && self.is_cut_off() => self.seek_to = Some(to),
-            Order::Seek(to) => {
+            Order::Seek { to, .. } if self.paused && self.is_cut_off() => self.seek_to = Some(to),
+            Order::Seek { to, fade } => {
                 if !self.ready() {
                     return;
                 }
                 let Some(player) = &self.player else { return };
-                if let Err(err) = player.seek(to) {
+                let fades = fade > 0. && !self.paused;
+                if fades {
+                    player.fade_to(0., DIP);
+                    std::thread::sleep(Duration::from_secs_f32(DIP + 0.02));
+                }
+                let sought = player.seek(to);
+                if fades {
+                    player.fade_to(1., fade);
+                }
+                if let Err(err) = sought {
                     self.trouble(format!("{err:#}"));
                 }
             }
@@ -490,6 +532,12 @@ impl Runner {
                     player.set_speed(speed);
                 }
                 self.speed = speed;
+            }
+            Order::Volume(volume) => {
+                if let Some(player) = &self.player {
+                    player.set_volume(volume);
+                }
+                self.volume = volume;
             }
             Order::Gains(playing, lined_up) => {
                 if let Some(player) = &self.player {
@@ -539,6 +587,11 @@ impl Runner {
         if let Ok(mut said) = self.said.lock() {
             *said = now;
         }
+        if self.inspected.load(Ordering::Relaxed)
+            && let Ok(mut snapshot) = self.snapshot.lock()
+        {
+            *snapshot = Some(player.snapshot());
+        }
         if self.watched.load(Ordering::Relaxed)
             && let Ok(mut samples) = self.samples.lock()
         {
@@ -587,7 +640,7 @@ mod tests {
 
     #[test]
     fn nothing_is_said_until_an_order_is_carried_out() {
-        let mut deck = Deck::start(Effects::default(), 1.);
+        let mut deck = Deck::start(Effects::default(), 1., 1.);
         // Nothing was asked for, so what is known is right.
         assert!(deck.said().is_some_and(|said| said.finished && !said.open));
         deck.stop();

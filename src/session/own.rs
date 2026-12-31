@@ -7,6 +7,7 @@ use symphh_engine::config::StreamingFormat;
 
 use super::away::Tuned;
 use super::keep;
+use crate::phone::Manners;
 use crate::place::Place;
 
 /// The visualiser's styles that only the phone has.
@@ -33,6 +34,19 @@ pub enum Twice {
     Nothing,
     Like,
     Pause,
+    /// On its left half back, on its right half ahead, by `jump_secs`.
+    Jump,
+}
+
+/// What a short sound of another app, such as a message arriving, does to the
+/// music.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Notices {
+    /// It is turned down for as long, which Android does by itself.
+    Quieter,
+    Pause,
+    Nothing,
 }
 
 /// What the big player shows when it comes up.
@@ -135,6 +149,10 @@ pub struct Own {
     pub first_tab: Tab,
     pub hidden_tabs: Vec<Tab>,
 
+    /// Home begins with the app's sign, and with buttons that play a mix.
+    pub home_sign: bool,
+    pub home_mixes: bool,
+
     /// Lyrics stand in the middle, not at the left.
     pub lyrics_middle: bool,
     /// A tap on a line goes to where it is sung.
@@ -159,6 +177,35 @@ pub struct Own {
     pub notice_shuffle: bool,
     /// The sleep timer lets the song play to its end.
     pub sleep_finishes: bool,
+
+    /// Seconds that all lyrics come later, or earlier below zero; and those
+    /// that are added while the sound goes out by Bluetooth, which is late.
+    pub lyrics_delay: f32,
+    pub lyrics_delay_bluetooth: f32,
+
+    /// The app's own volume in percent, for steps finer than the phone's.
+    pub volume: u32,
+    /// How long pausing fades the sound out, and going on fades it in.
+    pub fade_secs: f32,
+    /// Fade around a jump within a song.
+    pub fade_seek: bool,
+    /// Songs that follow each other on an album are joined, not blended.
+    pub albums_whole: bool,
+    /// Previous begins the song again once it has played for a moment.
+    pub previous_restarts: bool,
+    pub jump_secs: u32,
+    /// The queue goes on with other songs of the library when it ends.
+    pub goes_on: bool,
+    /// Music begins as soon as the app is started.
+    pub plays_on_start: bool,
+
+    /// The music goes on after a call.
+    pub call_resumes: bool,
+    pub notices: Notices,
+    /// Others that play are left to it, and it does not stop for them.
+    pub mixes: bool,
+    /// The phone's volume at nothing pauses the music.
+    pub silence_pauses: bool,
 }
 
 impl Default for Own {
@@ -188,6 +235,8 @@ impl Default for Own {
             albums_as: AlbumsAs::Two,
             first_tab: Tab::Home,
             hidden_tabs: Vec::new(),
+            home_sign: true,
+            home_mixes: true,
             lyrics_middle: false,
             lyrics_tap: true,
             lyrics_awake: true,
@@ -201,6 +250,20 @@ impl Default for Own {
             notice_like: true,
             notice_shuffle: false,
             sleep_finishes: true,
+            lyrics_delay: 0.,
+            lyrics_delay_bluetooth: 0.,
+            volume: 100,
+            fade_secs: 0.15,
+            fade_seek: false,
+            albums_whole: false,
+            previous_restarts: true,
+            jump_secs: 10,
+            goes_on: false,
+            plays_on_start: false,
+            call_resumes: true,
+            notices: Notices::Quieter,
+            mixes: false,
+            silence_pauses: false,
         }
     }
 }
@@ -208,6 +271,11 @@ impl Default for Own {
 impl Own {
     pub fn shows_tab(&self, tab: Tab) -> bool {
         tab == Tab::Home || !self.hidden_tabs.contains(&tab)
+    }
+
+    /// How the app gets on with others that make a sound.
+    pub fn manners(&self) -> Manners {
+        Manners { notices: self.notices, mixes: self.mixes, tells_silence: self.silence_pauses }
     }
 
     /// The tab the app opens on, and that Android's Back ends at. Home where
