@@ -179,6 +179,9 @@ pub struct Session {
     pub queue_rev: u64,
     /// The place in the queue of the song that is on.
     pub at: usize,
+    /// How many songs right behind it were asked for with Play next. Those
+    /// come before any that chance picks.
+    asked: usize,
     /// Goes up with every song that is put on.
     pub song_no: u64,
     pub playing: bool,
@@ -318,6 +321,7 @@ impl Session {
             queue: Vec::new(),
             queue_rev: 0,
             at: 0,
+            asked: 0,
             song_no: 0,
             playing: false,
             loading: false,

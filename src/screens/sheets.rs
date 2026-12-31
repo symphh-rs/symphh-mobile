@@ -124,7 +124,7 @@ impl SheetView {
             Some(_) if plays => {}
             Some(at) => rows.push(
                 action("play-next", Lucide::ListStart, "Play next", p).on_click(cx.listener(move |this, _, _, cx| {
-                    this.act(cx, |session, cx| session.move_queued(at, next_place(at, session.at), cx));
+                    this.act(cx, |session, cx| session.play_queued_next(at, cx));
                 })),
             ),
             None => rows.extend(place.map(|place| {
@@ -659,12 +659,6 @@ fn artist_of(library: &Library, place: usize) -> Option<String> {
     named(&track.artist).or_else(|| named(&track.album_artist))
 }
 
-/// Where a song queued at `from` has to go to follow the one at `playing`.
-/// One from before it makes the playing song move up by one as it leaves.
-fn next_place(from: usize, playing: usize) -> usize {
-    if from < playing { playing } else { playing + 1 }
-}
-
 // ---- Dictionaries -----------------------------------------------------------
 
 /// How much of a dictionary is on the phone.
@@ -755,18 +749,7 @@ fn sample(p: Palette) -> Div {
 #[cfg(test)]
 mod tests {
     // By name: all of GPUI would bring its own `test` along.
-    use super::{Held, answers, next_place};
-    use crate::order;
-
-    #[test]
-    fn a_queued_song_goes_right_after_the_playing_one() {
-        for (playing, from) in [(1, 3), (2, 0), (0, 1), (3, 2)] {
-            let mut queue = vec!["a", "b", "c", "d"];
-            let (now, song) = (queue[playing], queue[from]);
-            let at = order::moved(&mut queue, playing, from, next_place(from, playing)).unwrap_or(playing);
-            assert_eq!((queue[at], queue[at + 1]), (now, song), "from {from} with {playing} playing");
-        }
-    }
+    use super::{Held, answers};
 
     #[test]
     fn the_buttons_fit_the_dictionary_with_the_tick() {

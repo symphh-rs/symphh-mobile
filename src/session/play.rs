@@ -193,6 +193,7 @@ impl Session {
             return;
         }
         self.at = start.min(queue.len() - 1);
+        self.asked = 0;
         self.queue = queue;
         self.queue_rev += 1;
         self.start_current(None, cx);
@@ -250,23 +251,39 @@ impl Session {
             return;
         }
         let added = self.of_library(places);
-        let mut at = if next { (self.at + 1).min(self.queue.len()) } else { self.queue.len() };
-        if let Some(lined_up) = self.next_up.as_mut().filter(|_| self.lined_up.is_some()) {
-            // One handed to the player already follows, whatever comes now.
-            if *lined_up == at {
-                at += 1;
-            } else if *lined_up > at {
-                *lined_up += added.len();
+        let mut place = self.queue.len();
+        if next && !added.is_empty() {
+            let gives_way = |lined_up: &usize| order::gives_way(self.at, self.asked, *lined_up, self.shuffle);
+            if let Some(lined_up) = self.lined_up_at().filter(gives_way)
+                && !self.unline()
+            {
+                // It can't be taken back, so it is heard first.
+                self.bring_next(lined_up);
             }
+            let put = order::put_next(self.at, self.asked, self.lined_up_at(), added.len());
+            (place, self.asked) = (put.place.min(place), put.asked);
+            self.next_up = put.lined_up;
         }
-        self.queue.splice(at..at, added);
+        self.queue.splice(place..place, added);
         self.queue_changed(cx);
+    }
+
+    /// The place of the song handed to the player to follow the playing one.
+    fn lined_up_at(&self) -> Option<usize> {
+        self.next_up.filter(|_| self.lined_up.is_some())
+    }
+
+    /// The song at `place` in the queue is the one that is on from here.
+    fn go_to(&mut self, place: usize) {
+        self.asked = order::still_asked(self.at, self.asked, place);
+        self.at = place;
     }
 
     /// Play the song at a place in the queue.
     pub fn play_queued(&mut self, place: usize, cx: &mut Context<Self>) {
         if place < self.queue.len() {
             self.at = place;
+            self.asked = 0;
             self.start_current(None, cx);
         }
     }
@@ -275,9 +292,35 @@ impl Session {
         if !self.unline() {
             return;
         }
-        if let Some(at) = order::moved(&mut self.queue, self.at, from, to) {
-            self.at = at;
+        if let Some(now) = order::moved(&mut self.queue, self.at, self.asked, from, to) {
+            (self.at, self.asked) = now;
             self.queue_changed(cx);
+        }
+    }
+
+    /// Have a song that is queued already play next.
+    pub fn play_queued_next(&mut self, place: usize, cx: &mut Context<Self>) {
+        if place >= self.queue.len() || place == self.at {
+            return;
+        }
+        // It may be the very one that is lined up.
+        if self.lined_up_at() != Some(place) && !self.unline() {
+            return;
+        }
+        self.bring_next(place);
+        self.queue_changed(cx);
+    }
+
+    /// Move a queued song right behind the playing one, as one asked for. If a
+    /// song is lined up, it is this one.
+    fn bring_next(&mut self, place: usize) {
+        let to = order::right_behind(self.at, place);
+        if let Some(now) = order::moved(&mut self.queue, self.at, self.asked, place, to) {
+            (self.at, self.asked) = now;
+        }
+        self.asked = self.asked.max(1);
+        if self.lined_up.is_some() {
+            self.next_up = Some(self.at + 1);
         }
     }
 
@@ -287,9 +330,7 @@ impl Session {
             return;
         }
         self.queue.remove(place);
-        if place < self.at {
-            self.at -= 1;
-        }
+        (self.at, self.asked) = order::removed(self.at, self.asked, place);
         self.queue_changed(cx);
     }
 
@@ -307,6 +348,10 @@ impl Session {
     fn unline(&mut self) -> bool {
         if self.lined_up.is_none() {
             return true;
+        }
+        if self.deck.said().is_some_and(|said| said.loaded <= 1) {
+            // The playing one is over, and the other sounds already.
+            return false;
         }
         let at = Duration::from_secs_f32(self.position());
         let Some(track) = self.current().cloned() else { return false };
@@ -425,7 +470,7 @@ impl Session {
             self.on_its_own = false;
             return;
         }
-        self.at = to;
+        self.go_to(to);
         self.start_current(None, cx);
     }
 
@@ -434,7 +479,7 @@ impl Session {
             return;
         }
         let elapsed = if self.own.previous_restarts { self.position() as u32 } else { 0 };
-        self.at = order::before(self.queue.len(), self.at, elapsed);
+        self.go_to(order::before(self.queue.len(), self.at, elapsed));
         self.start_current(None, cx);
     }
 
@@ -450,7 +495,7 @@ impl Session {
             To::Next => self.next(cx),
             To::Previous if self.queue.is_empty() => {}
             To::Previous => {
-                self.at = order::before(self.queue.len(), self.at, 0);
+                self.go_to(order::before(self.queue.len(), self.at, 0));
                 self.start_current(None, cx);
             }
         }
@@ -567,7 +612,7 @@ impl Session {
     fn blend_to(&mut self, to: usize, seconds: f32, cx: &mut Context<Self>) {
         let Some((audio, song)) = self.ready_audio(to) else { return };
         self.song_ended();
-        self.at = to;
+        self.go_to(to);
         self.on_its_own = true;
         self.begin_song(cx);
         self.keep_hold(song);
@@ -714,9 +759,9 @@ impl Session {
 
     /// Where the queue goes from here. `on_its_own`: the song ran out.
     fn follower(&mut self, on_its_own: bool) -> Option<usize> {
-        let (len, at, shuffle, repeat) = (self.queue.len(), self.at, self.shuffle, self.repeat());
+        let (len, at, asked, shuffle, repeat) = (self.queue.len(), self.at, self.asked, self.shuffle, self.repeat());
         let dice = &mut self.dice;
-        order::follows(len, at, shuffle, repeat, on_its_own, |below| dice.below(below))
+        order::follows(len, at, asked, shuffle, repeat, on_its_own, |below| dice.below(below))
     }
 
     fn is_server(&self, track: &Track) -> bool {
@@ -762,7 +807,7 @@ impl Session {
         let level = |playback: &Playback| (playback.levelling, playback.levelling_preamp, playback.unlevelled_gain);
         if level(&now) != level(before) {
             let playing = self.current().map_or(0., |track| self.gain_of(track));
-            let next = self.next_up.filter(|_| self.lined_up.is_some()).and_then(|next| self.queue.get(next));
+            let next = self.lined_up_at().and_then(|next| self.queue.get(next));
             let next = next.map(|track| self.gain_of(track));
             self.deck.set_gains(playing, next);
         }
@@ -1075,7 +1120,7 @@ impl Session {
             self.keep_hold(song);
             if let Some(next) = self.next_up.take() {
                 self.song_ended();
-                self.at = next;
+                self.go_to(next);
                 self.begin_song(cx);
                 self.playing = true;
                 self.song_started();
@@ -1157,7 +1202,8 @@ impl Session {
     /// it is to go on.
     fn rest_at_next(&mut self, cx: &mut Context<Self>) {
         self.sleep = Sleep::Never;
-        self.at = self.next_up.take().or_else(|| self.follower(true)).unwrap_or(0);
+        let next = self.next_up.take().or_else(|| self.follower(true)).unwrap_or(0);
+        self.go_to(next);
         self.stop();
         self.resume_at = None;
         self.begin_song(cx);
@@ -1168,7 +1214,7 @@ impl Session {
     fn move_on(&mut self, cx: &mut Context<Self>) {
         match self.next_up.take().or_else(|| self.follower(true)) {
             Some(next) => {
-                self.at = next;
+                self.go_to(next);
                 self.on_its_own = true;
                 self.put_on(None, cx);
             }
@@ -1184,12 +1230,12 @@ impl Session {
     /// If the playing one is among them, the next one left takes over.
     pub(super) fn drop_hidden_songs(&mut self, cx: &mut Context<Self>) {
         let mut queue = std::mem::take(&mut self.queue);
-        let lined_up = self.next_up.filter(|_| self.lined_up.is_some());
-        let thinned = order::thinned(&mut queue, self.at, lined_up, |track| !self.is_on(&track.source_id));
+        let gone = |track: &Track| !self.is_on(&track.source_id);
+        let thinned = order::thinned(&mut queue, self.at, self.asked, self.lined_up_at(), gone);
         self.queue = queue;
         let Some(thinned) = thinned else { return };
         self.queue_rev += 1;
-        self.at = thinned.at;
+        (self.at, self.asked) = (thinned.at, thinned.asked);
         self.next_up = thinned.lined_up;
         if !thinned.playing_went {
             self.plan_next(cx);
