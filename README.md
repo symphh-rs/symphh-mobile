@@ -52,9 +52,10 @@ takes a GitHub account), take `sympHH-arm64-v8a-apk` from its artifacts, unzip
 it and open the APK on the phone. Android asks whether the app you open it
 with may install others.
 
-These are test builds, each signed with a key made for it alone. Android takes
-a newer one only after the older has been uninstalled, and with it go your
-sources, likes, playlists and queue.
+A newer build installs over an older one and keeps what is in the app. Builds
+from before 31 December 2026 were each signed with a key of their own: such a
+one has to be uninstalled once, and with it go your sources, likes, playlists
+and queue.
 
 **Your own music:** "Phone music" asks whether sympHH may read the music on the
 phone, and plays what is in its Music folder. Android shows an app music files

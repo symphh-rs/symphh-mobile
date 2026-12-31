@@ -1,5 +1,6 @@
-# Builds the app for Android and starts it in an emulator. Nothing is
-# published: the APK is kept with the run, to be downloaded.
+# Builds the app for Android, signs it, and starts it in an emulator. Nothing
+# is published: the APK is kept with the run, to be downloaded. The one to
+# install is `sympHH-arm64-v8a-apk`.
 name: Android build
 
 # `main` is the Android app. The iPhone's is built from the branch `ios`.
@@ -15,6 +16,9 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+
+permissions:
+  contents: read
 
 jobs:
   apk:
@@ -60,11 +64,59 @@ jobs:
           unzip -lv dist/sympHH-${{ matrix.abi }}.apk
           "$tools/aapt2" dump badging dist/sympHH-${{ matrix.abi }}.apk
 
+      # Signed with a key made for this build alone, until the next job.
+      - name: Hand the APK on
+        uses: actions/upload-artifact@v7
+        with:
+          name: built-${{ matrix.abi }}
+          path: dist/sympHH-${{ matrix.abi }}.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  # Android takes an update only when it is signed with the same key as what is
+  # there. The key is given to this job alone, on a machine of its own, where
+  # none of the code that the app is built from has run.
+  sign:
+    name: Sign the APK
+    needs: apk
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: built-arm64-v8a
+          path: dist
+
+      - name: Sign it
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          # The SHA-256 of the key's certificate. It is no secret.
+          EXPECTED: 5ba7be860fb64e640dd88514352dc111add6600e5daad85edb929de21b2498c4
+        run: |
+          apk=dist/sympHH-arm64-v8a.apk
+          if [ -z "$KEYSTORE" ]; then
+            echo "::warning::This repository has no signing key, so the APK keeps the one made for this build alone."
+            exit 0
+          fi
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 | sort -V | tail -1)"
+          umask 077
+          key="$RUNNER_TEMP/key.p12"
+          trap 'rm -f "$key"' EXIT
+          printf %s "$KEYSTORE" | base64 -d > "$key"
+          "$tools/apksigner" sign --ks "$key" --ks-pass env:KEY_PASSWORD --out signed.apk "$apk"
+          mv signed.apk "$apk"
+          chmod 644 "$apk"
+          "$tools/zipalign" -c -P 16 4 "$apk"
+          "$tools/apksigner" verify --print-certs "$apk" | tee certificates
+          if [ "$GITHUB_REPOSITORY" = symphh-rs/symphh-mobile ]; then
+            grep -q "SHA-256 digest: $EXPECTED" certificates || { echo "::error::signed with another key than expected"; exit 1; }
+          fi
+
       - name: Keep the APK
         uses: actions/upload-artifact@v7
         with:
-          name: sympHH-${{ matrix.abi }}-apk
-          path: dist/sympHH-${{ matrix.abi }}.apk
+          name: sympHH-arm64-v8a-apk
+          path: dist/sympHH-arm64-v8a.apk
           if-no-files-found: error
 
   emulator:
@@ -81,7 +133,7 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          name: sympHH-x86_64-apk
+          name: built-x86_64
           path: dist
 
       - name: Let the emulator use the machine's own virtualisation
