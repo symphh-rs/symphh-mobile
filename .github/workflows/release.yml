@@ -1,0 +1,106 @@
+# Builds the app for Android and for iPhones and puts both on a GitHub
+# release. Runs when a version tag is pushed:
+#
+#   git tag v0.1.0-beta && git push origin v0.1.0-beta
+#
+# A tag with a hyphen becomes a pre-release. The tag must match the version in
+# Cargo.toml. Both apps are built from the tag, whatever the branches hold.
+#
+# The APK has to pass its try in an emulator first. The IPA joins it when it is
+# built: GitHub's Macs can be long in coming, and nobody with an Android phone
+# has to wait for one.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    name: Check the version
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match Cargo.toml version $version"
+            exit 1
+          fi
+
+  android:
+    name: Android
+    needs: version
+    uses: ./.github/workflows/android.yml
+    secrets:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+
+  iphone:
+    name: iPhone
+    needs: version
+    uses: ./.github/workflows/iphone.yml
+
+  publish:
+    name: Publish the APK
+    needs: android
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # The earlier tags too, to tell what is new since the last version.
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: sympHH-arm64-v8a-apk
+          path: dist
+
+      - run: |
+          mv dist/sympHH-arm64-v8a.apk "dist/symphh-${TAG#v}-android-arm64.apk"
+          (cd dist && sha256sum *.apk > SHA256SUMS && cat SHA256SUMS)
+          flags=""
+          case "$TAG" in *-*) flags="--prerelease" ;; esac
+          previous="$(git describe --tags --abbrev=0 --match 'v*' "$TAG^" 2>/dev/null || true)"
+          gh release view "$TAG" > /dev/null 2>&1 \
+            || gh release create "$TAG" --verify-tag --title "sympHH for phones ${TAG#v}" --generate-notes \
+              ${previous:+--notes-start-tag "$previous"} $flags
+          gh release upload "$TAG" dist/* --clobber
+
+  publish-iphone:
+    name: Add the IPA
+    needs: [publish, iphone]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: sympHH-unsigned-ipa
+          path: dist
+
+      - run: |
+          cd dist
+          ipa="symphh-${TAG#v}-iphone-unsigned.ipa"
+          mv sympHH-unsigned.ipa "$ipa"
+          gh release download "$TAG" --pattern SHA256SUMS --output listed
+          { grep -v -F "$ipa" listed || true; sha256sum "$ipa"; } > SHA256SUMS
+          cat SHA256SUMS
+          gh release upload "$TAG" "$ipa" SHA256SUMS --clobber

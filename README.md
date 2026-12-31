@@ -5,8 +5,8 @@ local folders, Navidrome and other Subsonic servers, and Jellyfin. This is
 its version for phones: the same engine, with screens made for a finger.
 
 **It is new.** The Android app is tried in an emulator and on one phone with
-Android 16. For the iPhone there has been a test app, tried on one iPhone 11; the
-real one comes after Android's.
+Android 16. The iPhone app is built from the same code and has not been used on an
+iPhone yet: only a small test app before it has, on one iPhone 11.
 
 What is in it:
 
@@ -49,14 +49,17 @@ its owner's direction. Every commit says so in a co-author line.
 
 ## Installing it on Android
 
-It needs Android 8.0 or later on a 64-bit phone. Every push to `main` is
-built on GitHub: open the newest "Android build" under
-[Actions](https://github.com/symphh-rs/symphh-mobile/actions) (downloading
-takes a GitHub account), take `sympHH-arm64-v8a-apk` from its artifacts, unzip
-it and open the APK on the phone. Android asks whether the app you open it
-with may install others.
+It needs Android 8.0 or later on a 64-bit phone. Download the file that ends
+in `android-arm64.apk` from the newest
+[release](https://github.com/symphh-rs/symphh-mobile/releases) and open it on
+the phone. Android asks whether the app you open it with may install others.
+The app does not look for new versions itself.
 
-A newer build installs over an older one and keeps what is in the app. Builds
+Every push to `main` is built too: the newest "Android build" under
+[Actions](https://github.com/symphh-rs/symphh-mobile/actions) has it as
+`sympHH-arm64-v8a-apk` (downloading takes a GitHub account).
+
+A newer version installs over an older one and keeps what is in the app. Builds
 from before 31 December 2026 were each signed with a key of their own: such a
 one has to be uninstalled once, and with it go your sources, likes, playlists
 and queue.
@@ -73,9 +76,9 @@ says what. A computer the phone is plugged into can read it.
 
 ## Installing it on an iPhone
 
-Every push to the branch `ios` is built on GitHub: open the newest "iPhone build" under
-[Actions](https://github.com/symphh-rs/symphh-mobile/actions), and take
-`sympHH-unsigned-ipa` from its artifacts. The IPA is not signed. Install it
+Download the file that ends in `iphone-unsigned.ipa` from the newest
+[release](https://github.com/symphh-rs/symphh-mobile/releases) that has one.
+The IPA is not signed. Install it
 with a tool that signs with your own Apple ID as it installs (iloader,
 AltStore, SideStore). With a free Apple ID the app has to be signed again
 every seven days. Installing a newer build over an older one keeps your

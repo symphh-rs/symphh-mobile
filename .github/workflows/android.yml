@@ -1,6 +1,7 @@
-# Builds the app for Android, signs it, and starts it in an emulator. Nothing
-# is published: the APK is kept with the run, to be downloaded. The one to
-# install is `sympHH-arm64-v8a-apk`.
+# Builds the app for Android, signs it, and starts it in an emulator. The APK
+# is kept with the run, to be downloaded: the one to install is
+# `sympHH-arm64-v8a-apk`. For a version tag, release.yml calls this and
+# publishes it.
 name: Android build
 
 # `main` is the Android app. The iPhone's is built from the branch `ios`.
@@ -8,6 +9,12 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  workflow_call:
+    secrets:
+      ANDROID_KEYSTORE_BASE64:
+        required: false
+      ANDROID_KEYSTORE_PASSWORD:
+        required: false
 
 # A newer push stops the build of an older one.
 concurrency:
@@ -94,6 +101,10 @@ jobs:
           EXPECTED: 5ba7be860fb64e640dd88514352dc111add6600e5daad85edb929de21b2498c4
         run: |
           apk=dist/sympHH-arm64-v8a.apk
+          if [ -z "$KEYSTORE" ] && [ "$GITHUB_REF_TYPE" = tag ]; then
+            echo "::error::A release needs the signing key: no later version could be installed over this one."
+            exit 1
+          fi
           if [ -z "$KEYSTORE" ]; then
             echo "::warning::This repository has no signing key, so the APK keeps the one made for this build alone."
             exit 0

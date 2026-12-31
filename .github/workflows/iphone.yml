@@ -1,5 +1,5 @@
-# Builds the app for an iPhone. Nothing is published: the IPA is kept with the
-# run, to be downloaded.
+# Builds the app for an iPhone. The IPA is kept with the run, to be downloaded.
+# For a version tag, release.yml calls this and publishes it.
 #
 # Nothing but a Mac can build for iOS, so this is the only place it happens.
 name: iPhone build
@@ -10,6 +10,7 @@ on:
   push:
     branches: [ios]
   workflow_dispatch:
+  workflow_call:
 
 # A newer push stops the build of an older one.
 concurrency:

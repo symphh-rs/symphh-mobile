@@ -27,6 +27,8 @@ case "$target" in
 esac
 
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+# iOS takes numbers and dots only: 0.1.0 for 0.1.0-beta.
+version="${version%%-*}"
 build="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 
 # The oldest iOS the app is built to run on, as GPUI's example has it.
