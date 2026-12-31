@@ -10,6 +10,7 @@
 
 pub mod away;
 mod backup;
+mod equal;
 mod forms;
 mod keep;
 pub mod own;

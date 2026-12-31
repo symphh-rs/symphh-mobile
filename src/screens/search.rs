@@ -5,17 +5,17 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::assets::IconName as Lucide;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use symphh_engine::words::plural;
 
 use super::Hub;
 use super::lists;
+use crate::look::field;
 use crate::look::material::{Material as _, Palette};
 use crate::look::parts::{self, SIDE};
-use crate::look::typing;
 use crate::session::Found;
 
 /// A search that takes no longer than this is done with each letter typed.
@@ -224,47 +224,22 @@ impl Search {
     }
 
     fn draw_field(&self, p: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
-        let typed = !self.input.read(cx).value().is_empty();
-        let this = cx.entity().downgrade();
-        let on_return = move |window: &mut Window, cx: &mut App| {
-            this.update(cx, |this, cx| this.typed_all(window, cx)).ok();
-        };
-        h_flex()
-            .id("search-field")
-            .flex_none()
-            .mx(px(14.))
-            .mt(px(8.))
-            .h(parts::TOUCH)
-            .pl(px(16.))
-            .rounded_full()
-            .bg(p.surface_container_high)
-            // The icon and the ends are part of the field too.
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.input.update(cx, |input, cx| input.focus(window, cx));
-            }))
-            .child(parts::icon(Lucide::Search, 18., p.on_surface_variant))
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_w_0()
-                    .pl(px(10.))
-                    .child(Input::new(&self.input).appearance(false).px_0().text_size(px(14.5)).text_color(p.on_surface))
-                    .child(typing::listen_for_return(&self.input, self.input.focus_handle(cx), Rc::new(on_return))),
-            )
-            .when(typed, |field| {
-                field.child(parts::icon_button("clear", Lucide::X, p.on_surface_variant, p).on_click(cx.listener(
-                    |this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.input.update(cx, |input, cx| {
-                            input.set_value("", window, cx);
-                            input.focus(window, cx);
-                        });
-                        this.look(cx);
-                    },
-                )))
-            })
-            .when(!typed, |field| field.pr(px(16.)))
+        let (done, clear) = (cx.entity().downgrade(), cx.entity().downgrade());
+        field::search(
+            "search-field",
+            &self.input,
+            p,
+            move |window, cx| {
+                done.update(cx, |this, cx| this.typed_all(window, cx)).ok();
+            },
+            move |_, cx| {
+                clear.update(cx, |this, cx| this.look(cx)).ok();
+            },
+            cx,
+        )
+        .mx(px(14.))
+        .mt(px(8.))
+        .h(parts::TOUCH)
     }
 }
 

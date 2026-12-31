@@ -4,6 +4,7 @@
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use symphh_engine::config::StreamingFormat;
+use symphh_engine::equaliser::Band;
 
 use super::away::Tuned;
 use super::keep;
@@ -98,6 +99,12 @@ pub struct Curve {
     pub name: String,
     /// Decibels per band.
     pub gains: [f32; 10],
+    /// In place of those ten, bands that stand anywhere, and the pre-amp that
+    /// goes with them.
+    #[serde(default)]
+    pub bands: Vec<Band>,
+    #[serde(default)]
+    pub preamp: Option<f32>,
 }
 
 /// What is missing in the file, or not there at all, is as here. For the

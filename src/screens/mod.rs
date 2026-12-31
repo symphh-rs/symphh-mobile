@@ -16,6 +16,7 @@ mod section;
 mod setting;
 mod settings;
 mod path_sheet;
+mod profiles;
 mod sheets;
 mod sources;
 mod timing_sheet;
@@ -69,6 +70,8 @@ pub enum Page {
     Settings,
     /// One group of them.
     Setting(settings::Group),
+    /// Equaliser profiles for headphones.
+    Profiles,
 }
 
 /// A panel that comes up from the bottom.
@@ -414,6 +417,7 @@ impl Shell {
             Page::AddServer => cx.new(|cx| add_server::AddServer::new(hub, window, cx)).into(),
             Page::Settings => cx.new(|cx| settings::SettingsPage::new(hub, window, cx)).into(),
             Page::Setting(group) => cx.new(|cx| settings::GroupPage::new(hub, group, cx)).into(),
+            Page::Profiles => cx.new(|cx| profiles::Profiles::new(hub, window, cx)).into(),
         };
         self.opened().push(Opened { page, view });
         self.page = Slide::resting(0.);

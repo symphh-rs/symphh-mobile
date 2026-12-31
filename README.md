@@ -4,8 +4,8 @@
 local folders, Navidrome and other Subsonic servers, and Jellyfin. This is
 its version for phones: the same engine, with screens made for a finger.
 
-**It is new.** The Android app has run in an emulator and not yet on a real
-phone. For the iPhone there has been a test app, tried on one iPhone 11; the
+**It is new.** The Android app is tried in an emulator and on one phone with
+Android 16. For the iPhone there has been a test app, tried on one iPhone 11; the
 real one comes after Android's.
 
 What is in it:
@@ -21,8 +21,12 @@ What is in it:
 - playing with the screen off, and the lock screen's controls;
 - songs from servers kept on the phone after playing, up to a size you set,
   so that they play again without the network;
-- a ten-band equaliser with curves of your own, crossfade, volume levelling and
-  speed;
+- an equaliser with ten bands, or with as many as you like anywhere, moved
+  with a finger on their curve; it takes the profiles
+  [AutoEq](https://autoeq.app) has for thousands of headphones, by name or from
+  a file;
+- crossfade, volume levelling, speed, and a page that shows what happens to the
+  sound on its way to your ears;
 - settings, with a search, for what swipes and double taps do, how lists and
   lyrics look, which tabs there are and what Home shows, saved to a file if you
   like;

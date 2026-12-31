@@ -241,6 +241,28 @@ if adb emu gsm call 5550100 > /dev/null 2>&1; then
 fi
 adb shell input keyevent KEYCODE_BACK
 sleep 2
+
+# Under Sound and Equaliser: a profile for headphones, from the internet.
+tap 200 144
+sleep 2
+tap 200 100
+sleep 2
+picture 9f-equaliser
+tap 200 557
+sleep 8
+tap 200 81
+sleep 2
+adb shell input text hd600
+sleep 3
+picture 9g-profiles
+tap 200 146
+sleep 8
+picture 9h-profile
+adb shell pidof "$app" > /dev/null || fail "the app ended when a profile was picked"
+adb shell input keyevent KEYCODE_BACK
+sleep 2
+adb shell input keyevent KEYCODE_BACK
+sleep 2
 adb shell input keyevent KEYCODE_BACK
 sleep 2
 tap $((third + third / 2)) -30

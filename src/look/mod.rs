@@ -5,6 +5,8 @@ pub mod backdrop;
 pub mod bands;
 pub mod covers;
 pub mod drawing;
+pub mod field;
+pub mod graph;
 pub mod material;
 pub mod parts;
 pub mod scene;

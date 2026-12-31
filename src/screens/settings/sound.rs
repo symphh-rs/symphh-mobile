@@ -44,7 +44,7 @@ pub fn cards(rows: &Rows, session: &Session, p: Palette) -> Vec<Card> {
     };
     let hub = rows.hub.clone();
     let on = if effects.eq_on { "On" } else { "Off" };
-    let curve = equaliser::name_of(&effects.eq, &session.own.curves);
+    let curve = equaliser::name_of(effects, &session.own.curves);
     let between = match (playback.crossfade > 0., playback.gapless) {
         (true, _) => format!("{} s", playback.crossfade),
         (false, true) => "Gapless".into(),

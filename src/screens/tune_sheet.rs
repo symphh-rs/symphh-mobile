@@ -28,7 +28,7 @@ impl Render for TuneSheet {
         let (rows, hub) = (&self.rows, &self.rows.hub);
         let session = hub.session.read(cx);
         let effects = &session.settings.playback.effects;
-        let curve = equaliser::name_of(&effects.eq, &session.own.curves);
+        let curve = equaliser::name_of(effects, &session.own.curves);
         let sleep = SharedString::from(crate::session::away::said_sleep(session.sleep(), std::time::Instant::now()));
         let opens = |group: Group| {
             let hub = hub.clone();

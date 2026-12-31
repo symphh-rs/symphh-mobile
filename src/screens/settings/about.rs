@@ -28,12 +28,13 @@ use Mark::{Own, Sign};
 struct Credit(&'static str, &'static str, &'static str, Mark);
 
 /// Free services sympHH asks for things, run by other people at their own cost.
-const SERVICES: [Credit; 6] = [
+const SERVICES: [Credit; 7] = [
     Credit("Lyrics", "LRCLIB", "https://lrclib.net", Own("lrclib.png")),
     Credit("Original titles", "Apple Music catalogue", "https://music.apple.com", Own("apple-music.png")),
     Credit("Which release", "MusicBrainz", "https://musicbrainz.org", Own("musicbrainz.png")),
     Credit("Album covers", "Cover Art Archive", "https://coverartarchive.org", Sign(Lucide::Images)),
     Credit("Translation", "MyMemory", "https://mymemory.translated.net", Own("mymemory.png")),
+    Credit("Headphone profiles", "AutoEq", "https://autoeq.app", Sign(Lucide::Headphones)),
     Credit("Code and builds", "GitHub", SOURCE_CODE, Own("github.png")),
 ];
 

@@ -10,6 +10,7 @@ use gpui_kit::*;
 
 use super::{Hub, Sheet};
 use crate::look::bands::Bands;
+use crate::look::graph::Graph;
 use crate::look::material::Palette;
 use crate::look::parts::{self, TOUCH};
 use crate::look::slider::{self, Grips, Scale};
@@ -20,13 +21,14 @@ use crate::session::Session;
 pub struct Rows {
     pub hub: Hub,
     pub grips: Grips,
-    /// The equaliser's.
+    /// The equaliser's two kinds.
     pub bands: Bands,
+    pub graph: Graph,
 }
 
 impl Rows {
     pub fn new(hub: Hub) -> Self {
-        Self { hub, grips: Grips::default(), bands: Bands::default() }
+        Self { hub, grips: Grips::default(), bands: Bands::default(), graph: Graph::default() }
     }
 
     /// Something to do with the session when a row is tapped.

@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::Context;
 use serde::{Deserialize, Serialize};
+use symphh_engine::equaliser::Band;
 use symphh_engine::player::Effects;
 
 use super::Session;
@@ -34,16 +35,30 @@ pub struct Tuned {
     pub gains: [f32; 10],
     pub preamp: f32,
     pub balance: f32,
+    /// Bands that stand anywhere, and whether they are the ones that count.
+    #[serde(default)]
+    pub bands: Vec<Band>,
+    #[serde(default)]
+    pub parametric: bool,
 }
 
 impl Tuned {
     fn of(name: String, effects: &Effects) -> Self {
-        Self { name, on: effects.eq_on, gains: effects.eq, preamp: effects.preamp, balance: effects.balance }
+        Self {
+            name,
+            on: effects.eq_on,
+            gains: effects.eq,
+            preamp: effects.preamp,
+            balance: effects.balance,
+            bands: effects.bands.clone(),
+            parametric: effects.parametric,
+        }
     }
 
     fn set(&self, effects: &mut Effects) {
         (effects.eq_on, effects.eq) = (self.on, self.gains);
         (effects.preamp, effects.balance) = (self.preamp, self.balance);
+        (effects.parametric, effects.bands) = (self.parametric, self.bands.clone());
     }
 }
 
@@ -241,6 +256,7 @@ pub fn said_sleep(sleep: Sleep, now: Instant) -> String {
 mod tests {
     use std::time::{Duration, Instant};
 
+    use symphh_engine::equaliser::Band;
     use symphh_engine::player::Effects;
 
     use super::{Sleep, Tuned, said_sleep, starts};
@@ -265,6 +281,7 @@ mod tests {
     fn a_tuning_comes_back_as_it_was() {
         let mut effects = Effects { eq_on: true, preamp: -4., balance: 0.5, ..Default::default() };
         effects.eq[3] = 6.;
+        (effects.parametric, effects.bands) = (true, vec![Band::peak(3000., -2., 1.4)]);
         let tuned = Tuned::of("IEM".into(), &effects);
         let mut other = Effects { mono: true, ..Default::default() };
         tuned.set(&mut other);

@@ -18,19 +18,17 @@ mod resampling;
 pub mod sound;
 mod storage;
 
-use std::rc::Rc;
-
 use gpui_kit::assets::IconName as Lucide;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::setting::Rows;
 use super::{Hub, Page, visual_sheet};
+use crate::look::field;
 use crate::look::material::{Material as _, Palette};
 use crate::look::parts;
-use crate::look::typing;
 use crate::phone;
 use crate::session::Session;
 
@@ -305,49 +303,6 @@ impl SettingsPage {
         Self { rows: Rows::new(hub), input, _typed: typed }
     }
 
-    fn draw_field(&self, p: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
-        let typed = !self.input.read(cx).value().is_empty();
-        h_flex()
-            .id("settings-search")
-            .flex_none()
-            .mx(px(12.))
-            .h(px(48.))
-            .pl(px(16.))
-            .rounded_full()
-            .bg(p.surface_container_high)
-            // The icon and the ends are part of the field too.
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.input.update(cx, |input, cx| input.focus(window, cx));
-            }))
-            .child(parts::icon(Lucide::Search, 18., p.on_surface_variant))
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_w_0()
-                    .pl(px(10.))
-                    .child(Input::new(&self.input).appearance(false).px_0().text_size(px(14.5)).text_color(p.on_surface))
-                    .child(typing::listen_for_return(
-                        &self.input,
-                        self.input.focus_handle(cx),
-                        Rc::new(|window: &mut Window, cx: &mut App| window.blur(cx)),
-                    )),
-            )
-            .when(typed, |field| {
-                field.child(parts::icon_button("clear", Lucide::X, p.on_surface_variant, p).on_click(cx.listener(
-                    |this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.input.update(cx, |input, cx| {
-                            input.set_value("", window, cx);
-                            input.focus(window, cx);
-                        });
-                        cx.notify();
-                    },
-                )))
-            })
-            .when(!typed, |field| field.pr(px(16.)))
-    }
-
     fn draw_groups(&self, p: Palette) -> Vec<AnyElement> {
         let group = |&group: &Group| {
             let hub = self.rows.hub.clone();
@@ -414,7 +369,7 @@ impl Render for SettingsPage {
         v_flex()
             .size_full()
             .child(parts::page_bar(&self.rows.hub, Some("Settings".into()), None, cx))
-            .child(self.draw_field(p, cx).mb(px(4.)))
+            .child(field::search("settings-search", &self.input, p, |window, cx| window.blur(cx), |_, _| {}, cx).mb(px(4.)))
             .child(scrolled("settings", &self.rows.hub, cards, window, cx))
     }
 }
