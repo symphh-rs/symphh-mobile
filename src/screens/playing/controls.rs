@@ -111,7 +111,10 @@ impl NowPlaying {
             .justify_between()
             .text_size(px(12.))
             .text_color(p.on_surface_variant)
-            .child(time(self.reached(cx).1))
+            .child(match self.hub.session.read(cx).is_waiting() && self.scrub.is_none() {
+                true => div().child("Loading…"),
+                false => time(self.reached(cx).1),
+            })
             .child(time(self.hub.session.read(cx).length()))
     }
 

@@ -57,6 +57,10 @@ pub struct Said {
     pub finished: bool,
     /// The playing song's own sample rate.
     pub rate: Option<u32>,
+    /// The song is silent for now: the rest of it has yet to arrive.
+    pub waiting: bool,
+    /// All that came of the song has been played, and no more will come.
+    pub broken: bool,
     position: Duration,
     read: Instant,
     moving: bool,
@@ -72,6 +76,8 @@ impl Said {
             loaded: 0,
             finished: true,
             rate: None,
+            waiting: false,
+            broken: false,
             position: Duration::ZERO,
             read: Instant::now(),
             moving: false,
@@ -572,6 +578,7 @@ impl Runner {
         let Some(player) = &self.player else { return };
         let finished = player.finished();
         let lost = player.output_lost();
+        let waiting = player.waiting();
         let now = Said {
             done: self.done,
             open: true,
@@ -579,9 +586,11 @@ impl Runner {
             loaded: player.loaded(),
             finished,
             rate: player.song_rate(),
+            waiting,
+            broken: player.broken_off(),
             position: player.position(),
             read: Instant::now(),
-            moving: !self.paused && !finished && !lost,
+            moving: !self.paused && !finished && !lost && !waiting,
             speed: self.speed,
         };
         if let Ok(mut said) = self.said.lock() {

@@ -190,16 +190,24 @@ pub struct Session {
     next_up: Option<usize>,
     preloaded: Option<(TrackKey, Option<Conversion>, sources::Fetched)>,
     preloading: Option<(TrackKey, Option<Conversion>)>,
-    /// The song handed to the player to follow without a gap: the file it is
-    /// kept in, or what it takes in memory.
-    lined_up: Option<(Option<PathBuf>, usize)>,
+    /// A song has been handed to the player to follow without a gap. Inside,
+    /// what holds it, where it is from a server.
+    lined_up: Option<Option<sources::Song>>,
     /// Whether the player holds the song that is on, so that Play goes on with
     /// it and does not have to fetch it first.
     on_deck: bool,
     arrived: HashMap<TrackKey, sources::Arrived>,
     unconvertible: HashSet<TrackKey>,
-    playing_file: Option<PathBuf>,
-    playing_bytes: usize,
+    /// What holds the playing song, where it is from a server.
+    playing_song: Option<sources::Song>,
+    /// Whether that is still on its way while it plays.
+    coming: bool,
+    /// Where the song was asked for again, after it had broken off there.
+    taken_up: Option<f32>,
+    /// Since when a song that is to sound has been waited for.
+    silent_since: Option<Instant>,
+    /// Whether that has taken long enough to say so.
+    waits: bool,
     /// Where to take a song up again, from the last time the app was open.
     resume_at: Option<f32>,
     listening: Option<Listening>,
@@ -311,8 +319,11 @@ impl Session {
             on_deck: false,
             arrived: HashMap::new(),
             unconvertible: HashSet::new(),
-            playing_file: None,
-            playing_bytes: 0,
+            playing_song: None,
+            coming: false,
+            taken_up: None,
+            silent_since: None,
+            waits: false,
             resume_at: None,
             listening: None,
             reporter: Reporter::start(),
