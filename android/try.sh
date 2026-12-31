@@ -112,6 +112,40 @@ tap 100 -52
 # sheet takes the taps until it is gone.
 sleep 5
 
+# A server's password is typed without the keyboard starting anew at each key:
+# one that shows its digits would go back to its letters.
+starts() { adb shell dumpsys input_method | grep -oE 'StartInput #[0-9]+' | tail -1 | tr -dc 0-9; }
+shown() { adb shell dumpsys input_method | grep 'mInputShown=true' > /dev/null; }
+adb shell settings put secure show_ime_with_hard_keyboard 1
+tap 200 388
+sleep 3
+# From the address to the name, and on to the password.
+tap 200 200
+sleep 3
+adb shell input keyevent KEYCODE_ENTER
+sleep 1
+adb shell input keyevent KEYCODE_ENTER
+sleep 3
+picture 3a-password
+if shown; then
+    keys="$(adb shell dumpsys window | tr -d '\r' | grep -oE 'type=ime frame=\[0,[0-9]+' | sed 's/.*,//' | sort -n | tail -1)"
+    before="$(starts)"
+    for part in 4 5 6; do
+        adb shell input tap $((wide * part / 10)) $((keys + (foot - keys) * 55 / 100))
+        sleep 1
+    done
+    after="$(starts)"
+    picture 3b-typed
+    echo "the keyboard began $((after - before)) times while three keys were pressed"
+    [ "$after" = "$before" ] || fail "the keyboard starts anew while a password is typed"
+    adb shell input keyevent KEYCODE_BACK
+    sleep 2
+else
+    echo "::warning::no keyboard came up to type a password with"
+fi
+adb shell input keyevent KEYCODE_BACK
+sleep 3
+
 # The phone's own music, which Android asks the person about first.
 tap 200 480
 sleep 3

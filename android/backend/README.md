@@ -25,6 +25,8 @@ What was changed to fit it to 0.3.0:
   iPhone's, GPUI's default.
 - `src/android/text_input.rs`: a keyboard is asked not to learn from a field
   without suggestions.
+- `java/dev/zed/gpui/MirrorText.java` is new, taken out of `GpuiActivity`: a
+  field that hides its text no longer restarts the keyboard at every key.
 - `src/android/back.rs` is new: 0.3.0 never says what Back does, so the app
   does, through `on_back`.
 - `src/android/display.rs`, `src/android/window.rs`: the app can have all of it

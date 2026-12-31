@@ -391,7 +391,7 @@ public class GpuiActivity extends NativeActivity {
             int oldComposeStart = composeStart;
             int oldComposeEnd = composeEnd;
             int oldBase = base;
-            boolean textChanged = textDiffers(state[0], text);
+            boolean textChanged = MirrorText.differs(base, mirror, state[0], text);
             boolean editorChanged = state[5] != inputType || state[6] != imeOptions;
             session = nextSession;
             base = state[0];
@@ -417,21 +417,6 @@ public class GpuiActivity extends NativeActivity {
                     || composeStart != oldComposeStart || composeEnd != oldComposeEnd) {
                 imm.updateSelection(this, selectionStart(), selectionEnd(), composeStart, composeEnd);
             }
-        }
-
-        /**
-         * Whether the pushed text differs from the mirror over the text that both cover. The
-         * mirror holds the text around the selection, so the window moves as the caret does, and
-         * a push after one of the keyboard's own edits covers a shifted range of the same text.
-         * Only the shared range is compared: it is the text the keyboard saw, and a change there
-         * is one its edits do not explain. Two windows that share no text differ unless both are empty.
-         */
-        private boolean textDiffers(int nextBase, String text) {
-            int start = Math.max(base, nextBase);
-            int end = Math.min(base + mirror.length(), nextBase + text.length());
-            if (start >= end) return mirror.length() != 0 || !text.isEmpty();
-            return !mirror.subSequence(start - base, end - base).toString()
-                    .equals(text.substring(start - nextBase, end - nextBase));
         }
 
         /**
