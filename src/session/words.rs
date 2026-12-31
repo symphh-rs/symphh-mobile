@@ -96,7 +96,10 @@ impl Session {
         let (song_no, online) = (self.song_no, self.settings.auto_fetch);
         let key = track.key();
         let choice = self.collections.lyrics.iter().find(|pick| pick.track == key).map_or(LyricsChoice::Auto, |pick| pick.choice);
-        let task = cx.background_executor().spawn(async move {
+        // The same as for the song itself: none are looked for in passing.
+        let settles = self.settles();
+        let executor = cx.background_executor().clone();
+        let find = async move {
             let found = sources::lyrics(&source, &track, online, choice)?;
             let origin = found.as_ref().map(|found| found.origin);
             let lines = found.map(|found| parse_lyrics(&found.text)).unwrap_or_default();
@@ -106,9 +109,15 @@ impl Session {
             let read = readings_of(&lines);
             let texts: Vec<String> = lines.iter().map(|line| line.text.clone()).collect();
             anyhow::Ok((lines, read, sources::translate::source_language(&texts, japanese), origin, read_with))
-        });
+        };
         cx.spawn(async move |this, cx| {
-            let result = task.await;
+            if !settles.is_zero() {
+                executor.timer(settles).await;
+                if !this.update(cx, |this, _| this.song_no == song_no).unwrap_or(false) {
+                    return;
+                }
+            }
+            let result = executor.spawn(find).await;
             this.update(cx, |this, cx| {
                 // Another song started meanwhile.
                 if this.song_no != song_no {

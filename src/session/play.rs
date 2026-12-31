@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui_kit::Context;
@@ -11,7 +12,7 @@ use symphh_engine::config::{self, Playback, Repeat, Settings, SourceKind, Stream
 use symphh_engine::library::{Locator, Track, TrackKey};
 use symphh_engine::player::Audio;
 use symphh_engine::scrobble::Listening;
-use symphh_engine::sources::{self, Codec, Conversion, Fetched, Song};
+use symphh_engine::sources::{self, Codec, Conversion, Fetched, Song, Waiting};
 
 use super::keep::Bookmark;
 use super::own::Own;
@@ -30,6 +31,10 @@ const STILL_PLAYING_EVERY: Duration = Duration::from_secs(10);
 const FAILED_AT_MOST: u32 = 3;
 /// How long a song may be waited for before it is said.
 const SAY_AFTER: Duration = Duration::from_millis(500);
+/// A song put on this soon after another one is one of several that are passed
+/// by, and is fetched only once it has been on for a moment.
+const HURRY: Duration = Duration::from_millis(700);
+const SETTLES: Duration = Duration::from_millis(350);
 /// A song that breaks off this few seconds after the place where it did so
 /// before gets no further by being asked for again.
 const NO_FURTHER: f32 = 5.;
@@ -42,9 +47,9 @@ struct Opened {
     arrived: sources::Arrived,
 }
 
-fn open(fetched: Fetched) -> Opened {
+fn open(fetched: Fetched, stop: &AtomicBool) -> Opened {
     let Fetched { song, arrived } = fetched;
-    Opened { audio: song.open(), song, arrived }
+    Opened { audio: song.open_unless(stop), song, arrived }
 }
 
 /// The copy to ask a server for in place of a song's own file. `failed`: a
@@ -491,11 +496,20 @@ impl Session {
         self.on_deck = false;
     }
 
+    /// How long the song that is on has yet to stay on before a server is asked
+    /// for anything of it. Nothing unless it is one of several in a row.
+    pub(super) fn settles(&self) -> Duration {
+        let on_for = self.put_on_at.map_or(SETTLES, |put_on| put_on.elapsed());
+        if self.hurried { SETTLES.saturating_sub(on_for) } else { Duration::ZERO }
+    }
+
     /// Forget what belonged to the song before. Leaves the sound alone.
     fn begin_song(&mut self, cx: &mut Context<Self>) {
         self.song_over();
         self.song_no += 1;
         self.loading = false;
+        self.waiting = None;
+        self.hurried = self.put_on_at.replace(Instant::now()).is_some_and(|before| before.elapsed() < HURRY);
         self.taken_up = None;
         self.elapsed = 0.;
         self.lined_up = None;
@@ -581,6 +595,10 @@ impl Session {
         // way already, as the one that was to follow.
         self.keep_hold(None);
         self.preloading = None;
+        self.waiting_next = None;
+        let waiting = Waiting::default();
+        let stop = waiting.stop();
+        self.waiting = Some(waiting);
         let ahead = self.preloaded.take_if(|(_, _, fetched)| !fetched.song.is_here());
         let begun = ahead
             .filter(|(key, asked, fetched)| {
@@ -588,21 +606,28 @@ impl Session {
             })
             .map(|(_, _, fetched)| fetched);
         let (limit, keep) = (self.cache_limit(), self.songs_in_use());
-        let task = cx.background_executor().spawn({
-            let track = track.clone();
-            async move {
-                let fetched = match begun {
-                    Some(fetched) => fetched,
-                    None => sources::song(&source, &track, copy, limit, &keep)?,
-                };
-                anyhow::Ok(open(fetched))
-            }
-        });
+        let settles = if begun.is_none() { self.settles() } else { Duration::ZERO };
+        let executor = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
+            // A server is not asked for songs that are only passed by.
+            if !settles.is_zero() {
+                executor.timer(settles).await;
+            }
+            let given_up = stop.clone();
+            let task = executor.spawn({
+                let track = track.clone();
+                async move {
+                    let fetched = match begun {
+                        Some(fetched) => fetched,
+                        None => sources::song(&source, &track, copy, limit, &keep, &stop)?,
+                    };
+                    anyhow::Ok(open(fetched, &stop))
+                }
+            });
             let result = task.await;
             this.update(cx, |this, cx| {
                 // Something else was put on while this was on its way.
-                if this.song_no != song_no {
+                if this.song_no != song_no || given_up.load(Ordering::Relaxed) {
                     return;
                 }
                 let copied = result.as_ref().is_ok_and(|opened| opened.arrived.converted);
@@ -793,7 +818,7 @@ impl Session {
         }
         let (_, _, fetched) = self.preloaded.take()?;
         let copy = fetched.arrived.converted;
-        match self.take_in(&track, open(fetched)) {
+        match self.take_in(&track, open(fetched, &AtomicBool::new(false))) {
             // A copy that will not play: the song itself is fetched in its turn.
             (Err(err), _) if copy => {
                 log::warn!("a converted copy would not play ({err:#}); the song itself is fetched");
@@ -840,15 +865,18 @@ impl Session {
             return;
         }
         self.preloading = Some(wanted.clone());
+        let waiting = Waiting::default();
+        let (stop, given_up) = (waiting.stop(), waiting.stop());
+        self.waiting_next = Some(waiting);
         let task = cx.background_executor().spawn({
             let (track, copy) = (track.clone(), wanted.1);
-            async move { sources::song(&source, &track, copy, limit, &keep) }
+            async move { sources::song(&source, &track, copy, limit, &keep, &stop) }
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
                 // Another may be the one to follow by now.
-                if this.preloading.as_ref() != Some(&wanted) {
+                if this.preloading.as_ref() != Some(&wanted) || given_up.load(Ordering::Relaxed) {
                     return;
                 }
                 this.preloading = None;

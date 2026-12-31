@@ -36,7 +36,7 @@ use symphh_engine::library::{Library, LyricLine, LyricsTiming, SourceArtist, Tra
 use symphh_engine::romanize::Ruby;
 use symphh_engine::scrobble::{Listening, Reporter};
 use symphh_engine::sources::subsonic::PlaylistInfo;
-use symphh_engine::sources::{self, Conversion};
+use symphh_engine::sources::{self, Conversion, Waiting};
 
 use crate::deck::Deck;
 use crate::look::material::{self, Rgb};
@@ -190,6 +190,14 @@ pub struct Session {
     next_up: Option<usize>,
     preloaded: Option<(TrackKey, Option<Conversion>, sources::Fetched)>,
     preloading: Option<(TrackKey, Option<Conversion>)>,
+    /// The fetching of the song that is on, and of the one to follow, while
+    /// they are waited for. Without these they are given up.
+    waiting: Option<Waiting>,
+    waiting_next: Option<Waiting>,
+    /// When the song that is on was put on, and whether that was right after
+    /// another one: somebody is pressing "next" again and again.
+    put_on_at: Option<Instant>,
+    hurried: bool,
     /// A song has been handed to the player to follow without a gap. Inside,
     /// what holds it, where it is from a server.
     lined_up: Option<Option<sources::Song>>,
@@ -317,6 +325,10 @@ impl Session {
             next_up: None,
             preloaded: None,
             preloading: None,
+            waiting: None,
+            waiting_next: None,
+            put_on_at: None,
+            hurried: false,
             lined_up: None,
             on_deck: false,
             arrived: HashMap::new(),
