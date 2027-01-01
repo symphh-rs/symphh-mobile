@@ -194,6 +194,8 @@ pub struct Session {
     deck: Deck,
     elapsed: f32,
     next_up: Option<usize>,
+    /// That one would not open when it was to be lined up.
+    next_failed: bool,
     preloaded: Option<(TrackKey, Option<Conversion>, sources::Fetched)>,
     preloading: Option<(TrackKey, Option<Conversion>)>,
     /// The fetching of the song that is on, and of the one to follow, while
@@ -333,6 +335,7 @@ impl Session {
             deck,
             elapsed: 0.,
             next_up: None,
+            next_failed: false,
             preloaded: None,
             preloading: None,
             waiting: None,

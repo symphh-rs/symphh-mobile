@@ -52,6 +52,23 @@ fn open(fetched: Fetched, stop: &AtomicBool) -> Opened {
     Opened { audio: song.open_unless(stop), song, arrived }
 }
 
+/// Open the song that is to follow, unless it would not open before: `failed`
+/// keeps that. It would only fail again with every tick until the playing one
+/// is over. What is wrong with it is said when its turn comes.
+fn open_once(failed: &mut bool, open: impl FnOnce() -> Option<(anyhow::Result<Audio>, Option<Song>)>) -> Option<(Audio, Option<Song>)> {
+    if *failed {
+        return None;
+    }
+    match open()? {
+        (Ok(audio), song) => Some((audio, song)),
+        (Err(err), _) => {
+            log::warn!("lining up the next song: {err:#}");
+            *failed = true;
+            None
+        }
+    }
+}
+
 /// The copy to ask a server for in place of a song's own file. `failed`: a
 /// copy of this song was no use earlier in this run.
 fn copy_to_ask(wanted: Option<Conversion>, track: &Track, server: bool, failed: bool) -> Option<Conversion> {
@@ -913,6 +930,7 @@ impl Session {
         if self.lined_up.is_some() {
             return;
         }
+        self.next_failed = false;
         self.next_up = self.follower(true);
         if self.next_up.is_none() && self.own.goes_on && self.add_others() {
             self.next_up = self.follower(true);
@@ -1207,14 +1225,12 @@ impl Session {
             }
         } else if (playback.gapless || joined) && self.lined_up.is_none() && left <= 4. && self.is_ready(next) {
             let gain = self.queue.get(next).map_or(0., |track| self.gain_of(track));
-            match self.ready_audio(next) {
-                Some((Ok(audio), song)) => {
-                    self.deck.line_up(audio, gain);
-                    self.lined_up = Some(song);
-                }
-                Some((Err(err), _)) => log::warn!("lining up the next song: {err:#}"),
-                None => {}
+            let mut failed = self.next_failed;
+            if let Some((audio, song)) = open_once(&mut failed, || self.ready_audio(next)) {
+                self.deck.line_up(audio, gain);
+                self.lined_up = Some(song);
             }
+            self.next_failed = failed;
         }
     }
 
@@ -1448,5 +1464,38 @@ impl Session {
             log::warn!("the place in the queue was not saved: {err:#}");
         }
         self.saved = now;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use symphh_engine::player::Audio;
+
+    use super::open_once;
+
+    #[test]
+    fn a_next_song_that_will_not_open_is_tried_once() {
+        let gone = std::env::temp_dir().join("symphh-mobile-there-is-no-such-song.flac");
+        let (mut failed, mut tries) = (false, 0);
+        for _tick in 0..40 {
+            let opened = open_once(&mut failed, || {
+                tries += 1;
+                Some((Audio::from_file(&gone), None))
+            });
+            assert!(opened.is_none());
+        }
+        assert_eq!(tries, 1);
+    }
+
+    #[test]
+    fn a_next_song_that_is_not_here_yet_is_waited_for() {
+        let (mut failed, mut tries) = (false, 0);
+        for _tick in 0..5 {
+            open_once(&mut failed, || {
+                tries += 1;
+                None
+            });
+        }
+        assert_eq!(tries, 5);
     }
 }
