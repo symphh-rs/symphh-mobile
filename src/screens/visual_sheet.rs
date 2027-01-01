@@ -232,7 +232,7 @@ pub fn draw_words(rows: &Rows, session: &Session, p: Palette) -> Div {
                 // Turned on, it is fetched for this song if it isn't here yet.
                 let shows = !session.english.is_empty() && session.show_english;
                 if on && !shows && session.translation != Translation::Working && session.can_translate() {
-                    session.toggle_translation(cx);
+                    session.toggle_translation(false, cx);
                 }
             }))
         })

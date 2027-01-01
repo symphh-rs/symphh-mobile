@@ -75,8 +75,12 @@ pub fn cards(rows: &Rows, session: &Session, p: Palette) -> Vec<Card> {
                 .into_any_element()
             })
             .line(
-                "One song timing clock",
-                spread("One song's lyrics are moved in the player, with the clock over them.", p).pb(px(4.)),
+                "One song timing clock from source own online machine",
+                spread(
+                    "One song's lyrics are moved in the player, with the clock over them. Where they come from is chosen there too.",
+                    p,
+                )
+                .pb(px(4.)),
             ),
         Card::named("Japanese, Chinese, Korean")
             .line(

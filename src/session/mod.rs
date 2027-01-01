@@ -254,7 +254,10 @@ pub struct Session {
     pub show_english: bool,
     pub lyric_timing: LyricsTiming,
     /// Whether they were found online, and are not the song's own.
-    lyrics_online: Option<bool>,
+    pub lyrics_online: Option<bool>,
+    /// Whether the song has lyrics of its own, also while others show.
+    pub lyrics_own: bool,
+    asking: words::Asking,
     /// Goes up when the lines on the screen change: others, or taller ones.
     pub lyrics_rev: u64,
     language: Option<&'static str>,
@@ -366,6 +369,8 @@ impl Session {
             show_english: true,
             lyric_timing: LyricsTiming::default(),
             lyrics_online: None,
+            lyrics_own: false,
+            asking: Default::default(),
             lyrics_rev: 0,
             language: None,
             dictionaries: HashMap::new(),

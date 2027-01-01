@@ -567,6 +567,9 @@ impl Session {
         self.translation = Translation::None;
         self.lyric_timing = Default::default();
         self.lyrics_online = None;
+        self.lyrics_own = false;
+        // An answer that is still on its way is about the song before.
+        self.asking.anew();
         self.lyrics_rev += 1;
         self.update_scheme(cx);
         cx.notify();

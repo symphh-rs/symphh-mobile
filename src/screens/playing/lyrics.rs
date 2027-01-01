@@ -9,7 +9,7 @@ use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use symphh_engine::config::LyricsSize;
+use symphh_engine::config::{LyricsChoice, LyricsSize};
 use symphh_engine::library::{current_lyric, lyric_move};
 use symphh_engine::romanize::Ruby;
 
@@ -18,7 +18,7 @@ use super::controls::lit;
 use crate::look::material::Palette;
 use crate::look::parts;
 use crate::look::seek::settled;
-use crate::screens::{Hub, Sheet};
+use crate::screens::{Hub, Sheet, timing_sheet};
 use crate::session::{Lyrics, Session, Translation};
 
 /// The size of the words, of the furigana over them, of the reading in Latin
@@ -487,12 +487,13 @@ impl NowPlaying {
             };
             let colour = lit(shown, p);
             parts::icon_button("translate", Lucide::Languages, colour.opacity(strength), p).on_click(cx.listener(
-                |this, _, _, cx| this.hub.session.update(cx, |session, cx| session.toggle_translation(cx)),
+                |this, _, _, cx| this.hub.session.update(cx, |session, cx| session.toggle_translation(false, cx)),
             ))
         });
-        let time = session.lyrics_timed().then(|| {
+        let time = timing_sheet::is_of_use(session).then(|| {
             let hub = self.hub.clone();
-            parts::icon_button("lyrics-timing", Lucide::Timer, lit(session.lyric_timing.is_set(), p), p)
+            let set = session.lyric_timing.is_set() || session.lyrics_choice() != LyricsChoice::Auto;
+            parts::icon_button("lyrics-timing", Lucide::Timer, lit(set, p), p)
                 .on_click(move |_, window, cx| hub.sheet(Sheet::Timing, window, cx))
         });
         let cover = parts::cover(track.cover.as_ref(), &track.album, px(40.), px(9.));

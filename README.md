@@ -14,7 +14,8 @@ What is in it:
   Jellyfin, and music you copy onto the phone;
 - songs, albums, artists, playlists and a search over everything;
 - lyrics that follow the song, with furigana and a reading in Latin letters
-  over and under Japanese, and a translation;
+  over and under Japanese, and a translation; for each song its own or the ones
+  found online;
 - a queue you can rearrange, colours taken from the cover;
 - a visualiser over the whole screen, with the desktop app's twelve styles, two
   of the phone's own, and lyrics above or below;
@@ -102,7 +103,8 @@ What you play is told to your own servers. For lyrics
 that neither the song nor your server has it asks LRCLIB, with the iTunes
 Store's help in finding the song, and for a missing album cover the iTunes
 Store, MusicBrainz and the Cover Art Archive; they get the artist's and the
-song's or album's name. Both can be switched off in Settings. A translation is
+song's or album's name. Both can be switched off in Settings. Even then LRCLIB
+is asked about a song that you choose the online lyrics for. A translation is
 looked for at LRCLIB and made by MyMemory, and only when you ask for one, also
 with the rest switched off. A Japanese dictionary comes from GitHub, once you
 have picked one.
