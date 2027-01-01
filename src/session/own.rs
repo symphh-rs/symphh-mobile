@@ -217,8 +217,9 @@ pub struct Own {
     pub volume: u32,
     /// How long pausing fades the sound out, and going on fades it in.
     pub fade_secs: f32,
-    /// Fade around a jump within a song.
+    /// Fade around a jump within a song, and out of it when another is put on.
     pub fade_seek: bool,
+    pub fade_skip: bool,
     /// Songs that follow each other on an album are joined, not blended.
     pub albums_whole: bool,
     /// Previous begins the song again once it has played for a moment.
@@ -297,6 +298,7 @@ impl Default for Own {
             volume: 100,
             fade_secs: 0.15,
             fade_seek: false,
+            fade_skip: false,
             albums_whole: false,
             previous_restarts: true,
             jump_secs: 10,
@@ -319,6 +321,13 @@ impl Own {
     /// How the app gets on with others that make a sound.
     pub fn manners(&self) -> Manners {
         Manners { notices: self.notices, mixes: self.mixes, tells_silence: self.silence_pauses }
+    }
+
+    /// How many seconds going to another song and jumping within one take, 0
+    /// where they are not faded.
+    pub fn cuts(&self) -> (f32, f32) {
+        let secs = |fades: bool| if fades { self.fade_secs } else { 0. };
+        (secs(self.fade_skip), secs(self.fade_seek))
     }
 
     /// The tab the app opens on, and that Android's Back ends at. Home where
@@ -458,6 +467,18 @@ mod tests {
         std::fs::write(&file, r#"{"album_sort": "mood", "track_sort": "songs", "artist_sort": "songs"}"#).unwrap();
         assert_eq!(Own::load(&place), Own { artist_sort: ArtistSort::Songs, ..Own::default() });
         let _ = std::fs::remove_dir_all(place.home);
+    }
+
+    #[test]
+    fn skips_and_jumps_fade_only_where_that_is_asked_for() {
+        let own: Own = serde_json::from_str(r#"{"fade_secs": 0.3}"#).unwrap();
+        assert_eq!((own.fade_skip, own.cuts()), (false, (0., 0.)));
+        let skips = Own { fade_skip: true, ..own };
+        assert_eq!(skips.cuts(), (0.3, 0.));
+        assert_eq!(serde_json::from_str::<Own>(&serde_json::to_string(&skips).unwrap()).unwrap(), skips);
+        // As it was set before there were faded skips.
+        let jumps: Own = serde_json::from_str(r#"{"fade_secs": 0.3, "fade_seek": true}"#).unwrap();
+        assert_eq!(jumps.cuts(), (0., 0.3));
     }
 
     #[test]

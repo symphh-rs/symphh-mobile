@@ -288,7 +288,7 @@ impl Session {
         let own = own::Own::load(&place);
         let playback = &settings.playback;
         let volume = own.volume as f32 / 100.;
-        let deck = Deck::start(playback.effects.clone(), playback.speed, playback.keep_pitch, volume);
+        let deck = Deck::start(playback.effects.clone(), playback.speed, playback.keep_pitch, volume, own.cuts());
         parts::set_rows(own.compact, own.row_covers);
         phone::set_scale(settings.interface_scale());
         let mut this = Self {
@@ -460,10 +460,13 @@ impl Session {
     }
 
     pub fn try_own(&mut self, change: impl FnOnce(&mut own::Own), cx: &mut Context<Self>) {
-        let before = self.own.manners();
+        let before = (self.own.manners(), self.own.cuts());
         change(&mut self.own);
-        if self.own.manners() != before {
+        if self.own.manners() != before.0 {
             phone::set_manners(self.own.manners());
+        }
+        if self.own.cuts() != before.1 {
+            self.deck.set_cuts(self.own.cuts());
         }
         parts::set_rows(self.own.compact, self.own.row_covers);
         // Its buttons and its picture are among them.

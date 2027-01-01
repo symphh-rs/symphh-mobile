@@ -2,11 +2,12 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use symphh_engine::player::LONGEST_CUT;
 
 use super::Card;
 use crate::look::material::Palette;
 use crate::look::slider::Scale;
-use crate::screens::setting::Rows;
+use crate::screens::setting::{Rows, spread};
 use crate::session::Session;
 
 const CROSSFADE: Scale = Scale::new(0., 12., 0.5);
@@ -22,6 +23,7 @@ pub fn draw_crossfade(rows: &Rows, session: &Session, p: Palette) -> Div {
 pub fn cards(rows: &Rows, session: &Session, p: Palette) -> Vec<Card> {
     let (playback, own) = (&session.settings.playback, &session.own);
     let blends = playback.crossfade > 0.;
+    let cuts = own.fade_seek || own.fade_skip;
     vec![
         Card::named("Between songs")
             .line("Crossfade blend overlap", draw_crossfade(rows, session, p))
@@ -62,11 +64,19 @@ pub fn cards(rows: &Rows, session: &Session, p: Palette) -> Vec<Card> {
                     session.change_own(|own| own.fade_seek = on, cx)
                 }),
             )
-            .line_if(playback.fade_on_pause || own.fade_seek, "Fade length", || {
-                rows.amount("fade-length", "Length", thousandths(own.fade_secs), FADE, own.fade_secs, p, |session, secs, cx| {
+            .line(
+                "Fade when skipping to another song next previous click",
+                rows.switch("fade-skip", "When skipping to another song", None, own.fade_skip, p, |session, on, cx| {
+                    session.change_own(|own| own.fade_skip = on, cx)
+                }),
+            )
+            .line_if(playback.fade_on_pause || cuts, "Fade length", || {
+                let length = rows.amount("fade-length", "Length", thousandths(own.fade_secs), FADE, own.fade_secs, p, |session, secs, cx| {
                     session.try_own(|own| own.fade_secs = secs, cx)
-                })
-                .into_any_element()
+                });
+                // The player makes those no longer: a button is to answer.
+                let shorter = cuts && own.fade_secs > LONGEST_CUT;
+                length.children(shorter.then(|| spread("Jumps and skips take half a second at most", p))).into_any_element()
             }),
     ]
 }

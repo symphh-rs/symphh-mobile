@@ -563,8 +563,7 @@ impl Session {
             self.resume_at = (to > 0.).then_some(to);
         } else {
             let at = Duration::from_secs_f32(to);
-            let fade = if self.own.fade_seek { self.own.fade_secs } else { 0. };
-            self.deck.seek(at, fade);
+            self.deck.seek(at);
             if let Some(listening) = &mut self.listening {
                 listening.moved_to(at);
             }
@@ -1241,7 +1240,7 @@ impl Session {
         log::error!("the sound is stuck; it is started anew");
         let playback = &self.settings.playback;
         let volume = self.own.volume as f32 / 100.;
-        self.deck = Deck::start(playback.effects.clone(), playback.speed, playback.keep_pitch, volume);
+        self.deck = Deck::start(playback.effects.clone(), playback.speed, playback.keep_pitch, volume, self.own.cuts());
         self.on_deck = false;
         self.lined_up = None;
         self.playing = false;

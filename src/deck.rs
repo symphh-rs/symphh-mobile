@@ -14,9 +14,6 @@ use std::time::{Duration, Instant};
 
 use symphh_engine::player::{Audio, Effects, Player, Snapshot};
 
-/// How long the sound takes to go before a jump that is faded.
-const DIP: f32 = 0.04;
-
 /// How long nothing has to play before the output is closed. Not at once, so
 /// that seeking about in a paused song does not open and close it each time.
 const REST: Duration = Duration::from_millis(400);
@@ -41,7 +38,9 @@ enum Order {
     Stop,
     /// Silence until a song that is on its way comes.
     Await,
-    Seek { to: Duration, fade: f32 },
+    Seek(Duration),
+    /// How long going to another song and jumping within one fade.
+    Cuts(f32, f32),
     Effects(Effects),
     /// The speed, and whether the pitch is kept at it.
     Speed(f32, bool),
@@ -131,7 +130,7 @@ pub struct Deck {
 
 impl Deck {
     /// Start the thread. The phone's output is opened with the first song.
-    pub fn start(effects: Effects, speed: f32, keep_pitch: bool, volume: f32) -> Self {
+    pub fn start(effects: Effects, speed: f32, keep_pitch: bool, volume: f32, cuts: (f32, f32)) -> Self {
         let (orders, waiting) = channel();
         let said = Arc::new(Mutex::new(Said::nothing()));
         let (troubles, watched, samples) =
@@ -144,6 +143,7 @@ impl Deck {
             speed,
             keep_pitch,
             volume,
+            cuts,
             level: 1.,
             level_to: level.clone(),
             stepped: Instant::now(),
@@ -207,8 +207,14 @@ impl Deck {
         self.order(Order::Await);
     }
 
-    pub fn seek(&mut self, to: Duration, fade: f32) {
-        self.order(Order::Seek { to, fade });
+    pub fn seek(&mut self, to: Duration) {
+        self.order(Order::Seek(to));
+    }
+
+    /// How many seconds the sound takes to go for another song, and to come
+    /// back after a jump within one. 0 is a cut.
+    pub fn set_cuts(&mut self, (skip, jump): (f32, f32)) {
+        self.order(Order::Cuts(skip, jump));
     }
 
     pub fn set_effects(&mut self, effects: Effects) {
@@ -322,6 +328,8 @@ struct Runner {
     speed: f32,
     keep_pitch: bool,
     volume: f32,
+    /// See `Deck::set_cuts`.
+    cuts: (f32, f32),
     /// How much of the volume the songs have, and how much they are to have.
     /// Not a fade of the player's: each song would begin at full level again.
     level: f32,
@@ -356,8 +364,8 @@ impl Runner {
             // Often enough for the picture while the sound is watched, for a
             // join without a gap while it plays, and seldom at rest.
             let wait = match (self.paused && self.pause_at.is_none(), self.watched.load(Ordering::Relaxed)) {
-                (true, _) => 250,
                 _ if self.level != self.level_wanted() => STEP,
+                (true, _) => 250,
                 (false, true) => 12,
                 (false, false) => 40,
             };
@@ -390,8 +398,10 @@ impl Runner {
         if self.level == wanted || self.pause_at.is_some() {
             return;
         }
+        // A song that goes for one on its way is still heard for a moment.
+        let silent = self.paused && !(self.awaits && self.cuts.0 > 0.);
         // The first step after a rest is not for all the time before it.
-        self.level = if self.paused { wanted } else { glided(self.level, wanted, passed.min(0.02)) };
+        self.level = if silent { wanted } else { glided(self.level, wanted, passed.min(0.02)) };
         if let Some(player) = &self.player {
             player.set_volume(self.volume * self.level);
         }
@@ -415,6 +425,7 @@ impl Runner {
                     player.set_effects(&self.effects);
                     player.set_speed(self.speed, self.keep_pitch);
                     player.set_volume(self.volume * self.level);
+                    player.set_cuts(self.cuts.0, self.cuts.1);
                     let output = player.snapshot().output;
                     log::info!(
                         "output open: {} / {}, {} Hz, {} channels",
@@ -507,11 +518,18 @@ impl Runner {
                     return;
                 }
                 let Some(player) = &self.player else { return };
-                player.play(audio, gain, blend);
-                if let Some(at) = at
-                    && let Err(err) = player.seek(at)
-                {
-                    log::warn!("starting part-way in: {err:#}");
+                if let Some(at) = at {
+                    // It is the one that was on, put on again: where that goes
+                    // down first, or this one after its first sound, it stops
+                    // for a moment.
+                    player.set_cuts(0., 0.);
+                    player.play(audio, gain, blend);
+                    if let Err(err) = player.seek(at) {
+                        log::warn!("starting part-way in: {err:#}");
+                    }
+                    player.set_cuts(self.cuts.0, self.cuts.1);
+                } else {
+                    player.play(audio, gain, blend);
                 }
                 if paused {
                     player.pause();
@@ -551,33 +569,41 @@ impl Runner {
                 player.fade_to(1., fade.max(0.01));
                 self.paused = false;
             }
-            Order::Stop | Order::Await => {
+            Order::Stop => {
+                self.awaits = false;
                 self.pause_at = None;
                 self.paused = true;
                 if let Some(player) = &self.player {
                     player.stop();
                 }
-                self.awaits = matches!(order, Order::Await) && self.ready();
+            }
+            Order::Await => {
+                self.pause_at = None;
+                self.paused = true;
+                // On an output that is stopped the song would not go, and be
+                // heard going once there is another.
+                let cut_off = self.is_cut_off();
+                if let Some(player) = &self.player {
+                    if cut_off { player.stop() } else { player.stop_softly() }
+                }
+                self.awaits = self.ready();
             }
             // At rest another app may have the sound, and is to keep it.
-            Order::Seek { to, .. } if self.paused && self.is_cut_off() => self.seek_to = Some(to),
-            Order::Seek { to, fade } => {
+            Order::Seek(to) if self.paused && self.is_cut_off() => self.seek_to = Some(to),
+            Order::Seek(to) => {
                 if !self.ready() {
                     return;
                 }
                 let Some(player) = &self.player else { return };
-                let fades = fade > 0. && !self.paused;
-                if fades {
-                    player.fade_to(0., DIP);
-                    std::thread::sleep(Duration::from_secs_f32(DIP + 0.02));
-                }
-                let sought = player.seek(to);
-                if fades {
-                    player.fade_to(1., fade);
-                }
-                if let Err(err) = sought {
+                if let Err(err) = player.seek(to) {
                     self.trouble(format!("{err:#}"));
                 }
+            }
+            Order::Cuts(skip, jump) => {
+                if let Some(player) = &self.player {
+                    player.set_cuts(skip, jump);
+                }
+                self.cuts = (skip, jump);
             }
             Order::Effects(effects) => {
                 if let Some(player) = &self.player {
@@ -718,7 +744,7 @@ mod tests {
 
     #[test]
     fn nothing_is_said_until_an_order_is_carried_out() {
-        let mut deck = Deck::start(Effects::default(), 1., true, 1.);
+        let mut deck = Deck::start(Effects::default(), 1., true, 1., (0., 0.));
         // Nothing was asked for, so what is known is right.
         assert!(deck.said().is_some_and(|said| said.finished && !said.open));
         deck.stop();
