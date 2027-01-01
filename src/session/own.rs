@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use symphh_engine::config::StreamingFormat;
+use symphh_engine::config::{StreamingFormat, Unread};
 use symphh_engine::equaliser::Band;
 
 use super::away::Tuned;
@@ -344,7 +344,8 @@ const FILE: &str = "phone.json";
 static UNREAD: AtomicBool = AtomicBool::new(false);
 
 impl Own {
-    pub fn load(place: &Place) -> Self {
+    /// With them, what to tell of the file where not all of it could be read.
+    pub fn load(place: &Place) -> (Self, Option<Unread>) {
         let file = place.config.join(FILE);
         let read = std::fs::read(&file);
         let unread = read.as_ref().is_err_and(|err| err.kind() != ErrorKind::NotFound);
@@ -352,34 +353,39 @@ impl Own {
         let bytes = match read {
             Ok(bytes) => bytes,
             Err(err) => {
-                if unread {
+                let unread = unread.then(|| {
                     log::warn!("the phone's own settings could not be read: {err}");
-                }
-                return Self::default();
+                    Unread { path: file, partly: false, kept: Err(err.to_string()) }
+                });
+                return (Self::default(), unread);
             }
         };
-        serde_json::from_slice(&bytes).unwrap_or_else(|err| {
-            log::warn!("not all of the phone's own settings could be read: {err}");
-            let own = Self::as_far_as_it_reads(&bytes);
-            UNREAD.store(keep::set_aside(&file).is_none(), Ordering::Relaxed);
-            // What could be read takes its place right away, or it would be
-            // gone with the next start.
-            if let Err(err) = own.save(place) {
-                log::warn!("{err:#}");
-            }
-            own
-        })
+        let err = match serde_json::from_slice(&bytes) {
+            Ok(own) => return (own, None),
+            Err(err) => err,
+        };
+        log::warn!("not all of the phone's own settings could be read: {err}");
+        let (own, partly) = Self::as_far_as_it_reads(&bytes);
+        let aside = keep::set_aside(&file);
+        UNREAD.store(aside.is_none(), Ordering::Relaxed);
+        // What could be read takes its place right away, or it would be gone
+        // with the next start.
+        if let Err(err) = own.save(place) {
+            log::warn!("{err:#}");
+        }
+        (own, Some(Unread { path: file, partly, kept: aside.ok_or_else(|| err.to_string()) }))
     }
 
     /// Each setting by itself: one that only a later version knows, or that
-    /// is damaged, costs no other.
-    fn as_far_as_it_reads(bytes: &[u8]) -> Self {
+    /// is damaged, costs no other. And whether any could be read.
+    fn as_far_as_it_reads(bytes: &[u8]) -> (Self, bool) {
         let written: Map<String, Value> = serde_json::from_slice(bytes).unwrap_or_default();
         let reads = |name: &String, value: &Value| {
             Self::deserialize(Value::Object(Map::from_iter([(name.clone(), value.clone())]))).is_ok()
         };
-        let good = written.into_iter().filter(|(name, value)| reads(name, value)).collect();
-        Self::deserialize(Value::Object(good)).unwrap_or_default()
+        let good: Map<_, _> = written.into_iter().filter(|(name, value)| reads(name, value)).collect();
+        let some = !good.is_empty();
+        (Self::deserialize(Value::Object(good)).unwrap_or_default(), some)
     }
 
     pub fn save(&self, place: &Place) -> Result<()> {
@@ -395,39 +401,60 @@ impl Own {
 mod tests {
     use super::super::keep::tests::place;
     use super::super::sorts::{AlbumSort, ArtistSort, TrackSort};
-    use super::{FILE, Notices, Own, Tab};
+    use super::{FILE, Notices, Own, Place, Tab};
+
+    fn load(place: &Place) -> Own {
+        Own::load(place).0
+    }
 
     #[test]
     fn one_setting_that_cannot_be_read_costs_no_other() {
         let place = place("own-settings");
         let (file, aside) = (place.config.join(FILE), place.config.join("phone.json.broken"));
-        assert_eq!(Own::load(&place), Own::default());
+        assert_eq!(load(&place), Own::default());
         assert!(!file.exists(), "there is none to begin with");
 
         let odd = r#"{"first_tab": "radio", "jump_secs": 30, "notices": "pause", "sleep_fade": -1, "later": {}}"#;
         std::fs::write(&file, odd).unwrap();
-        let own = Own::load(&place);
+        let own = load(&place);
         assert_eq!(own, Own { jump_secs: 30, notices: Notices::Pause, ..Own::default() });
         assert_eq!(std::fs::read_to_string(&aside).unwrap(), odd);
-        assert_eq!(Own::load(&place), own, "also with the next start");
+        assert_eq!(load(&place), own, "also with the next start");
         assert!(!place.config.join("phone.json.broken-2").exists(), "and it is whole by then");
 
         for damaged in [&b"{\"jump_secs\": 30"[..], b"null", b"", b"{\"jump_secs\": 30, \"\xff\": 1}"] {
             std::fs::write(&file, damaged).unwrap();
-            assert_eq!(Own::load(&place), Own::default());
+            assert_eq!(load(&place), Own::default());
         }
         assert!(place.config.join("phone.json.broken-5").exists());
 
         // One that is there and cannot be read is left alone.
         std::fs::remove_file(&file).unwrap();
         std::fs::create_dir(&file).unwrap();
-        assert_eq!(Own::load(&place), Own::default());
+        assert_eq!(load(&place), Own::default());
         assert!(own.save(&place).unwrap_err().to_string().ends_with("could not be read, so nothing is saved in its place"));
         assert!(file.is_dir());
         std::fs::remove_dir(&file).unwrap();
-        Own::load(&place);
+        load(&place);
         own.save(&place).unwrap();
-        assert_eq!(Own::load(&place), own);
+        assert_eq!(load(&place), own);
+        let _ = std::fs::remove_dir_all(place.home);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_told_of() {
+        let place = place("own-told");
+        let (file, aside) = (place.config.join(FILE), place.config.join("phone.json.broken"));
+        assert_eq!(Own::load(&place).1, None, "there is none to begin with");
+        std::fs::write(&file, r#"{"first_tab": "radio", "jump_secs": 30}"#).unwrap();
+        let told = Own::load(&place).1.expect("one of its settings is odd");
+        assert_eq!((told.partly, told.kept, &told.path), (true, Ok(aside), &file));
+        assert_eq!(Own::load(&place).1, None, "and once");
+        std::fs::write(&file, "{").unwrap();
+        assert!(Own::load(&place).1.is_some_and(|told| !told.partly && told.kept.is_ok()));
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        assert!(Own::load(&place).1.is_some_and(|told| told.kept.is_err()), "it stays where it is");
         let _ = std::fs::remove_dir_all(place.home);
     }
 
@@ -458,14 +485,14 @@ mod tests {
             ..Own::default()
         };
         own.save(&place).unwrap();
-        assert_eq!(Own::load(&place), own);
+        assert_eq!(load(&place), own);
         let file = place.config.join(FILE);
         let kept = std::fs::read_to_string(&file).unwrap();
         assert!(kept.contains(r#""track_sort": "played""#) && kept.contains(r#""album_sort": "songs""#), "{kept}");
 
         // One of a later version, and one that only albums have.
         std::fs::write(&file, r#"{"album_sort": "mood", "track_sort": "songs", "artist_sort": "songs"}"#).unwrap();
-        assert_eq!(Own::load(&place), Own { artist_sort: ArtistSort::Songs, ..Own::default() });
+        assert_eq!(load(&place), Own { artist_sort: ArtistSort::Songs, ..Own::default() });
         let _ = std::fs::remove_dir_all(place.home);
     }
 

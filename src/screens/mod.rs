@@ -43,8 +43,10 @@ use crate::phone;
 use crate::session::{About, MiniButtons, Session, Tab};
 use self::pull::{Pull, Pulled};
 
-/// How long a line of news stays on the screen.
+/// How long a line of news stays on the screen, and longer where there is more
+/// of it to read.
 const NOTICE: Duration = Duration::from_secs(5);
+const LETTER: Duration = Duration::from_millis(60);
 /// And one with something to tap.
 const UNDO: Duration = Duration::from_secs(10);
 
@@ -427,7 +429,7 @@ impl Shell {
     /// Take a line of news away again after a while.
     fn note_notice(&mut self, session: &Entity<Session>, window: &mut Window, cx: &mut Context<Self>) {
         let (since, stays) = match &session.read(cx).notice {
-            Some(notice) => (Some(notice.since), if notice.undo.is_some() { UNDO } else { NOTICE }),
+            Some(notice) => (Some(notice.since), if notice.undo.is_some() { UNDO } else { stays(&notice.text) }),
             None => (None, NOTICE),
         };
         if since == self.noticed {
@@ -933,6 +935,11 @@ impl Shell {
     }
 }
 
+/// How long a line of news stays, by how long it takes to read.
+fn stays(text: &str) -> Duration {
+    NOTICE.max(LETTER * text.chars().count() as u32)
+}
+
 /// Nothing glides on after a finger that moved a whole sheet or the player.
 /// Going on unseen, the glide would take the next tap.
 fn end_glide(event: &ScrollEvent, window: &mut Window, cx: &mut App) {
@@ -1018,5 +1025,16 @@ impl Render for Shell {
             })
             .children(self.draw_sheet(size, insets.bottom.max(keyboard), p, cx))
             .children(self.draw_notice(notice_above, p, cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{NOTICE, stays};
+
+    #[test]
+    fn a_long_line_of_news_stays_until_it_is_read() {
+        assert_eq!([stays("Next: Burn"), stays(&"é".repeat(80))], [NOTICE, NOTICE]);
+        assert_eq!(stays(&"é".repeat(200)).as_secs(), 12);
     }
 }

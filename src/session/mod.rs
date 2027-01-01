@@ -34,7 +34,7 @@ use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
 use gpui_kit::*;
-use symphh_engine::config::{self, Collections, Repeat, Settings, SourceConfig, SourceKind};
+use symphh_engine::config::{self, Collections, Repeat, Settings, SourceConfig, SourceKind, Unread};
 use symphh_engine::dictionary::Dictionary;
 use symphh_engine::history::History;
 use symphh_engine::library::{Library, LyricLine, LyricsTiming, SourceArtist, Track, TrackKey};
@@ -285,7 +285,7 @@ impl Session {
             wrong.push(not_loaded("likes and playlists", &err));
             Collections::default()
         });
-        let own = own::Own::load(&place);
+        let (own, own_unread) = own::Own::load(&place);
         let playback = &settings.playback;
         let volume = own.volume as f32 / 100.;
         let deck = Deck::start(playback.effects.clone(), playback.speed, playback.keep_pitch, volume, own.cuts());
@@ -377,10 +377,12 @@ impl Session {
             scheme_cover: None,
             settings,
         };
+        this.restore_queue(cx);
+        // All that is read at the start was read by now.
+        wrong.extend(own_unread.iter().map(not_read).chain(done_without(&this.settings)));
         if !wrong.is_empty() {
             this.say(wrong.join(" "), cx);
         }
-        this.restore_queue(cx);
         this.recall_library(cx);
         for source in this.sources_on().cloned().collect::<Vec<_>>() {
             this.sync(source, cx);
@@ -656,9 +658,41 @@ pub(crate) fn plainly(error: &str) -> String {
 /// not be read may well be whole: it stays, and nothing is saved over it.
 fn not_loaded(what: &str, err: &anyhow::Error) -> String {
     let aside = err.downcast_ref::<config::Broken>().and_then(|broken| keep::set_aside(&broken.path));
-    match aside.as_deref().and_then(Path::file_name) {
-        Some(name) => format!("Your {what} could not be read. The file is kept as {}.", name.to_string_lossy()),
-        None => format!("Your {what} could not be read, and changes to them are not saved: {err:#}"),
+    unreadable(&format!("Your {what}"), aside.as_deref().ok_or(&format!("{err:#}")))
+}
+
+/// What to tell of the files that the engine gives no error for, each once.
+fn done_without(settings: &Settings) -> Vec<String> {
+    let files = config::unread_files();
+    // Settings that were read in part are still in their place, and would be
+    // told of with every start. As they were they are kept beside it.
+    if files.iter().any(|file| file.partly && file.kept.is_ok())
+        && let Err(err) = config::save_settings(settings)
+    {
+        log::warn!("the settings that could be read were not saved: {err:#}");
+    }
+    files.iter().map(not_read).collect()
+}
+
+/// The same for one that is done without, or with what could be read of it.
+fn not_read(file: &Unread) -> String {
+    let what = match file.path.file_name().and_then(|name| name.to_str()) {
+        Some("session.json") => "queue",
+        Some("history.json") => "record of what was played",
+        _ => "settings",
+    };
+    let what = if file.partly { format!("Some of your {what}") } else { format!("Your {what}") };
+    unreadable(&what, file.kept.as_deref())
+}
+
+/// `kept`: where the file is now, or why nothing is saved over it.
+fn unreadable(what: &str, kept: Result<&Path, &String>) -> String {
+    match kept {
+        Ok(path) => {
+            let name = path.file_name().unwrap_or(path.as_os_str());
+            format!("{what} could not be read. The file is kept as {}.", name.to_string_lossy())
+        }
+        Err(why) => format!("{what} could not be read, and changes are not saved: {why}"),
     }
 }
 
@@ -679,7 +713,7 @@ mod tests {
     use symphh_engine::config::{self, ThemeChoice};
 
     use super::keep::tests::place;
-    use super::{first_settings, not_loaded, plainly};
+    use super::{done_without, first_settings, not_loaded, plainly};
 
     /// In one test, as the engine is given its folders only once.
     #[test]
@@ -713,8 +747,24 @@ mod tests {
         // One that is there and cannot be read is left alone.
         std::fs::create_dir(file("collections.json")).unwrap();
         let told = not_loaded("likes and playlists", &config::load_collections().unwrap_err());
-        assert!(told.starts_with("Your likes and playlists could not be read, and changes to them are not saved: "), "{told}");
+        assert!(told.starts_with("Your likes and playlists could not be read, and changes are not saved: "), "{told}");
         assert!(file("collections.json").exists() && !file("collections.json.broken").exists());
+
+        // What the engine does without is told too, once.
+        assert!(!config::unread_files().is_empty(), "the settings above");
+        std::fs::write(file("settings.json"), odd).unwrap();
+        std::fs::write(file("session.json"), "{").unwrap();
+        std::fs::create_dir(file("history.json")).unwrap();
+        let kept = first_settings(&place);
+        let _ = (config::load_session(), config::load_history());
+        let told = done_without(&kept);
+        assert_eq!(told.len(), 3, "{told:?}");
+        assert_eq!(told[0], "Some of your settings could not be read. The file is kept as settings.json.broken.");
+        assert_eq!(told[1], "Your queue could not be read. The file is kept as session.json.broken.");
+        let record = "Your record of what was played could not be read, and changes are not saved: ";
+        assert!(told[2].starts_with(record) && told[2].len() > record.len(), "{}", told[2]);
+        assert_eq!(first_settings(&place), kept, "what could be read of them is there again");
+        assert!(done_without(&kept).is_empty(), "and nothing is said of them with the next start");
         let _ = std::fs::remove_dir_all(place.home);
     }
 
