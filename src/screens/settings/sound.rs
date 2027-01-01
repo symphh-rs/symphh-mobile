@@ -4,6 +4,7 @@
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use symphh_engine::channels::Crossfeed;
 use symphh_engine::config::Levelling;
 use symphh_engine::player::WIDEST;
 use symphh_engine::resample::Quality;
@@ -23,6 +24,9 @@ const WIDTH: Scale = Scale::new(0., WIDEST * 100., 5.);
 
 const LEVELLING: [(&str, Levelling); 3] =
     [("Off", Levelling::Off), ("By song", Levelling::Track), ("By album", Levelling::Album)];
+
+const CROSSFEED: [(&str, Crossfeed); 4] =
+    [("Off", Crossfeed::Off), ("Light", Crossfeed::Light), ("Medium", Crossfeed::Medium), ("Strong", Crossfeed::Strong)];
 
 pub fn draw_volume(rows: &Rows, session: &Session, p: Palette) -> Div {
     let volume = session.own.volume;
@@ -64,6 +68,17 @@ fn draw_width(rows: &Rows, width: f32, p: Palette) -> Div {
     rows.amount("width", "Stereo width", format!("{percent}%"), WIDTH, percent, p, |session, percent, cx| {
         session.try_settings(|settings| settings.playback.effects.width = percent / 100., cx)
     })
+}
+
+fn draw_crossfeed(rows: &Rows, crossfeed: Crossfeed, p: Palette) -> Div {
+    v_flex()
+        .py(px(4.))
+        .gap(px(8.))
+        .child("Crossfeed")
+        .child(rows.pills("crossfeed", &CROSSFEED, crossfeed, true, p, |session, crossfeed, cx| {
+            session.change_settings(|settings| settings.playback.effects.crossfeed = crossfeed, cx)
+        }))
+        .child(spread("Lets each ear hear a little of the other side, as from loudspeakers. For headphones.", p).pt_0())
 }
 
 pub fn cards(rows: &Rows, session: &Session, p: Palette) -> Vec<Card> {
@@ -140,7 +155,11 @@ pub fn cards(rows: &Rows, session: &Session, p: Palette) -> Vec<Card> {
                 }),
             )
             // Of two sides that are the same there is no width.
-            .line_if(!effects.mono, "Stereo width wide wider narrow", || draw_width(rows, effects.width, p).into_any_element()),
+            .line_if(!effects.mono, "Stereo width wide wider narrow", || draw_width(rows, effects.width, p).into_any_element())
+            // Nor is there another side to hear.
+            .line_if(!effects.mono && effects.width > 0., "Crossfeed headphones other side ear loudspeakers", || {
+                draw_crossfeed(rows, effects.crossfeed, p).into_any_element()
+            }),
         Card::named("Volume levelling")
             .line(
                 "ReplayGain loudness normalise volume same",

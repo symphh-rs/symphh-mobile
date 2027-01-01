@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::Context;
 use serde::{Deserialize, Serialize};
+use symphh_engine::channels::Crossfeed;
 use symphh_engine::equaliser::Band;
 use symphh_engine::player::Effects;
 
@@ -105,6 +106,9 @@ pub struct Tuned {
     /// 1.0 is as songs come, and 0.0 would be mono.
     #[serde(default = "as_it_came")]
     pub width: f32,
+    /// How much of the other side each ear hears.
+    #[serde(default)]
+    pub crossfeed: Crossfeed,
     /// In decibels, and there also without the equaliser.
     #[serde(default)]
     pub bass: f32,
@@ -130,6 +134,7 @@ impl Tuned {
             preamp: effects.preamp,
             balance: effects.balance,
             width: effects.width,
+            crossfeed: effects.crossfeed,
             bass: effects.bass,
             treble: effects.treble,
             bands: effects.bands.clone(),
@@ -140,6 +145,7 @@ impl Tuned {
     fn set(&self, effects: &mut Effects) {
         (effects.eq_on, effects.eq) = (self.on, self.gains);
         (effects.preamp, effects.balance, effects.width) = (self.preamp, self.balance, self.width);
+        effects.crossfeed = self.crossfeed;
         (effects.bass, effects.treble) = (self.bass, self.treble);
         (effects.parametric, effects.bands) = (self.parametric, self.bands.clone());
     }
@@ -389,6 +395,7 @@ pub fn said_sleep(sleep: Sleep, now: Instant) -> String {
 mod tests {
     use std::time::{Duration, Instant};
 
+    use symphh_engine::channels::Crossfeed;
     use symphh_engine::equaliser::Band;
     use symphh_engine::player::Effects;
 
@@ -415,6 +422,7 @@ mod tests {
         let mut effects = Effects { eq_on: true, preamp: -4., balance: 0.5, width: 1.35, bass: 3.5, treble: -2., ..Default::default() };
         effects.eq[3] = 6.;
         (effects.parametric, effects.bands) = (true, vec![Band::peak(3000., -2., 1.4)]);
+        effects.crossfeed = Crossfeed::Medium;
         let tuned = Tuned::of("IEM".into(), &effects);
         let mut other = Effects { mono: true, ..Default::default() };
         tuned.set(&mut other);
