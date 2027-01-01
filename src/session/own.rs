@@ -191,6 +191,9 @@ pub struct Own {
     pub notice_shuffle: bool,
     /// The sleep timer lets the song play to its end.
     pub sleep_finishes: bool,
+    /// For how many seconds before it ends the music gets quieter. 0: it does
+    /// not.
+    pub sleep_fade: u32,
 
     /// Seconds that all lyrics come later, or earlier below zero; and those
     /// that are added while the sound goes out by Bluetooth, which is late.
@@ -269,6 +272,7 @@ impl Default for Own {
             notice_like: true,
             notice_shuffle: false,
             sleep_finishes: true,
+            sleep_fade: 0,
             lyrics_delay: 0.,
             lyrics_delay_bluetooth: 0.,
             volume: 100,
@@ -337,8 +341,8 @@ mod tests {
     #[test]
     fn what_came_later_begins_as_it_was_before_and_is_kept() {
         let own: Own = serde_json::from_str("{}").unwrap();
-        assert_eq!((own.artist_words, own.lyrics_roll, own.lyrics_hold), (true, false, 4));
-        let other = Own { artist_words: false, lyrics_roll: true, lyrics_hold: 15, ..own };
+        assert_eq!((own.artist_words, own.lyrics_roll, own.lyrics_hold, own.sleep_fade), (true, false, 4, 0));
+        let other = Own { artist_words: false, lyrics_roll: true, lyrics_hold: 15, sleep_fade: 300, ..own };
         assert_eq!(serde_json::from_str::<Own>(&serde_json::to_string(&other).unwrap()).unwrap(), other);
     }
 

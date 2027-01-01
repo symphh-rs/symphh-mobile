@@ -7,7 +7,7 @@
 //! goes through here in order, and what it says of itself is written down for
 //! the rest of the app to read at any time.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -20,6 +20,17 @@ const DIP: f32 = 0.04;
 /// How long nothing has to play before the output is closed. Not at once, so
 /// that seeking about in a paused song does not open and close it each time.
 const REST: Duration = Duration::from_millis(400);
+
+/// How long the thread waits between two steps of the level.
+const STEP: u64 = 5;
+
+/// The level `secs` after it was at `at`, on its way `to` another. All the way
+/// up or down takes about half a second, and it comes to rest gently.
+fn glided(at: f32, to: f32, secs: f32) -> f32 {
+    let most = secs * 2.5;
+    let step = ((to - at) * (1. - (-secs * 12.).exp())).clamp(-most, most);
+    if (to - at - step).abs() < 0.0005 { to } else { at + step }
+}
 
 enum Order {
     Play { audio: Audio, gain: f32, blend: f32, at: Option<Duration>, paused: bool },
@@ -115,6 +126,7 @@ pub struct Deck {
     samples: Arc<Mutex<Samples>>,
     inspected: Arc<AtomicBool>,
     snapshot: Arc<Mutex<Option<Snapshot>>>,
+    level: Arc<AtomicU32>,
 }
 
 impl Deck {
@@ -125,12 +137,16 @@ impl Deck {
         let (troubles, watched, samples) =
             (Arc::<Mutex<Vec<String>>>::default(), Arc::<AtomicBool>::default(), Arc::<Mutex<Samples>>::default());
         let (inspected, snapshot) = (Arc::<AtomicBool>::default(), Arc::<Mutex<Option<Snapshot>>>::default());
+        let level = Arc::new(AtomicU32::new(1f32.to_bits()));
         let runner = Runner {
             player: None,
             effects,
             speed,
             keep_pitch,
             volume,
+            level: 1.,
+            level_to: level.clone(),
+            stepped: Instant::now(),
             pause_at: None,
             paused: true,
             stopped: false,
@@ -150,7 +166,7 @@ impl Deck {
         if let Err(err) = started {
             log::error!("the thread for the sound did not start: {err}");
         }
-        Self { orders, given: 0, given_at: Instant::now(), said, troubles, watched, samples, inspected, snapshot }
+        Self { orders, given: 0, given_at: Instant::now(), said, troubles, watched, samples, inspected, snapshot, level }
     }
 
     fn order(&mut self, order: Order) {
@@ -206,6 +222,13 @@ impl Deck {
     /// 0.0 to 1.0.
     pub fn set_volume(&mut self, volume: f32) {
         self.order(Order::Volume(volume));
+    }
+
+    /// How much of its volume everything that plays has from now on, 0.0 to
+    /// 1.0. It glides there, and is there at once while nothing plays. No
+    /// order: what the player says of itself counts as before.
+    pub fn set_level(&self, level: f32) {
+        self.level.store(level.to_bits(), Ordering::Relaxed);
     }
 
     pub fn set_gains(&mut self, playing: f32, lined_up: Option<f32>) {
@@ -299,6 +322,12 @@ struct Runner {
     speed: f32,
     keep_pitch: bool,
     volume: f32,
+    /// How much of the volume the songs have, and how much they are to have.
+    /// Not a fade of the player's: each song would begin at full level again.
+    level: f32,
+    level_to: Arc<AtomicU32>,
+    /// When the level last took a step.
+    stepped: Instant,
     /// When a fade-out before a pause is over.
     pause_at: Option<Instant>,
     paused: bool,
@@ -328,6 +357,7 @@ impl Runner {
             // join without a gap while it plays, and seldom at rest.
             let wait = match (self.paused && self.pause_at.is_none(), self.watched.load(Ordering::Relaxed)) {
                 (true, _) => 250,
+                _ if self.level != self.level_wanted() => STEP,
                 (false, true) => 12,
                 (false, false) => 40,
             };
@@ -348,6 +378,25 @@ impl Runner {
         }
     }
 
+    fn level_wanted(&self) -> f32 {
+        f32::from_bits(self.level_to.load(Ordering::Relaxed))
+    }
+
+    /// Go on to the level that is wanted. While the sound fades out before a
+    /// pause it stays as it is, and in a pause nobody hears it move.
+    fn step_level(&mut self) {
+        let (wanted, passed) = (self.level_wanted(), self.stepped.elapsed().as_secs_f32());
+        self.stepped = Instant::now();
+        if self.level == wanted || self.pause_at.is_some() {
+            return;
+        }
+        // The first step after a rest is not for all the time before it.
+        self.level = if self.paused { wanted } else { glided(self.level, wanted, passed.min(0.02)) };
+        if let Some(player) = &self.player {
+            player.set_volume(self.volume * self.level);
+        }
+    }
+
     fn trouble(&self, what: String) {
         log::warn!("{what}");
         if let Ok(mut troubles) = self.troubles.lock() {
@@ -365,7 +414,7 @@ impl Runner {
                 Ok(player) => {
                     player.set_effects(&self.effects);
                     player.set_speed(self.speed, self.keep_pitch);
-                    player.set_volume(self.volume);
+                    player.set_volume(self.volume * self.level);
                     let output = player.snapshot().output;
                     log::info!(
                         "output open: {} / {}, {} Hz, {} channels",
@@ -545,7 +594,7 @@ impl Runner {
             }
             Order::Volume(volume) => {
                 if let Some(player) = &self.player {
-                    player.set_volume(volume);
+                    player.set_volume(volume * self.level);
                 }
                 self.volume = volume;
             }
@@ -568,6 +617,7 @@ impl Runner {
             Follow::Now => self.reopen(),
         };
         let Some(player) = &self.player else {
+            self.step_level();
             if let Ok(mut said) = self.said.lock() {
                 *said = Said { done: self.done, ..Said::nothing() };
             }
@@ -578,6 +628,7 @@ impl Runner {
             player.pause();
             self.pause_at = None;
         }
+        self.step_level();
         self.rest();
         let Some(player) = &self.player else { return };
         let finished = player.finished();
@@ -649,6 +700,20 @@ mod tests {
         assert_eq!(follow(after, true, false, &mut since), Follow::Now);
         assert_eq!(follow(after, true, false, &mut since), Follow::Soon, "and the wait begins again");
         assert_eq!(follow(None, true, false, &mut since), Follow::No);
+    }
+
+    #[test]
+    fn the_level_glides_and_is_there_after_half_a_second() {
+        let way = |from: f32, to: f32| {
+            let steps = std::iter::successors(Some(from), |at| (*at != to).then(|| glided(*at, to, 0.005)));
+            steps.take(1000).collect::<Vec<_>>()
+        };
+        let up = way(0., 1.);
+        assert!(up.is_sorted() && up.windows(2).all(|two| two[1] - two[0] < 0.013), "in small steps");
+        assert!((0.3..0.95).contains(&up[60]) && up[100] > 0.95, "{} then {}", up[60], up[100]);
+        assert_eq!(up.last(), Some(&1.), "and it arrives");
+        let down = way(1., 0.25);
+        assert!(down.iter().rev().is_sorted() && down.last() == Some(&0.25));
     }
 
     #[test]

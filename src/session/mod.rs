@@ -233,6 +233,7 @@ pub struct Session {
     interrupted: bool,
     hearing: away::Hearing,
     sleep: Sleep,
+    nightfall: away::Nightfall,
     /// The network is mobile data, or another that is paid for by the megabyte.
     metered: bool,
     /// Paused while the song was still being fetched: it is not to start when
@@ -355,6 +356,7 @@ impl Session {
             interrupted: false,
             hearing: Default::default(),
             sleep: Sleep::Never,
+            nightfall: Default::default(),
             metered: false,
             held: false,
             on_its_own: false,

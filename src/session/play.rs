@@ -114,6 +114,20 @@ impl Session {
         self.current().map_or(0., |track| track.secs as f32)
     }
 
+    /// How many seconds it goes on to sound, at the speed it has.
+    pub(super) fn song_left(&self) -> f32 {
+        (self.length() - self.position()).max(0.) / self.settings.playback.speed.max(0.25)
+    }
+
+    /// For how many seconds of the playing song's end the next one sounds
+    /// over it.
+    pub(super) fn passed_over(&self) -> f32 {
+        let crossfade = self.settings.playback.crossfade;
+        // Not on songs too short to carry two fades.
+        let blends = self.length() > crossfade * 2.5 && self.next_up.is_some_and(|next| !self.is_joined(next));
+        if blends { crossfade } else { 0. }
+    }
+
     /// What the playing song is, on one line: "FLAC / 989 kbps / 44.1 kHz".
     pub fn quality(&self) -> Option<String> {
         let track = self.current()?;
@@ -437,6 +451,7 @@ impl Session {
             self.start_current(at, cx);
             return;
         } else {
+            self.stir();
             self.deck.resume(fade);
             self.playing = true;
             self.tell_paused(false);
@@ -475,6 +490,7 @@ impl Session {
         let playback = &self.settings.playback;
         let blend = playback.crossfade;
         if playback.crossfade_on_skip && blend > 0. && self.playing && self.is_ready(to) {
+            self.stir();
             self.blend_to(to, blend, cx);
             // It was asked for all the same.
             self.on_its_own = false;
@@ -581,6 +597,7 @@ impl Session {
         // An answer that is still on its way is about the song before.
         self.asking.anew();
         self.lyrics_rev += 1;
+        self.sleep_through();
         self.update_scheme(cx);
         cx.notify();
     }
@@ -588,6 +605,7 @@ impl Session {
     /// Start the song at `at` in the queue, `from` this many seconds in,
     /// because someone asked for it.
     fn start_current(&mut self, from: Option<f32>, cx: &mut Context<Self>) {
+        self.stir();
         self.on_its_own = false;
         self.failed = 0;
         self.put_on(from, cx);
@@ -1008,6 +1026,7 @@ impl Session {
         self.follow_sound(cx);
         self.follow_wait(cx);
         self.look_at_clock(cx);
+        self.fade_to_sleep();
         self.save_queue(cx);
         if self.told.elapsed() >= STILL_PLAYING_EVERY {
             let jellyfin = self.listening.as_ref().filter(|l| matches!(l.track.locator, Locator::Jellyfin(_)));
@@ -1142,16 +1161,15 @@ impl Session {
                 // Its source may have been switched off once it was lined up.
                 self.drop_hidden_songs(cx);
             }
-            if self.sleep == Sleep::AfterSong {
+            if self.sleep.count_song() {
                 // It was lined up before there was a timer.
-                self.sleep = Sleep::Never;
                 self.set_playing(false, cx);
             }
             return;
         }
         if said.finished {
             self.song_ended();
-            if self.sleep == Sleep::AfterSong {
+            if self.sleep.count_song() {
                 self.rest_at_next(cx);
             } else {
                 self.move_on(cx);
@@ -1171,7 +1189,7 @@ impl Session {
 
         let secs = self.length();
         // Nothing is to follow a song that the music ends with.
-        let Some(next) = self.next_up.filter(|_| secs > 0. && self.sleep != Sleep::AfterSong) else { return };
+        let Some(next) = self.next_up.filter(|_| secs > 0. && self.sleep != Sleep::AfterSongs(1)) else { return };
         let playback = &self.settings.playback;
         let left = (secs - self.elapsed) / playback.speed.max(0.25);
         let joined = self.is_joined(next);
@@ -1179,7 +1197,11 @@ impl Session {
         if crossfade > 0. {
             // Not on songs too short to carry two fades.
             if left <= crossfade && secs > crossfade * 2.5 && self.is_ready(next) {
+                let song_no = self.song_no;
                 self.blend_to(next, crossfade, cx);
+                if self.song_no != song_no {
+                    self.sleep.count_song();
+                }
             }
         } else if (playback.gapless || joined) && self.lined_up.is_none() && left <= 4. && self.is_ready(next) {
             let gain = self.queue.get(next).map_or(0., |track| self.gain_of(track));
@@ -1214,7 +1236,6 @@ impl Session {
     /// The song has ended, and the music with it. The next is there for when
     /// it is to go on.
     fn rest_at_next(&mut self, cx: &mut Context<Self>) {
-        self.sleep = Sleep::Never;
         let next = self.next_up.take().or_else(|| self.follower(true)).unwrap_or(0);
         self.go_to(next);
         self.stop();
@@ -1232,6 +1253,10 @@ impl Session {
                 self.put_on(None, cx);
             }
             None => {
+                if matches!(self.sleep, Sleep::AfterSongs(_)) {
+                    // There are no more songs for it to count.
+                    self.stay_awake(cx);
+                }
                 self.stop();
                 self.publish();
                 cx.notify();

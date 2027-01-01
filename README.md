@@ -31,8 +31,8 @@ What is in it:
 - settings, with a search, for what swipes and double taps do, how lists and
   lyrics look, which tabs there are and what Home shows, saved to a file if you
   like;
-- a sleep timer, an equaliser for each pair of headphones, and another quality
-  on mobile data.
+- a sleep timer that can fade the music out, an equaliser for each pair of
+  headphones, and another quality on mobile data.
 
 What the desktop app has and this has not yet: renaming and deleting playlists.
 

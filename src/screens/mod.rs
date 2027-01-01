@@ -74,6 +74,9 @@ pub enum Page {
     Profiles,
 }
 
+/// What to do with the number that was typed.
+type OnNumber = Rc<dyn Fn(u32, &mut Window, &mut App)>;
+
 /// A panel that comes up from the bottom.
 #[derive(Clone)]
 pub enum Sheet {
@@ -100,6 +103,8 @@ pub enum Sheet {
     Tune,
     /// Asks for a name.
     Name { title: SharedString, button: &'static str, on_done: Rc<dyn Fn(String, &mut Window, &mut App)> },
+    /// Asks for a whole number from 1 up to `most`, which `label` tells.
+    Number { title: SharedString, label: &'static str, most: u32, on_done: OnNumber },
     /// One of a few.
     Pick {
         title: SharedString,

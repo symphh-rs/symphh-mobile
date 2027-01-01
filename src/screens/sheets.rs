@@ -36,8 +36,11 @@ pub struct SheetView {
     lists_scroll: ScrollHandle,
     /// The covers at the top of a sheet for several songs.
     covers: Vec<PathBuf>,
-    /// The name of a new playlist, once one is to be made.
+    /// The name of a new playlist, once one is to be made, or what else there
+    /// is to type.
     name: Option<(Entity<InputState>, Subscription)>,
+    /// What was typed there will not do.
+    wrong: bool,
 }
 
 /// A playlist as the sheet shows it.
@@ -58,9 +61,9 @@ impl SheetView {
             _ => Vec::new(),
         };
         let picked = session.settings.japanese_dictionary.unwrap_or(Dictionary::Ipadic);
-        let mut this = Self { hub, sheet, done: false, sure: false, picked, lists: Vec::new(), lists_scroll: ScrollHandle::new(), covers, name: None };
+        let mut this = Self { hub, sheet, done: false, sure: false, picked, lists: Vec::new(), lists_scroll: ScrollHandle::new(), covers, name: None, wrong: false };
         this.list_playlists(cx);
-        if matches!(this.sheet, Sheet::Name { .. }) {
+        if matches!(this.sheet, Sheet::Name { .. } | Sheet::Number { .. }) {
             this.ask_name(window, cx);
         }
         this
@@ -217,8 +220,10 @@ impl SheetView {
             InputState::new(window, cx).autocapitalize(Autocapitalize::Sentences).input_action(TextInputAction::Done)
         });
         let entered = cx.subscribe_in(&name, window, |this, _, event: &InputEvent, window, cx| {
-            if matches!(event, InputEvent::PressEnter { .. }) {
-                this.named(window, cx);
+            match event {
+                InputEvent::PressEnter { .. } => this.named(window, cx),
+                InputEvent::Change => this.wrong = false,
+                _ => {}
             }
         });
         typing::focus(&name, window, cx);
@@ -230,8 +235,14 @@ impl SheetView {
     fn named(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((field, _)) = &self.name else { return };
         let name = field.read(cx).value().trim().to_string();
-        if name.is_empty() {
+        let number = match &self.sheet {
+            Sheet::Number { most, .. } => number_in(&name, *most),
+            _ => None,
+        };
+        self.wrong = matches!(self.sheet, Sheet::Number { .. }) && number.is_none();
+        if name.is_empty() || self.wrong {
             typing::focus(field, window, cx);
+            cx.notify();
             return;
         }
         window.blur(cx);
@@ -246,6 +257,11 @@ impl SheetView {
                     on_done(name, window, cx);
                 }
             }
+            Sheet::Number { on_done, .. } => {
+                if let Some(number) = number.filter(|_| self.finish(cx)) {
+                    on_done(number, window, cx);
+                }
+            }
             _ => {}
         }
     }
@@ -258,18 +274,26 @@ impl SheetView {
                 .child(div().text_size(px(14.5)).font_weight(FontWeight::MEDIUM).child("New playlist"))
                 .into_any_element();
         };
-        self.draw_name(name, "Create", p, window, cx).into_any_element()
+        self.draw_name(name, "Name", "Create", p, window, cx).into_any_element()
     }
 
     /// The field for a name, with the button for when it is there.
-    fn draw_name(&self, name: &Entity<InputState>, button: &'static str, p: Palette, window: &Window, cx: &mut Context<Self>) -> Div {
+    fn draw_name(
+        &self,
+        name: &Entity<InputState>,
+        label: &'static str,
+        button: &'static str,
+        p: Palette,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let this = cx.weak_entity();
         let field = Field {
-            label: "Name",
+            label,
             state: name,
             content: None,
             dots: false,
-            wrong: false,
+            wrong: self.wrong,
             still: false,
             right: None,
             on_return: Rc::new(move |window, cx| {
@@ -546,12 +570,21 @@ impl Render for SheetView {
             // These have views of their own.
             Sheet::Visual | Sheet::Timing | Sheet::Path | Sheet::Tune => v_flex(),
             Sheet::Name { title, button, .. } => {
-                let field = self.name.as_ref().map(|(name, _)| self.draw_name(name, button, p, window, cx));
+                let field = self.name.as_ref().map(|(name, _)| self.draw_name(name, "Name", button, p, window, cx));
+                v_flex().child(parts::headline(title, 23.).px(SIDE).pb(px(8.))).children(field)
+            }
+            Sheet::Number { title, label, .. } => {
+                let field = self.name.as_ref().map(|(number, _)| self.draw_name(number, label, "Set", p, window, cx));
                 v_flex().child(parts::headline(title, 23.).px(SIDE).pb(px(8.))).children(field)
             }
             Sheet::Pick { title, options, chosen, on_pick } => self.draw_pick(title, &options, chosen, on_pick, p, cx),
         }
     }
+}
+
+/// The whole number that was typed, where it is one from 1 up to `most`.
+fn number_in(text: &str, most: u32) -> Option<u32> {
+    text.trim().parse().ok().filter(|number| (1..=most).contains(number))
 }
 
 /// An artist's biography. The panel scrolls by itself.
@@ -759,7 +792,13 @@ fn sample(p: Palette) -> Div {
 #[cfg(test)]
 mod tests {
     // By name: all of GPUI would bring its own `test` along.
-    use super::{Held, answers};
+    use super::{Held, answers, number_in};
+
+    #[test]
+    fn only_a_whole_number_in_the_range_will_do() {
+        assert_eq!(["1", " 50 ", "007"].map(|text| number_in(text, 50)), [Some(1), Some(50), Some(7)]);
+        assert!(["", "0", "51", "-3", "2.5", "two", "99999999999"].iter().all(|text| number_in(text, 50).is_none()));
+    }
 
     #[test]
     fn the_buttons_fit_the_dictionary_with_the_tick() {

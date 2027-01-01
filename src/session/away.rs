@@ -23,7 +23,74 @@ pub enum Sleep {
     #[default]
     Never,
     At(Instant),
-    AfterSong,
+    /// With the song that is on, or with one further on: 1 is the one that is.
+    AfterSongs(u32),
+}
+
+impl Sleep {
+    /// A song has played to its end. Whether the music ends with it, and the
+    /// timer is over.
+    pub(super) fn count_song(&mut self) -> bool {
+        match *self {
+            Sleep::AfterSongs(0 | 1) => {
+                *self = Sleep::Never;
+                true
+            }
+            Sleep::AfterSongs(songs) => {
+                *self = Sleep::AfterSongs(songs - 1);
+                false
+            }
+            Sleep::Never | Sleep::At(_) => false,
+        }
+    }
+
+    /// How many seconds of music are left before the timer ends it, where that
+    /// is known by now. `song` are those left of the playing song, and `passed`
+    /// those of its end that the next one sounds over. `finishes`: a song that
+    /// is on when the time comes plays to its end.
+    fn left(self, now: Instant, finishes: bool, song: Option<f32>, passed: f32) -> Option<f32> {
+        match self {
+            Sleep::Never => None,
+            Sleep::At(when) => {
+                let left = when.saturating_duration_since(now).as_secs_f32();
+                if finishes { song.filter(|song| song - passed >= left) } else { Some(left) }
+            }
+            Sleep::AfterSongs(songs) => song.filter(|_| songs <= 1),
+        }
+    }
+}
+
+/// The music getting quieter before the sleep timer ends it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Nightfall {
+    /// The most seconds that were left. It never takes longer than those, so
+    /// that it begins at full level however late the timer was set.
+    most: f32,
+    /// Somebody pressed play or went to another song in the middle of it.
+    /// They are awake, and the music is as loud as ever until the timer ends.
+    stirred: bool,
+}
+
+impl Nightfall {
+    /// How loud the music is to be, with so many seconds left of a fade that
+    /// takes `secs`.
+    fn level(&mut self, left: Option<f32>, secs: u32) -> f32 {
+        let Some(left) = left else { return 1. };
+        self.most = self.most.max(left);
+        if self.stirred { 1. } else { faded(left, self.most.min(secs as f32)) }
+    }
+
+    fn stir(&mut self, left: Option<f32>, secs: u32) {
+        if self.level(left, secs) < 1. {
+            self.stirred = true;
+        }
+    }
+}
+
+/// How loud the music is `left` seconds before the end of a fade that takes
+/// `secs`. The square of what is left: an even way down for the ear.
+fn faded(left: f32, secs: f32) -> f32 {
+    if secs > 0. { (left / secs).clamp(0., 1.).powi(2) } else { 1. }
 }
 
 /// How a pair of headphones was set.
@@ -209,20 +276,55 @@ impl Session {
         self.sleep
     }
 
-    /// Stop the music after this many minutes.
-    pub fn sleep_in(&mut self, minutes: u64, cx: &mut Context<Self>) {
-        self.sleep = Sleep::At(Instant::now() + Duration::from_secs(minutes * 60));
+    fn set_sleep(&mut self, sleep: Sleep, cx: &mut Context<Self>) {
+        self.sleep = sleep;
+        self.nightfall = Nightfall::default();
         cx.notify();
     }
 
-    pub fn sleep_after_song(&mut self, cx: &mut Context<Self>) {
-        self.sleep = Sleep::AfterSong;
-        cx.notify();
+    /// Stop the music after this many minutes.
+    pub fn sleep_in(&mut self, minutes: u64, cx: &mut Context<Self>) {
+        self.set_sleep(Sleep::At(Instant::now() + Duration::from_secs(minutes * 60)), cx);
+    }
+
+    /// Stop it after this many songs, the one that is on among them.
+    pub fn sleep_after(&mut self, songs: u32, cx: &mut Context<Self>) {
+        self.set_sleep(Sleep::AfterSongs(songs.max(1)), cx);
     }
 
     pub fn stay_awake(&mut self, cx: &mut Context<Self>) {
-        self.sleep = Sleep::Never;
-        cx.notify();
+        self.set_sleep(Sleep::Never, cx);
+    }
+
+    fn sleep_left(&self) -> Option<f32> {
+        let song = (self.length() > 0.).then(|| self.song_left());
+        self.sleep.left(Instant::now(), self.own.sleep_finishes, song, self.passed_over())
+    }
+
+    /// Somebody pressed play or went to another song.
+    pub(super) fn stir(&mut self) {
+        let left = self.sleep_left();
+        self.nightfall.stir(left, self.own.sleep_fade);
+    }
+
+    /// Another song is on. Where the music ends with a song, its end is the
+    /// one that counts now.
+    pub(super) fn sleep_through(&mut self) {
+        if matches!(self.sleep, Sleep::AfterSongs(_)) || self.own.sleep_finishes {
+            self.nightfall = Nightfall::default();
+        }
+    }
+
+    /// Turn the music down before the timer ends it, with every tick, and up
+    /// again once it has stopped.
+    pub(super) fn fade_to_sleep(&mut self) {
+        // Until the player has done what it was told, a pause say, the music
+        // may still sound.
+        if self.deck.said().is_none() || (self.sleep != Sleep::Never && !self.is_going()) {
+            return;
+        }
+        let left = self.sleep_left();
+        self.deck.set_level(self.nightfall.level(left, self.own.sleep_fade));
     }
 
     /// Whether it is time, looked at with every tick.
@@ -232,7 +334,9 @@ impl Session {
             return;
         }
         if self.own.sleep_finishes && self.is_going() {
-            self.sleep_after_song(cx);
+            // The music may be on its way down to the song's end already.
+            self.sleep = Sleep::AfterSongs(1);
+            cx.notify();
         } else {
             self.stay_awake(cx);
             self.set_playing(false, cx);
@@ -244,7 +348,8 @@ impl Session {
 pub fn said_sleep(sleep: Sleep, now: Instant) -> String {
     match sleep {
         Sleep::Never => "Off".into(),
-        Sleep::AfterSong => "After this song".into(),
+        Sleep::AfterSongs(0 | 1) => "After this song".into(),
+        Sleep::AfterSongs(songs) => format!("After {songs} songs"),
         Sleep::At(when) => match when.saturating_duration_since(now).as_secs().div_ceil(60) {
             0 | 1 => "In a minute".into(),
             minutes => format!("In {minutes} minutes"),
@@ -259,7 +364,7 @@ mod tests {
     use symphh_engine::equaliser::Band;
     use symphh_engine::player::Effects;
 
-    use super::{Sleep, Tuned, said_sleep, starts};
+    use super::{Nightfall, Sleep, Tuned, faded, said_sleep, starts};
     use crate::phone::Ears;
 
     #[test]
@@ -289,6 +394,56 @@ mod tests {
     }
 
     #[test]
+    fn the_music_ends_with_the_last_of_the_songs() {
+        let mut sleep = Sleep::AfterSongs(3);
+        assert_eq!([sleep.count_song(), sleep.count_song()], [false, false]);
+        assert_eq!(sleep, Sleep::AfterSongs(1));
+        assert!(sleep.count_song());
+        assert_eq!((sleep, sleep.count_song()), (Sleep::Never, false));
+        let mut at = Sleep::At(Instant::now());
+        assert!(!at.count_song() && at != Sleep::Never, "that one goes by the clock");
+    }
+
+    #[test]
+    fn what_is_left_goes_by_the_clock_or_by_the_song() {
+        let now = Instant::now();
+        let left = |sleep: Sleep, finishes, song| sleep.left(now, finishes, song, 5.);
+        let at = Sleep::At(now + Duration::from_secs(40));
+        assert_eq!(left(Sleep::Never, true, Some(100.)), None);
+        assert_eq!(left(at, false, Some(100.)), Some(40.));
+        assert_eq!(left(at, true, Some(100.)), Some(100.), "this song is on by then, and plays to its end");
+        assert_eq!(left(at, true, Some(45.)), Some(45.));
+        assert_eq!(left(at, true, Some(44.)), None, "by then the next one sounds over its end");
+        assert_eq!(left(at, true, None), None, "nobody knows how long it is");
+        assert_eq!(left(Sleep::AfterSongs(1), false, Some(100.)), Some(100.));
+        assert_eq!(left(Sleep::AfterSongs(2), false, Some(100.)), None, "another one follows");
+    }
+
+    #[test]
+    fn the_music_fades_until_the_timer_ends() {
+        assert_eq!([60., 30., 15., 7.5, 0.].map(|left| faded(left, 30.)), [1., 1., 0.25, 0.0625, 0.]);
+        assert_eq!([0., 5.].map(|left| faded(left, 0.)), [1., 1.], "it is off");
+    }
+
+    #[test]
+    fn a_fade_longer_than_the_time_left_begins_at_full_level() {
+        let mut night = Nightfall::default();
+        let level = [60., 30., 0.].map(|left| night.level(Some(left), 300));
+        assert_eq!(level, [1., 0.25, 0.]);
+    }
+
+    #[test]
+    fn whoever_is_awake_hears_the_music_at_full_level() {
+        let mut night = Nightfall::default();
+        assert_eq!(night.level(Some(100.), 30), 1.);
+        night.stir(Some(50.), 30);
+        assert_eq!(night.level(Some(15.), 30), 0.25, "nothing was fading when they were");
+        night.stir(Some(15.), 30);
+        assert_eq!([14., 1.].map(|left| night.level(Some(left), 30)), [1., 1.]);
+        assert_eq!(night.level(None, 30), 1.);
+    }
+
+    #[test]
     fn the_time_left_is_said_in_minutes() {
         let now = Instant::now();
         let at = |secs| said_sleep(Sleep::At(now + Duration::from_secs(secs)), now);
@@ -299,6 +454,7 @@ mod tests {
             "In a minute",
             "In a minute"
         ]);
+        assert_eq!([1, 2, 50].map(|songs| said_sleep(Sleep::AfterSongs(songs), now)), ["After this song", "After 2 songs", "After 50 songs"]);
         // One that is past is about to be noticed.
         assert_eq!(said_sleep(Sleep::At(now), now + Duration::from_secs(5)), "In a minute");
     }
