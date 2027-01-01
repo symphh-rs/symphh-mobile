@@ -1,97 +1,37 @@
-//! What is remembered between launches besides what the engine keeps itself:
-//! each source's songs, so that the library shows at once, and also when its
-//! server is out of reach.
+//! What is remembered between launches: where in the queue the music was, and
+//! each source's songs, which the engine writes down, so that the library shows
+//! at once and also when its server is out of reach.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result};
 use serde::{Deserialize, Serialize};
 use symphh_engine::config;
-use symphh_engine::library::{SourceArtist, Track, TrackKey};
+use symphh_engine::library::{Track, TrackKey};
+use symphh_engine::shelf_store::KeptPlaylist;
 use symphh_engine::sources::subsonic::PlaylistInfo;
 
 use super::ServerPlaylists;
 use crate::place::Place;
 
-/// A source as it was last read. The engine's own types for artists and
-/// playlists cannot be written down, so they are spelled out here.
-#[derive(Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Remembered {
-    pub tracks: Vec<Track>,
-    artists: Vec<Artist>,
-    playlists: Vec<List>,
+/// Where the engine keeps each source as it was last read.
+pub fn library(place: &Place) -> PathBuf {
+    place.config.join("library")
 }
 
-#[derive(Serialize, Deserialize)]
-struct Artist {
-    name: String,
-    id: Option<String>,
-    picture_id: Option<String>,
-    picture: Option<PathBuf>,
+/// A server's playlists as they are written down, and back.
+pub fn to_keep(playlists: &ServerPlaylists) -> Vec<KeptPlaylist> {
+    let kept = |list: &PlaylistInfo| KeptPlaylist { info: list.clone(), tracks: playlists.songs.get(&list.id).cloned() };
+    playlists.lists.iter().map(kept).collect()
 }
 
-#[derive(Serialize, Deserialize)]
-struct List {
-    id: String,
-    name: String,
-    songs: usize,
-    smart: bool,
-    /// Its songs, if it was ever opened.
-    tracks: Option<Vec<TrackKey>>,
-}
-
-impl Remembered {
-    pub fn of(tracks: Vec<Track>, artists: &[SourceArtist], playlists: Option<&ServerPlaylists>) -> Self {
-        let artists = artists.iter().cloned().map(|artist| Artist {
-            name: artist.name,
-            id: artist.id,
-            picture_id: artist.picture_id,
-            picture: artist.picture,
-        });
-        let playlists = playlists.into_iter().flat_map(|kept| {
-            kept.lists.iter().cloned().map(|list| List {
-                tracks: kept.songs.get(&list.id).cloned(),
-                id: list.id,
-                name: list.name,
-                songs: list.songs,
-                smart: list.smart,
-            })
-        });
-        Self { tracks, artists: artists.collect(), playlists: playlists.collect() }
+pub fn from_kept(kept: Vec<KeptPlaylist>) -> ServerPlaylists {
+    let mut playlists = ServerPlaylists::default();
+    for KeptPlaylist { info, tracks } in kept {
+        playlists.songs.extend(tracks.map(|tracks| (info.id.clone(), tracks)));
+        playlists.lists.push(info);
     }
-
-    pub fn artists(&self) -> Vec<SourceArtist> {
-        let whole = |artist: &Artist| SourceArtist {
-            name: artist.name.clone(),
-            id: artist.id.clone(),
-            picture_id: artist.picture_id.clone(),
-            picture: artist.picture.clone(),
-        };
-        self.artists.iter().map(whole).collect()
-    }
-
-    pub fn playlists(&self) -> ServerPlaylists {
-        let info = |list: &List| PlaylistInfo {
-            id: list.id.clone(),
-            name: list.name.clone(),
-            songs: list.songs,
-            smart: list.smart,
-        };
-        let songs: HashMap<_, _> =
-            self.playlists.iter().filter_map(|list| Some((list.id.clone(), list.tracks.clone()?))).collect();
-        ServerPlaylists { lists: self.playlists.iter().map(info).collect(), error: None, songs }
-    }
-
-    pub fn load(place: &Place, source: &str) -> Option<Self> {
-        let text = std::fs::read_to_string(file(place, source)).ok()?;
-        serde_json::from_str(&text).inspect_err(|err| log::warn!("the library kept for {source}: {err}")).ok()
-    }
-
-    pub fn save(&self, place: &Place, source: &str) -> Result<()> {
-        write(&file(place, source), &serde_json::to_string(self)?)
-    }
+    playlists
 }
 
 /// Which song was on, and where in it.
@@ -137,18 +77,6 @@ impl Bookmark {
     }
 }
 
-pub fn forget(place: &Place, source: &str) {
-    let _ = std::fs::remove_file(file(place, source));
-}
-
-fn folder(place: &Place) -> PathBuf {
-    place.config.join("library")
-}
-
-fn file(place: &Place, source: &str) -> PathBuf {
-    folder(place).join(format!("{source}.json"))
-}
-
 /// Write a file whole or not at all.
 pub(super) fn write(path: &Path, text: &str) -> Result<()> {
     if let Some(folder) = path.parent() {
@@ -190,7 +118,7 @@ pub fn follow_home(place: &Place) {
     }
     if !was.is_empty() {
         let mut files = json_in(&place.config);
-        files.extend(json_in(&folder(place)));
+        files.extend(json_in(&library(place)));
         for path in files {
             let Ok(text) = std::fs::read_to_string(&path) else { continue };
             let Some(text) = rehomed(&text, &was, &now) else { continue };
@@ -222,7 +150,9 @@ fn json_in(folder: &Path) -> Vec<PathBuf> {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    use std::collections::HashMap;
     use symphh_engine::library::Locator;
+    use symphh_engine::shelf_store::{self, Shelf};
 
     pub fn place(name: &str) -> Place {
         let base = std::env::temp_dir().join(format!("symphh-mobile-{name}-{}", std::process::id()));
@@ -252,12 +182,13 @@ pub(super) mod tests {
         let old = "/var/mobile/Containers/Data/Application/AAAA-1";
         let mut place = place("moved");
         let song = track(&format!("{old}/Documents/a.mp3"));
-        Remembered::of(vec![song], &[], None).save(&place, "phone-music").unwrap();
+        let shelf = Shelf { tracks: vec![song], ..Shelf::default() };
+        assert!(shelf_store::save(&shelf_store::turn(&library(&place), "phone-music"), &shelf).unwrap());
         std::fs::write(place.config.join("home.txt"), old).unwrap();
 
         place.home = "/var/mobile/Containers/Data/Application/BBBB-2".into();
         follow_home(&place);
-        let kept = Remembered::load(&place, "phone-music").unwrap();
+        let kept = shelf_store::load(&library(&place), "phone-music").unwrap();
         let now = PathBuf::from("/var/mobile/Containers/Data/Application/BBBB-2/Documents/a.mp3");
         assert_eq!(kept.tracks[0].locator, Locator::File(now));
         assert_eq!(std::fs::read_to_string(place.config.join("home.txt")).unwrap(), place.home.to_string_lossy());
@@ -311,25 +242,15 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_source_is_remembered_whole() {
-        let place = place("whole");
-        let artist = SourceArtist { name: "B".into(), id: Some("7".into()), picture_id: None, picture: None };
+    fn a_servers_playlists_are_remembered_whole() {
         let song = track("/m/a.mp3");
-        let list = PlaylistInfo { id: "p".into(), name: "Night".into(), songs: 1, smart: true };
+        let list = |id: &str| PlaylistInfo { id: id.into(), name: "Night".into(), songs: 1, smart: true };
         let lists = ServerPlaylists {
             songs: HashMap::from([("p".into(), vec![song.key()])]),
-            lists: vec![list.clone()],
+            lists: vec![list("p"), list("never opened")],
             error: Some("not kept".into()),
         };
-        Remembered::of(vec![song.clone()], std::slice::from_ref(&artist), Some(&lists)).save(&place, "s").unwrap();
-        let kept = Remembered::load(&place, "s").unwrap();
-        assert_eq!(kept.tracks[0].key(), song.key());
-        assert_eq!(kept.artists(), [artist]);
-        let lists = kept.playlists();
-        assert_eq!((lists.lists, lists.error), (vec![list], None));
-        assert_eq!(lists.songs["p"], [song.key()]);
-        forget(&place, "s");
-        assert!(Remembered::load(&place, "s").is_none());
-        let _ = std::fs::remove_dir_all(place.config.parent().unwrap());
+        let again = from_kept(to_keep(&lists));
+        assert_eq!((again.lists, again.songs, again.error), (lists.lists, lists.songs, None));
     }
 }

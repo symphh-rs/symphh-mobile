@@ -157,6 +157,8 @@ pub struct Session {
     /// The sources that were read since the app was started. Until then what
     /// is `synced` is what was kept from the last time.
     read: HashSet<String>,
+    /// When each was last read, in seconds since 1970, also in an earlier run.
+    read_at: HashMap<String, i64>,
     /// Songs only a server's playlist has brought in, of libraries left out.
     aside: HashMap<String, Vec<Track>>,
     artist_pictures: HashMap<String, Vec<SourceArtist>>,
@@ -323,6 +325,7 @@ impl Session {
             cache_used: None,
             synced: HashMap::new(),
             read: HashSet::new(),
+            read_at: HashMap::new(),
             aside: HashMap::new(),
             artist_pictures: HashMap::new(),
             abouts: abouts::Abouts::default(),

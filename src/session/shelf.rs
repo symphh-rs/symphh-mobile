@@ -2,14 +2,16 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui_kit::Context;
 use symphh_engine::config::{self, SourceConfig, SourceKind};
 use symphh_engine::library::{Found, Library, SourceArtist, Track, TrackKey};
 use symphh_engine::secrets;
+use symphh_engine::shelf_store::{self, Shelf};
 use symphh_engine::sources::{self, ServerKind};
 
-use super::keep::{self, Remembered};
+use super::keep;
 use super::{PHONE_MUSIC, ServerPlaylists, Session, Status};
 use crate::phone;
 
@@ -185,10 +187,11 @@ impl Session {
         if let Err(err) = secrets::delete(id) {
             log::warn!("deleting the secret for {id}: {err:#}");
         }
-        keep::forget(&self.place, id);
+        shelf_store::forget(&keep::library(&self.place), id);
         self.status.remove(id);
         self.synced.remove(id);
         self.read.remove(id);
+        self.read_at.remove(id);
         self.aside.remove(id);
         self.artist_pictures.remove(id);
         self.playlists.remove(id);
@@ -201,9 +204,10 @@ impl Session {
     /// Show each source as it was the last time, until it answers.
     pub(super) fn recall_library(&mut self, cx: &mut Context<Self>) {
         for id in self.sources.iter().map(|source| source.id.clone()).collect::<Vec<_>>() {
-            if let Some(kept) = Remembered::load(&self.place, &id) {
-                self.artist_pictures.insert(id.clone(), kept.artists());
-                self.playlists.insert(id.clone(), kept.playlists());
+            if let Some(kept) = shelf_store::load(&keep::library(&self.place), &id) {
+                self.artist_pictures.insert(id.clone(), kept.artists);
+                self.playlists.insert(id.clone(), keep::from_kept(kept.playlists));
+                self.read_at.insert(id.clone(), kept.read_at);
                 self.synced.insert(id, kept.tracks);
             }
         }
@@ -213,15 +217,19 @@ impl Session {
     /// Write down a source as it is known now.
     fn remember(&self, id: &str, cx: &mut Context<Self>) {
         let Some(tracks) = self.synced.get(id) else { return };
-        let artists = self.artist_pictures.get(id).map(Vec::as_slice).unwrap_or_default();
-        let kept = Remembered::of(tracks.clone(), artists, self.playlists.get(id));
-        let (place, id) = (self.place.clone(), id.to_string());
-        // One at a time, or an earlier one could end up on top of a later.
-        static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let shelf = Shelf {
+            read_at: self.read_at.get(id).copied().unwrap_or_default(),
+            tracks: tracks.clone(),
+            artists: self.artist_pictures.get(id).cloned().unwrap_or_default(),
+            playlists: self.playlists.get(id).map(keep::to_keep).unwrap_or_default(),
+        };
+        // Or an earlier one could end up on top of a later, or come back once
+        // the source was removed.
+        let turn = shelf_store::turn(&keep::library(&self.place), id);
+        let id = id.to_string();
         cx.background_executor()
             .spawn(async move {
-                let _one = WRITING.lock();
-                if let Err(err) = kept.save(&place, &id) {
+                if let Err(err) = shelf_store::save(&turn, &shelf) {
                     log::warn!("the library of {id} was not kept: {err:#}");
                 }
             })
@@ -238,40 +246,44 @@ impl Session {
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
-            this.update(cx, |this, cx| {
-                // It may have been removed meanwhile.
-                if this.source(&source.id).is_none() {
-                    return;
-                }
-                match result {
-                    Ok(tracks) => {
-                        log::info!("{} songs in {}", tracks.len(), source.label());
-                        this.status.insert(source.id.clone(), Status::Ready);
-                        // Read again each time the app comes to the front,
-                        // the phone's music is nearly always as it was.
-                        let again = !this.read.insert(source.id.clone());
-                        let local = matches!(source.kind, SourceKind::Local { .. });
-                        if local && again && this.synced.get(&source.id).is_some_and(|before| same(before, &tracks)) {
-                            cx.notify();
-                            return;
-                        }
-                        this.synced.insert(source.id.clone(), tracks);
-                        this.rebuild(cx);
-                        this.remember(&source.id, cx);
-                        this.fetch_playlists(source.clone(), cx);
-                        this.fetch_covers(source.clone(), cx);
-                        this.fetch_artists(source, cx);
-                    }
-                    Err(err) => {
-                        log::warn!("reading {}: {err:#}", source.label());
-                        this.status.insert(source.id.clone(), Status::Failed(super::plainly(&format!("{err:#}"))));
-                    }
-                }
-                cx.notify();
-            })
-            .ok();
+            this.update(cx, |this, cx| this.was_read(source, result, cx)).ok();
         })
         .detach();
+    }
+
+    /// What came of reading a source. Where it could not be read, what is
+    /// known of it from before stays.
+    fn was_read(&mut self, source: SourceConfig, result: anyhow::Result<Vec<Track>>, cx: &mut Context<Self>) {
+        // It may have been removed meanwhile.
+        if self.source(&source.id).is_none() {
+            return;
+        }
+        cx.notify();
+        match result {
+            Ok(tracks) => {
+                log::info!("{} songs in {}", tracks.len(), source.label());
+                self.status.insert(source.id.clone(), Status::Ready);
+                let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+                self.read_at.insert(source.id.clone(), now.as_secs() as i64);
+                // Read again each time the app comes to the front, the phone's
+                // music is nearly always as it was.
+                let again = !self.read.insert(source.id.clone());
+                let local = matches!(source.kind, SourceKind::Local { .. });
+                if local && again && self.synced.get(&source.id).is_some_and(|before| same(before, &tracks)) {
+                    return;
+                }
+                self.synced.insert(source.id.clone(), tracks);
+                self.rebuild(cx);
+                self.remember(&source.id, cx);
+                self.fetch_playlists(source.clone(), cx);
+                self.fetch_covers(source.clone(), cx);
+                self.fetch_artists(source, cx);
+            }
+            Err(err) => {
+                log::warn!("reading {}: {err:#}", source.label());
+                self.status.insert(source.id.clone(), Status::Failed(super::plainly(&format!("{err:#}"))));
+            }
+        }
     }
 
     /// Make the library anew from what each source that is on was last read as.
@@ -707,9 +719,12 @@ fn unknown_tracks(known: &HashMap<TrackKey, usize>, entries: &[Track]) -> Vec<Tr
 mod tests {
     // Not `super::*`: GPUI has a `test` attribute of its own.
     use super::{Library, Track, unknown_tracks};
+    use symphh_engine::config::{SourceConfig, SourceKind};
     use symphh_engine::library::{Found, Locator};
+    use symphh_engine::shelf_store;
 
     use crate::session::tests::with_session;
+    use crate::session::{Session, Status, keep};
 
     fn track(title: &str, artist: &str, album: &str) -> Track {
         Track {
@@ -761,6 +776,79 @@ mod tests {
             assert_eq!(songs("beyonce else"), ["Else"], "one word of the artist, one of the title");
             assert_eq!((songs("が"), songs("か").is_empty()), (vec!["が"], true));
             assert_eq!(session.search("  "), Found::default());
+        });
+    }
+
+    /// As the released app has written it.
+    const KEPT: &str = r#"{"tracks":[{"source_id":"s","locator":{"File":"/there/is/no/a.mp3"},"title":"Night","artist":"Aru",
+        "album":"Harbour","album_artist":"Aru","disc":1,"number":1,"secs":60,"added":0,"cover":null,"cover_id":null,
+        "bitrate":320,"format":"MP3","bit_depth":null,"sample_rate":44100,"gain_track":null,"gain_album":-3.5,"year":1999}],
+        "artists":[{"name":"Aru","id":"7","picture_id":null,"picture":null}],"playlists":[{"id":"p","name":"Late","songs":1,
+        "smart":false,"tracks":[{"source_id":"s","locator":{"File":"/there/is/no/a.mp3"}}]}]}"#;
+
+    /// A source of that, which has yet to be read in this run.
+    fn kept(session: &mut Session) -> SourceConfig {
+        let folder = keep::library(&session.place);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("s.json"), KEPT).unwrap();
+        let source = SourceConfig::new("s".into(), SourceKind::Local { path: "/there/is/no".into() });
+        session.sources.push(source.clone());
+        source
+    }
+
+    #[test]
+    fn what_a_source_had_is_there_until_it_is_read_and_when_it_cannot_be() {
+        with_session("shelf-kept", |session, cx| {
+            let source = kept(session);
+            session.recall_library(cx);
+            let titles = |session: &Session| session.library.tracks.iter().map(|track| track.title.clone()).collect::<Vec<_>>();
+            assert_eq!(titles(session), ["Night"]);
+            assert_eq!(session.server_playlist("s", "p"), Some(vec![0]));
+            assert_eq!(session.artist_pictures["s"][0].id.as_deref(), Some("7"));
+            assert!(!session.read.contains("s"), "it was not read in this run");
+
+            session.was_read(source.clone(), Err(anyhow::anyhow!("Could not reach it")), cx);
+            assert_eq!((titles(session), &session.status["s"]), (vec!["Night".into()], &Status::Failed("Could not reach it".into())));
+            assert!(!session.read.contains("s"));
+
+            session.was_read(source, Ok(vec![track("Day", "Aru", "Harbour")]), cx);
+            assert_eq!((titles(session), session.read.contains("s")), (vec!["Day".to_string()], true));
+            // It is written down on another thread, with the playlists.
+            let folder = keep::library(&session.place);
+            let written = (0..500).find_map(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                shelf_store::load(&folder, "s").filter(|shelf| shelf.tracks[0].title == "Day")
+            });
+            let shelf = written.expect("it was kept");
+            assert!(shelf.read_at > 1_790_000_000);
+            assert_eq!((shelf.playlists.len(), shelf.artists.len()), (1, 1));
+        });
+    }
+
+    #[test]
+    fn a_source_removed_while_it_is_read_leaves_nothing() {
+        with_session("shelf-removed", |session, cx| {
+            let source = kept(session);
+            session.recall_library(cx);
+            // One is still being written down as it goes.
+            session.was_read(source.clone(), Ok(vec![track("Day", "Aru", "Harbour")]), cx);
+            session.remove_source("s", cx);
+            session.was_read(source, Ok(vec![track("Late", "Aru", "Harbour")]), cx);
+            assert!(session.library.tracks.is_empty() && session.songs_of("s").is_none());
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            assert_eq!(std::fs::read_dir(keep::library(&session.place)).unwrap().count(), 0);
+        });
+    }
+
+    #[test]
+    fn a_kept_source_that_is_damaged_is_read_anew() {
+        with_session("shelf-damaged", |session, cx| {
+            kept(session);
+            let file = keep::library(&session.place).join("s.json");
+            std::fs::write(&file, &KEPT[..200]).unwrap();
+            session.recall_library(cx);
+            assert!(session.library.tracks.is_empty());
+            assert!(!file.exists() && file.with_extension("json.broken").exists(), "the next one takes its place");
         });
     }
 
