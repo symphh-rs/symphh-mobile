@@ -69,7 +69,7 @@ pub fn draw_pitch(rows: &Rows, session: &Session, p: Palette) -> Stateful<Div> {
 /// Without a word about it where there is no need, as in the player's sheet.
 pub fn draw_key(rows: &Rows, session: &Session, p: Palette) -> Div {
     let key = session.settings.playback.semitones;
-    rows.amount_to_usual("key", "Key", words::semitones(key), KEY, (key, 0.), p, |session, key, cx| {
+    rows.amount_to_usual("key", ("Key", words::semitones(key).into()), KEY, (key, 0.), p, |session, key, cx| {
         session.try_settings(|settings| settings.playback.semitones = key, cx)
     })
     .children((!session.can_change_key()).then(|| spread("Songs stay in their own key on the output that is in use", p).pt_0()))

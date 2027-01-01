@@ -138,8 +138,7 @@ pub fn slider(
 /// The same with a usual value, which a tap on what it is set to brings back.
 pub fn slider_to_usual(
     id: &'static str,
-    label: impl Into<SharedString>,
-    said: impl Into<SharedString>,
+    (label, said): (&'static str, SharedString),
     grips: &Grips,
     scale: Scale,
     (value, usual): (f32, f32),

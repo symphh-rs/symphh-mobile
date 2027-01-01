@@ -155,14 +155,13 @@ impl Rows {
     pub fn amount_to_usual(
         &self,
         id: &'static str,
-        label: &'static str,
-        said: impl Into<SharedString>,
+        (label, said): (&'static str, SharedString),
         scale: Scale,
         (value, usual): (f32, f32),
         p: Palette,
         tries: impl Fn(&mut Session, f32, &mut Context<Session>) + 'static,
     ) -> Div {
-        slider::slider_to_usual(id, label, said, &self.grips, scale, (value, usual), p, self.slid(tries))
+        slider::slider_to_usual(id, (label, said), &self.grips, scale, (value, usual), p, self.slid(tries))
     }
 
     fn slid(

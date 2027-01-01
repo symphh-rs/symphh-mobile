@@ -189,7 +189,7 @@ impl Session {
         // Their source may have been switched off since.
         let on = |song: &Entry| self.is_on(&song.source_id);
         taken.asked = taken.songs.iter().take(taken.asked).filter(|song| on(song)).count();
-        taken.songs = taken.songs.into_iter().filter(|song| self.is_on(&song.source_id)).collect();
+        taken.songs.retain(on);
         if let Some(own) = self.company.kept_mut() {
             (own.at, own.asked, _) = taken.put_back(&mut own.queue, (own.at, own.asked, None));
             self.queue_rev += 1;
@@ -263,7 +263,7 @@ pub(super) mod tests {
         for at in 0..LEN {
             for asked in 0..LEN - at {
                 let lists = (0..LEN).filter(|place| *place != at).map(|place| place..place + 1);
-                for places in lists.chain([at + 1..LEN]) {
+                for places in lists.chain(std::iter::once(at + 1..LEN)) {
                     let mut queue = all.clone();
                     let taken = Taken::out_of(&mut queue, places.clone(), at, asked);
                     assert_eq!(queue.len(), LEN - places.len());
