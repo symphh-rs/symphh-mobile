@@ -7,7 +7,7 @@ use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use symphh_engine::equaliser::{Band, GAIN, Q, Shape, loudest};
+use symphh_engine::equaliser::{Band, GAIN, Q, Shape};
 use symphh_engine::player::{EQ_PRESETS, Effects};
 
 use super::Card;
@@ -40,7 +40,7 @@ const ACROSS: usize = 3;
 pub fn cards(rows: &Rows, session: &Session, p: Palette) -> Vec<Card> {
     let effects = &session.settings.playback.effects;
     let (free, balance) = (effects.parametric, (effects.balance * 100.).round());
-    let too_loud = if effects.eq_on { loudest(&effects.bands()) } else { 0. };
+    let too_loud = effects.raises();
     let kinds = [("Graphic", false), ("Parametric", true)];
     let first = Card::new()
         .line(
@@ -120,10 +120,11 @@ pub fn cards(rows: &Rows, session: &Session, p: Palette) -> Vec<Card> {
                 }),
             )
             // As long as a finger moves it, nothing under it comes or goes.
-            .line_if(too_loud + effects.preamp > 0.05, "Make room for this curve clipping limiter", || {
+            .line_if(too_loud + effects.preamp > 0.05, "Make room for this curve bass treble clipping limiter", || {
                 let right = parts::icon(Lucide::ChevronRight, 20., p.on_surface_variant).into_any_element();
-                let about = format!("It raises some of the sound by {} dB, which the limiter may cut", tenth_up(too_loud));
-                row("Make room for this curve", Some(about.into()), Some(right), p)
+                let (label, what) = raised_by(effects);
+                let about = format!("{what} some of the sound by {} dB, which the limiter may cut", tenth_up(too_loud));
+                row(label, Some(about.into()), Some(right), p)
                     .id("make-room")
                     .active(|row| row.opacity(0.7))
                     .on_click(rows.tapped(move |session, cx| {
@@ -402,6 +403,15 @@ fn tenth(db: f32) -> f32 {
     (db * 10.).round() / 10.
 }
 
+/// What there is to make room for, and how the sentence about it begins.
+fn raised_by(effects: &Effects) -> (&'static str, &'static str) {
+    match (effects.bass > 0. || effects.treble > 0., effects.eq_on) {
+        (false, _) => ("Make room for this curve", "It raises"),
+        (true, false) => ("Make room for bass and treble", "They raise"),
+        (true, true) => ("Make room for bass and treble", "With the equaliser they raise"),
+    }
+}
+
 /// The next tenth of a decibel that is not below it.
 fn tenth_up(db: f32) -> f32 {
     (db * 10. - 0.01).ceil() / 10.
@@ -436,7 +446,7 @@ fn side(balance: f32) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Band, Curve, EQ_PRESETS, Effects, name_of, q_of, said_hz, said_width, side, tenth_up};
+    use super::{Band, Curve, EQ_PRESETS, Effects, name_of, q_of, raised_by, said_hz, said_width, side, tenth_up};
 
     #[test]
     fn a_curve_goes_by_its_name() {
@@ -467,5 +477,16 @@ mod tests {
     #[test]
     fn the_room_made_is_enough() {
         assert_eq!([tenth_up(6.), tenth_up(6.03), tenth_up(5.96)], [6., 6.1, 6.]);
+    }
+
+    #[test]
+    fn room_is_made_for_whatever_raises_the_sound() {
+        let set = |eq_on, bass, treble| Effects { eq_on, eq: EQ_PRESETS[1].1, bass, treble, ..Default::default() };
+        assert_eq!(set(false, 0., 0.).raises(), 0., "the curve is off");
+        assert!(set(false, 6., 0.).raises() > 5.5, "bass works without the equaliser");
+        assert!(set(true, 6., 0.).raises() > set(true, 0., 0.).raises() + 3., "and on top of it");
+        assert_eq!(raised_by(&set(true, 0., -3.)).0, "Make room for this curve");
+        assert_eq!(raised_by(&set(false, 0., 3.)), ("Make room for bass and treble", "They raise"));
+        assert_eq!(raised_by(&set(true, 3., 0.)).1, "With the equaliser they raise");
     }
 }

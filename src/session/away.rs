@@ -105,6 +105,11 @@ pub struct Tuned {
     /// 1.0 is as songs come, and 0.0 would be mono.
     #[serde(default = "as_it_came")]
     pub width: f32,
+    /// In decibels, and there also without the equaliser.
+    #[serde(default)]
+    pub bass: f32,
+    #[serde(default)]
+    pub treble: f32,
     /// Bands that stand anywhere, and whether they are the ones that count.
     #[serde(default)]
     pub bands: Vec<Band>,
@@ -125,6 +130,8 @@ impl Tuned {
             preamp: effects.preamp,
             balance: effects.balance,
             width: effects.width,
+            bass: effects.bass,
+            treble: effects.treble,
             bands: effects.bands.clone(),
             parametric: effects.parametric,
         }
@@ -133,6 +140,7 @@ impl Tuned {
     fn set(&self, effects: &mut Effects) {
         (effects.eq_on, effects.eq) = (self.on, self.gains);
         (effects.preamp, effects.balance, effects.width) = (self.preamp, self.balance, self.width);
+        (effects.bass, effects.treble) = (self.bass, self.treble);
         (effects.parametric, effects.bands) = (self.parametric, self.bands.clone());
     }
 }
@@ -404,7 +412,7 @@ mod tests {
 
     #[test]
     fn a_tuning_comes_back_as_it_was() {
-        let mut effects = Effects { eq_on: true, preamp: -4., balance: 0.5, width: 1.35, ..Default::default() };
+        let mut effects = Effects { eq_on: true, preamp: -4., balance: 0.5, width: 1.35, bass: 3.5, treble: -2., ..Default::default() };
         effects.eq[3] = 6.;
         (effects.parametric, effects.bands) = (true, vec![Band::peak(3000., -2., 1.4)]);
         let tuned = Tuned::of("IEM".into(), &effects);

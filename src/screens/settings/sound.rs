@@ -31,6 +31,20 @@ pub fn draw_volume(rows: &Rows, session: &Session, p: Palette) -> Div {
     })
 }
 
+pub fn draw_bass(rows: &Rows, session: &Session, p: Palette) -> Div {
+    let db = session.settings.playback.effects.bass;
+    rows.amount("bass", "Bass", decibels(db), LEVEL, db, p, |session, db, cx| {
+        session.try_settings(|settings| settings.playback.effects.bass = db, cx)
+    })
+}
+
+pub fn draw_treble(rows: &Rows, session: &Session, p: Palette) -> Div {
+    let db = session.settings.playback.effects.treble;
+    rows.amount("treble", "Treble", decibels(db), LEVEL, db, p, |session, db, cx| {
+        session.try_settings(|settings| settings.playback.effects.treble = db, cx)
+    })
+}
+
 pub fn draw_speed(rows: &Rows, session: &Session, p: Palette) -> Div {
     let speed = session.settings.playback.speed;
     rows.amount("speed", "Speed", times(speed), SPEED, speed, p, |session, speed, cx| {
@@ -115,6 +129,8 @@ pub fn cards(rows: &Rows, session: &Session, p: Palette) -> Vec<Card> {
             ),
         Card::named("Playing")
             .line("Volume in sympHH app level fine", draw_volume(rows, session, p))
+            .line("Bass low tone deep", draw_bass(rows, session, p))
+            .line("Treble high tone bright", draw_treble(rows, session, p))
             .line("Speed tempo faster slower", draw_speed(rows, session, p))
             .line("Keep the pitch speed tempo key nightcore slowed", draw_pitch(rows, session, p))
             .line(
@@ -170,7 +186,9 @@ fn times(speed: f32) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{SPEED, WIDTH, decibels, times};
+    use symphh_engine::player::EQ_RANGE;
+
+    use super::{LEVEL, SPEED, WIDTH, decibels, times};
 
     #[test]
     fn amounts_are_said_shortly() {
@@ -182,6 +200,13 @@ mod tests {
     fn the_usual_speed_can_be_set_again() {
         assert_eq!(times(SPEED.value(SPEED.part(1.))), "1.0×");
         assert!((SPEED.value(SPEED.part(1.)) - 1.).abs() < 1e-4);
+    }
+
+    /// Bass and treble run through a filter at anything but 0.
+    #[test]
+    fn the_middle_of_a_level_is_nothing_at_all() {
+        assert_eq!(LEVEL.value(LEVEL.part(0.)), 0.);
+        assert_eq!([0., 1.].map(|part| LEVEL.value(part)), [-EQ_RANGE, EQ_RANGE], "as far as the engine goes");
     }
 
     /// Anything but 1.0 would have the engine work on every sample.

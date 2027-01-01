@@ -40,6 +40,8 @@ impl Render for TuneSheet {
             .text_size(px(15.))
             .child(parts::headline("Sound and playback", 23.).pb(px(8.)))
             .child(sound::draw_volume(rows, session, p))
+            .child(sound::draw_bass(rows, session, p))
+            .child(sound::draw_treble(rows, session, p))
             .child(sound::draw_speed(rows, session, p))
             .child(fades::draw_crossfade(rows, session, p))
             .child(rows.switch("tune-eq", "Equaliser", None, effects.eq_on, p, |session, on, cx| {
