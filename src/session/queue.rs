@@ -152,7 +152,7 @@ impl Session {
         if self.company.leads() || place >= self.queue.len() || place == self.at || !self.may_change(cx) {
             return;
         }
-        let said = format!("“{}” was taken out of the queue", self.queue[place].title);
+        let said = format!("“{}” was removed", self.queue[place].title);
         let taken = Taken::out_of(&mut self.queue, place..place + 1, self.at, self.asked);
         (self.at, self.asked) = order::removed(self.at, self.asked, place);
         self.say_taken(said, taken, cx);
@@ -172,7 +172,7 @@ impl Session {
         let taken = Taken::out_of(&mut self.queue, self.at + 1..self.at + 1 + many, self.at, self.asked);
         self.asked = 0;
         let were = if many == 1 { "was" } else { "were" };
-        self.say_taken(format!("{} {were} taken out of the queue", plural(many, "song")), taken, cx);
+        self.say_taken(format!("{} {were} removed", plural(many, "song")), taken, cx);
     }
 
     fn say_taken(&mut self, said: String, taken: Taken, cx: &mut Context<Self>) {
@@ -313,7 +313,7 @@ pub(super) mod tests {
             session.clear_rest(cx);
             assert_eq!((titles(&session.queue), session.at, session.asked), (vec!["0", "1", "2"], 2, 0));
             assert_eq!((session.next_up, session.follow_it()), (None, 0));
-            assert!(session.notice.as_ref().is_some_and(|notice| notice.text == "3 songs were taken out of the queue"));
+            assert!(session.notice.as_ref().is_some_and(|notice| notice.text == "3 songs were removed"));
             session.undo(cx);
             assert_eq!((titles(&session.queue), session.at, session.asked), (vec!["0", "1", "2", "3", "4", "5"], 2, 2));
             assert!(session.notice.is_none() && session.next_up == Some(3));
