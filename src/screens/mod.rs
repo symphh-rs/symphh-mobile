@@ -878,16 +878,19 @@ impl Shell {
     }
 
     fn draw_notice(&self, above: Pixels, p: Palette, cx: &mut Context<Self>) -> Option<Div> {
-        let notice = self.hub.session.read(cx).notice.clone()?;
-        let undo = notice.undo.map(|_| {
-            // Its colour is for what is as light or dark as this is.
-            div()
+        let notice = self.hub.session.read(cx).notice.as_ref()?;
+        let (text, undoes) = (notice.text.clone(), notice.undo.is_some());
+        let undo = undoes.then(|| {
+            // Its colour is for what is as light or dark as this is. It is as
+            // high as the line: a tap just beside it would throw away what it
+            // brings back.
+            h_flex()
                 .id("undo")
                 .flex_none()
+                .self_stretch()
                 .my(px(-12.))
-                .mr(px(-8.))
-                .px_3()
-                .py_3()
+                .mr(px(-16.))
+                .px_5()
                 .rounded(px(10.))
                 .text_color(p.primary_container)
                 .font_weight(FontWeight::SEMIBOLD)
@@ -915,7 +918,7 @@ impl Shell {
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.hub.session.update(cx, |session, cx| session.dismiss_notice(cx));
                     }))
-                    .child(div().flex_1().min_w_0().child(notice.text))
+                    .child(div().flex_1().min_w_0().child(text))
                     .children(undo),
             ),
         )
