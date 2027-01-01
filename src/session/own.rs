@@ -167,6 +167,11 @@ pub struct Own {
     /// A tap on a line goes to where it is sung.
     pub lyrics_tap: bool,
     pub lyrics_awake: bool,
+    /// Lyrics without times move through the page in the song's time.
+    pub lyrics_roll: bool,
+    /// For how many seconds lyrics stay where a finger scrolled them to,
+    /// before they follow the song again.
+    pub lyrics_hold: u32,
     /// Lyrics in another language are translated without being asked for.
     pub lyrics_translate: bool,
 
@@ -252,6 +257,8 @@ impl Default for Own {
             lyrics_middle: false,
             lyrics_tap: true,
             lyrics_awake: true,
+            lyrics_roll: false,
+            lyrics_hold: 4,
             lyrics_translate: false,
             mobile_format: None,
             mobile_bitrate: 128,
@@ -330,8 +337,8 @@ mod tests {
     #[test]
     fn what_came_later_begins_as_it_was_before_and_is_kept() {
         let own: Own = serde_json::from_str("{}").unwrap();
-        assert!(own.artist_words);
-        let other = Own { artist_words: false, ..own };
+        assert_eq!((own.artist_words, own.lyrics_roll, own.lyrics_hold), (true, false, 4));
+        let other = Own { artist_words: false, lyrics_roll: true, lyrics_hold: 15, ..own };
         assert_eq!(serde_json::from_str::<Own>(&serde_json::to_string(&other).unwrap()).unwrap(), other);
     }
 

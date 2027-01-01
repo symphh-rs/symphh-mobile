@@ -1,5 +1,5 @@
 //! Now playing: Lyrics. Timed lines follow the song, the sung one in the
-//! middle; ones without times are read by scrolling.
+//! middle; ones without times are read by scrolling, or roll along.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -29,8 +29,9 @@ const LATIN: f32 = 13.5;
 const ENGLISH: f32 = 14.5;
 /// Room at the sides of the lines.
 pub const SIDE: f32 = 22.;
-/// How long scrolling by hand stops the lines from following the song.
-const HOLD: Duration = Duration::from_secs(4);
+/// A finger that the system takes away is not told of. So one that has been on
+/// the lines for longer than this is taken to be gone.
+const FINGER: Duration = Duration::from_secs(30);
 /// How long the header says what came of a translation.
 pub const TOLD: Duration = Duration::from_secs(6);
 
@@ -77,8 +78,10 @@ pub struct LyricsPane {
     line: Option<Option<usize>>,
     /// Where it is gliding to, in points from the top.
     target: Option<f32>,
-    /// Until when it stays where a finger scrolled it to.
+    /// When a finger last scrolled it. It stays there for a while.
     held: Rc<Cell<Option<Instant>>>,
+    /// Since when a finger is on lines that roll.
+    finger: Rc<Cell<Option<Instant>>>,
     translation: Translation,
     told: Option<Instant>,
 }
@@ -89,7 +92,7 @@ impl LyricsPane {
         let held = Rc::new(Cell::new(None));
         list.set_scroll_handler({
             let held = held.clone();
-            move |_, _, _| held.set(Some(Instant::now() + HOLD))
+            move |_, _, _| held.set(Some(Instant::now()))
         });
         Self {
             list,
@@ -99,6 +102,7 @@ impl LyricsPane {
             line: None,
             target: None,
             held,
+            finger: Rc::default(),
             translation: Translation::None,
             told: None,
         }
@@ -107,6 +111,7 @@ impl LyricsPane {
     /// Go to the sung line at once when it is next drawn.
     pub fn opened(&mut self) {
         self.held.set(None);
+        self.finger.set(None);
         self.at_once = true;
         self.line = None;
         self.target = None;
@@ -179,15 +184,19 @@ impl LyricsPane {
     /// still some way to go.
     fn follow(&mut self, session: &Session, seconds: f32) -> bool {
         let Lyrics::Ready(lines) = &session.lyrics else { return false };
-        if let Some(until) = self.held.get() {
+        if let Some(since) = self.held.get() {
             self.target = None;
+            let hold = Duration::from_secs(session.own.lyrics_hold.into());
             // While the music rests there is nothing to go back to, and
             // whoever reads on is left alone.
-            if Instant::now() < until || !session.playing {
+            if since.elapsed() < hold || !session.playing {
                 return false;
             }
             self.held.set(None);
             self.line = None;
+        }
+        if session.lyrics_roll() {
+            return self.roll(rolled(session.position(), session.length()), seconds);
         }
         let mut waits = false;
         match lyric_move(lines, session.lyric_position(), self.line) {
@@ -219,6 +228,82 @@ impl LyricsPane {
         }
         self.target.is_some()
     }
+
+    /// Lines without times go by as the song does. `share` is how much of them
+    /// has. True while they are still on their way there.
+    fn roll(&mut self, share: f32, seconds: f32) -> bool {
+        if self.finger.get().is_some_and(|since| since.elapsed() < FINGER) {
+            return false;
+        }
+        if self.at_once && place_of(&self.list, 1).is_none() {
+            // Not laid out yet: the next frame knows how long they are.
+            return true;
+        }
+        let target = f32::from(self.list.max_offset_for_scrollbar().y) * share;
+        let at = -f32::from(self.list.scroll_px_offset_for_scrollbar().y);
+        let close = (target - at).abs() < 0.25;
+        let next = if std::mem::take(&mut self.at_once) || close { target } else { settled(at, target, seconds, 4.) };
+        if next != at {
+            self.list.set_offset_from_scrollbar(point(px(0.), px(-next)));
+        }
+        next != target
+    }
+}
+
+/// How much of lyrics without times has gone by. Hardly anyone sings in a
+/// song's first eighth or its last: they are at their top in the one, and at
+/// their end in the other.
+fn rolled(at: f32, length: f32) -> f32 {
+    const ENDS: f32 = 1. / 8.;
+    if length <= 0. {
+        return 0.;
+    }
+    ((at / length - ENDS) / (1. - ENDS * 2.)).clamp(0., 1.)
+}
+
+/// To lay under lines that roll. They stop while a finger is on them, or the
+/// mouse's button is down, and count from when it lets go.
+fn fingers(finger: &Rc<Cell<Option<Instant>>>, held: &Rc<Cell<Option<Instant>>>) -> impl IntoElement {
+    let (finger, held) = (finger.clone(), held.clone());
+    let listen = move |_: Bounds<Pixels>, hitbox: Hitbox, window: &mut Window, _: &mut App| {
+        let down = {
+            let finger = finger.clone();
+            move |phase: DispatchPhase, window: &Window| {
+                if phase.capture() && hitbox.is_hovered(window) {
+                    finger.set(Some(Instant::now()));
+                }
+            }
+        };
+        let up = move |phase: DispatchPhase| {
+            if phase.capture() && finger.take().is_some() {
+                held.set(Some(Instant::now()));
+            }
+        };
+        window.on_mouse_event({
+            let down = down.clone();
+            move |event: &TouchDragEvent, phase, window, _| {
+                if event.phase == TouchPhase::Started {
+                    down(phase, window);
+                }
+            }
+        });
+        window.on_mouse_event(move |_: &MouseDownEvent, phase, window, _| down(phase, window));
+        // It lets go of them as a tap or at the end of a scroll.
+        window.on_mouse_event({
+            let up = up.clone();
+            move |_: &MouseUpEvent, phase, _, _| up(phase)
+        });
+        window.on_mouse_event(move |event: &ScrollEvent, phase, _, _| {
+            if matches!(event.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                up(phase);
+            }
+        });
+    };
+    canvas(|bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal), listen)
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
 }
 
 /// How far down the item `n` begins and how high it is, in points. Nothing
@@ -551,6 +636,7 @@ impl NowPlaying {
             .flex_1()
             .min_h_0()
             .w_full()
+            .when(session.lyrics_roll(), |all| all.child(fingers(&self.lyrics.finger, &self.lyrics.held)))
             .child(list.size_full())
             .when(fades && scrolled, |all| all.child(fade(180.).top_0().h(px(36.))))
             .when(fades, |all| all.child(fade(0.).bottom_0().h(relative(0.18))))
@@ -590,7 +676,7 @@ impl NowPlaying {
 
 #[cfg(test)]
 mod tests {
-    use super::{Line, Piece, Ruby, WORDS, breakable};
+    use super::{Line, Piece, Ruby, WORDS, breakable, rolled};
 
     fn piece(text: &str, reading: Option<&str>) -> Ruby {
         Ruby { text: text.into(), reading: reading.map(Into::into) }
@@ -608,6 +694,13 @@ mod tests {
         let long = line("新しい朝を待っている私たちは、長い長い坂道をゆっくりと登っていくのでしょう").size_for_two(370.);
         assert!((15. ..WORDS).contains(&long), "{long}");
         assert_eq!(line(&"あ".repeat(400)).size_for_two(370.), 15., "but never too small to read");
+    }
+
+    #[test]
+    fn lyrics_without_times_go_by_with_the_song() {
+        let shares = [0., 25., 62.5, 100., 137.5, 175., 200., 230.].map(|at| rolled(at, 200.));
+        assert_eq!(shares, [0., 0., 0.25, 0.5, 0.75, 1., 1., 1.]);
+        assert_eq!([rolled(0., 0.), rolled(30., 0.)], [0., 0.], "a song whose length nobody knows");
     }
 
     #[test]

@@ -230,7 +230,7 @@ impl NowPlaying {
     fn is_watched(&self, session: &Session) -> bool {
         match self.shows {
             Shows::Player | Shows::Queue => false,
-            Shows::Lyrics => session.own.lyrics_awake && matches!(&session.lyrics, Lyrics::Ready(lines) if lines.iter().any(|line| line.at.is_some())),
+            Shows::Lyrics => session.own.lyrics_awake && (session.lyrics_timed() || session.lyrics_roll()),
             Shows::Visual => session.own.visual_awake,
         }
     }

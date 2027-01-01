@@ -1,5 +1,6 @@
 //! How lyrics look, how Japanese is read, and where they come from.
 
+use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use symphh_engine::config::LyricsSize;
@@ -22,6 +23,8 @@ const SIZES: [(&str, LyricsSize); 4] = [
 /// In seconds: for all songs, and what Bluetooth adds, which is never early.
 const DELAY: Scale = Scale::new(-2., 2., 0.05);
 const LATER: Scale = Scale::new(0., 1., 0.05);
+/// In seconds.
+const HOLDS: [(&str, u32); 4] = [("2 s", 2), ("4 s", 4), ("8 s", 8), ("15 s", 15)];
 const STAND: [(&str, bool); 2] = [("Left", false), ("Middle", true)];
 
 pub fn cards(rows: &Rows, session: &Session, p: Palette) -> Vec<Card> {
@@ -53,6 +56,28 @@ pub fn cards(rows: &Rows, session: &Session, p: Palette) -> Vec<Card> {
                 rows.switch("lyrics-tap", "Tap a line to go there", None, own.lyrics_tap, p, |session, on, cx| {
                     session.change_own(|own| own.lyrics_tap = on, cx)
                 }),
+            )
+            .line(
+                "Roll untimed lyrics scroll by itself automatic",
+                rows.switch(
+                    "lyrics-roll",
+                    "Roll untimed lyrics",
+                    Some("Moves through the text in the song's time. It cannot know where the singer is."),
+                    own.lyrics_roll,
+                    p,
+                    |session, on, cx| session.change_own(|own| own.lyrics_roll = on, cx),
+                ),
+            )
+            .line(
+                "Scrolled by hand stays follows again after hold seconds",
+                v_flex().py(px(4.)).gap(px(8.)).child("Follow again after you scroll").child(rows.pills(
+                    "lyrics-hold",
+                    &HOLDS,
+                    own.lyrics_hold,
+                    true,
+                    p,
+                    |session, secs, cx| session.change_own(|own| own.lyrics_hold = secs, cx),
+                )),
             )
             .line(
                 "Keep the screen on awake",

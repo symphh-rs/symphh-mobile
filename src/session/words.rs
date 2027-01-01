@@ -106,6 +106,11 @@ impl Session {
         matches!(&self.lyrics, Lyrics::Ready(lines) if lines.iter().any(|line| line.at.is_some()))
     }
 
+    /// Whether they have none, and move through the page all the same.
+    pub fn lyrics_roll(&self) -> bool {
+        self.own.lyrics_roll && matches!(&self.lyrics, Lyrics::Ready(lines) if lines.iter().all(|line| line.at.is_none()))
+    }
+
     /// Move the lyrics on the screen to `timing`, and keep it for them: for
     /// this song, and for its own lyrics or the online ones, whichever these
     /// are. The desktop app keeps it the same way. `save`: write it down too,
