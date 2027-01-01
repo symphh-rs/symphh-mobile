@@ -123,6 +123,7 @@ pub fn held(
 /// on it, or the mouse's other button. `starts` says whether it does: if not,
 /// the finger has only tapped the button once it is lifted. `ends` is told
 /// when it is lifted, goes off the button, or is taken away by the system.
+/// Each button has a `grasp` of its own: to another one the finger is off it.
 pub fn rests(
     grasp: &Grasp,
     starts: impl Fn(&mut App) -> bool + 'static,

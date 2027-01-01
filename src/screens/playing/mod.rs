@@ -98,8 +98,8 @@ pub struct NowPlaying {
     /// Where a finger holds the seek bar, 0..=1.
     scrub: Option<f32>,
     seek_grasp: Grasp,
-    /// Who holds Previous or Next.
-    skip_grasp: Grasp,
+    /// Who holds Previous, and who Next.
+    skip_grasps: [Grasp; 2],
     /// The cover pushed sideways, to another song.
     skip: Skip,
     /// When the cover was tapped last, and when two taps liked the song.
@@ -146,7 +146,7 @@ impl NowPlaying {
             tide: Tide::new(),
             scrub: None,
             seek_grasp: Grasp::default(),
-            skip_grasp: Grasp::default(),
+            skip_grasps: Default::default(),
             skip: Skip::new(),
             tapped: None,
             liked: None,
@@ -206,7 +206,7 @@ impl NowPlaying {
     fn let_go(&mut self, cx: &mut Context<Self>) {
         self.scrub = None;
         self.seek_grasp.let_go();
-        self.skip_grasp.let_go();
+        self.skip_grasps.iter().for_each(Grasp::let_go);
         self.hub.session.update(cx, |session, cx| session.unwind(cx));
     }
 

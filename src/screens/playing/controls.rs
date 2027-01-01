@@ -193,10 +193,11 @@ impl NowPlaying {
                 )
         };
         let held = |back: bool| {
+            let [previous, next] = &self.skip_grasps;
             let (starts, ends) = (self.hub.session.clone(), self.hub.session.clone());
             winds.then(|| {
                 rests(
-                    &self.skip_grasp,
+                    if back { previous } else { next },
                     move |cx| starts.update(cx, |session, cx| session.wind(back, cx)),
                     move |cx| ends.update(cx, |session, cx| session.unwind(cx)),
                 )
