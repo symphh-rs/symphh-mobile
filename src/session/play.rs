@@ -16,7 +16,7 @@ use symphh_engine::sources::{self, Codec, Conversion, Fetched, Song, Waiting};
 
 use super::keep::Bookmark;
 use super::own::Own;
-use super::{Lyrics, Session, Sleep, TapPlays, Translation};
+use super::{Lyrics, Session, Sleep, TapPlays, Translation, standing};
 use crate::deck::Deck;
 use crate::look::material;
 use crate::look::skip::To;
@@ -26,6 +26,9 @@ use crate::phone;
 
 /// How often a Jellyfin server is told that a song still plays.
 const STILL_PLAYING_EVERY: Duration = Duration::from_secs(10);
+/// How long closing the app may wait for a server to hear that the song is
+/// over. On mobile data that takes longer than at home.
+const LAST_WORD: Duration = Duration::from_secs(1);
 /// After so many songs in a row that would not play, the music ends: then it
 /// is not the songs.
 const FAILED_AT_MOST: u32 = 3;
@@ -949,6 +952,7 @@ impl Session {
         self.show_arrival(cx);
         self.follow_sound(cx);
         self.follow_wait(cx);
+        self.put_right();
         self.look_at_clock(cx);
         self.save_queue(cx);
         if self.told.elapsed() >= STILL_PLAYING_EVERY {
@@ -1223,8 +1227,33 @@ impl Session {
         let Some(listening) = self.listening.as_ref().filter(|listening| listening.for_server()) else { return };
         let Some(source) = self.source(&listening.track.source_id) else { return };
         let converted = self.arrived.get(&listening.track).is_some_and(|arrived| arrived.converted);
+        let speed = self.settings.playback.speed;
+        self.reporter.set_speed(speed);
         self.reporter.tell(source, &listening.track.locator, what, converted);
         self.told = Instant::now();
+        if let Some(listening) = &mut self.listening {
+            standing::note(listening, what, speed, self.told);
+        }
+    }
+
+    /// Tell a Navidrome server where the song stands, once that is not where
+    /// the server takes it to be.
+    fn put_right(&mut self) {
+        if self.loading || !self.settings.scrobble {
+            return;
+        }
+        let waiting = match self.deck.said() {
+            _ if !self.playing => false,
+            Some(said) if said.open && !said.lost && !said.finished => said.waiting,
+            // It has yet to do what it was told, or is done with the song.
+            _ => return,
+        };
+        let Some(sounding) = standing::sounds(self.playing, waiting, self.waits) else { return };
+        let (place, speed) = (Duration::from_secs_f32(self.position()), self.settings.playback.speed);
+        let Some(listening) = &mut self.listening else { return };
+        if let Some(what) = standing::put_right(listening, place, sounding, speed, Instant::now()) {
+            self.tell(what);
+        }
     }
 
     fn tell_paused(&mut self, paused: bool) {
@@ -1254,6 +1283,18 @@ impl Session {
             self.tell(what);
         }
         self.listening = None;
+    }
+
+    /// The app is about to be gone. The song's server hears that the song is
+    /// over, or it would go on showing it, and whoever listens along would
+    /// play on by themselves. The sound does not wait for that.
+    pub(super) fn close(&mut self) {
+        if std::mem::replace(&mut self.closed, true) {
+            return;
+        }
+        self.deck.stop();
+        self.song_over();
+        self.reporter.finish(LAST_WORD);
     }
 
     /// The song counts as played: into the record kept on the phone.

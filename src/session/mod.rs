@@ -16,6 +16,7 @@ mod keep;
 pub mod own;
 mod play;
 mod shelf;
+mod standing;
 mod words;
 
 pub use away::Sleep;
@@ -223,6 +224,8 @@ pub struct Session {
     listening: Option<Listening>,
     reporter: Reporter,
     told: Instant,
+    /// The app is being closed, and the song's server knows.
+    closed: bool,
     /// Another app or a call took the sound, and it was playing.
     interrupted: bool,
     hearing: away::Hearing,
@@ -345,6 +348,7 @@ impl Session {
             listening: None,
             reporter: Reporter::start(),
             told: Instant::now(),
+            closed: false,
             interrupted: false,
             hearing: Default::default(),
             sleep: Sleep::Never,
@@ -386,6 +390,15 @@ impl Session {
         if this.own.plays_on_start {
             this.set_playing(true, cx);
         }
+
+        // The app is closed for good. Whether its screen goes first, and this
+        // with it, is not the same everywhere.
+        cx.on_app_quit(|this, _| {
+            this.close();
+            async {}
+        })
+        .detach();
+        cx.on_release(|this, _| this.close()).detach();
 
         // Ten times a second: from one song to the next, and keeping track.
         cx.spawn(async move |this, cx| {
