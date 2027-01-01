@@ -48,6 +48,12 @@ fn reset(collections: &mut Collections, track: &TrackKey) {
     }
 }
 
+/// Whether the English there is stays: lyrics, and a machine that was asked for
+/// other English had not a line of it.
+fn stays(before: Translation, found: Option<&sources::translate::Translation>) -> bool {
+    before == Translation::FromLyrics && !found.is_some_and(|found| found.lines.iter().any(Option::is_some))
+}
+
 /// Which text an answer about lyrics is for. By the time it comes another song
 /// may be on, or the song's lyrics may be wanted from elsewhere: only what was
 /// asked for last counts.
@@ -283,7 +289,7 @@ impl Session {
         else {
             return;
         };
-        self.translation = Translation::Working;
+        let before = std::mem::replace(&mut self.translation, Translation::Working);
         self.show_english = true;
         let (lines, asking) = (lines.clone(), self.asking);
         let task = cx.background_executor().spawn(async move { sources::english(&track, &lines, language, machine) });
@@ -294,6 +300,14 @@ impl Session {
                     return;
                 }
                 this.translation = match result {
+                    _ if stays(before, result.as_ref().ok()) => {
+                        let why = match &result {
+                            Ok(found) if found.cut_short => "MyMemory translates no more today.",
+                            _ => "MyMemory had no translation.",
+                        };
+                        this.say(format!("{why} The lyrics from LRCLIB stay."), cx);
+                        before
+                    }
                     Ok(found) if found.lines.iter().any(Option::is_some) || found.cut_short => {
                         this.english = found.lines;
                         match (found.cut_short, found.from_lyrics) {
@@ -541,6 +555,23 @@ mod tests {
         let second = now.anew();
         assert_ne!(now, first);
         assert_eq!(now, second);
+    }
+
+    #[test]
+    fn english_lyrics_only_give_way_to_a_translation() {
+        let found = |lines: &[Option<&str>], cut_short| sources::translate::Translation {
+            lines: lines.iter().map(|line| line.map(Into::into)).collect(),
+            from_lyrics: false,
+            cut_short,
+        };
+        let lyrics = Translation::FromLyrics;
+        assert!(stays(lyrics, None), "it could not be asked");
+        assert!(stays(lyrics, Some(&found(&[None, None], false))));
+        assert!(stays(lyrics, Some(&found(&[None, None], true))), "its allowance for the day was used up before");
+        assert!(!stays(lyrics, Some(&found(&[None, Some("Rain")], false))));
+        assert!(!stays(lyrics, Some(&found(&[Some("Rain"), None], true))));
+        assert!(!stays(Translation::None, None), "there was no English to keep");
+        assert!(!stays(Translation::Failed, Some(&found(&[None], true))));
     }
 
     #[test]
