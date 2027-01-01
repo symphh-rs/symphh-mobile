@@ -82,6 +82,21 @@ fn copy_to_ask(wanted: Option<Conversion>, track: &Track, server: bool, failed: 
     wanted.filter(|copy| server && !failed && copy.wanted_for(track))
 }
 
+/// Whether the second song comes right after the first on the album of both.
+fn is_next_on_album(song: &Track, next: &Track) -> bool {
+    song.source_id == next.source_id
+        && song.album == next.album
+        && song.album_artist == next.album_artist
+        && order::follows_on((song.disc, song.number), (next.disc, next.number))
+}
+
+/// Whether the song at `place` is heard as a part of its album: the one before
+/// it in the queue, or the one behind it, is the one that is there on the album.
+fn in_order(queue: &[Track], place: usize, shuffle: bool) -> bool {
+    let joins = |first: usize| queue.get(first..first + 2).is_some_and(|two| is_next_on_album(&two[0], &two[1]));
+    !shuffle && (joins(place) || place.checked_sub(1).is_some_and(joins))
+}
+
 fn conversion(format: StreamingFormat, kbps: u32) -> Option<Conversion> {
     let codec = match format {
         StreamingFormat::Original => return None,
@@ -181,7 +196,7 @@ impl Session {
         let mut report = audio_info::report(&Facts {
             track,
             playback,
-            levelled: playback.levelling_of(track),
+            levelled: playback.levelling_in(track, self.in_order),
             volume: self.own.volume as f32 / 100.,
             snapshot: &snapshot,
             converted: self.arrived.get(&track.key()).and_then(|arrived| Converted::of(arrived, track.secs)),
@@ -413,7 +428,7 @@ impl Session {
                 return false;
             }
         };
-        self.deck.play(audio, self.gain_of(&track), 0., Some(at), !self.playing);
+        self.deck.play(audio, self.gain_of(&track, self.in_order), 0., Some(at), !self.playing);
         self.lined_up = None;
         self.next_up = None;
         true
@@ -431,6 +446,9 @@ impl Session {
 
     pub fn toggle_shuffle(&mut self, cx: &mut Context<Self>) {
         self.shuffle = !self.shuffle;
+        self.in_order = in_order(&self.queue, self.at, self.shuffle);
+        self.next_in_order = self.next_up.is_some_and(|next| in_order(&self.queue, next, self.shuffle));
+        self.level_anew();
         self.plan_next(cx);
         self.publish();
         cx.notify();
@@ -612,6 +630,7 @@ impl Session {
         self.elapsed = 0.;
         self.lined_up = None;
         self.next_up = None;
+        self.in_order = in_order(&self.queue, self.at, self.shuffle);
         self.lyrics = Lyrics::Unloaded;
         self.readings.clear();
         self.ruby.clear();
@@ -779,7 +798,7 @@ impl Session {
                 self.coming = false;
             }
             Ok(audio) => {
-                let gain = self.current().map_or(0., |track| self.gain_of(track));
+                let gain = self.current().map_or(0., |track| self.gain_of(track, self.in_order));
                 self.deck.play(audio, gain, blend, from.map(Duration::from_secs_f32), false);
                 self.elapsed = from.unwrap_or(0.);
                 self.on_deck = true;
@@ -845,8 +864,17 @@ impl Session {
         asked == self.conversion_on(false, track) || asked == self.conversion_on(true, track)
     }
 
-    fn gain_of(&self, track: &Track) -> f32 {
-        self.settings.playback.levelling_of(track).db
+    fn gain_of(&self, track: &Track, in_order: bool) -> f32 {
+        self.settings.playback.levelling_in(track, in_order).db
+    }
+
+    /// Have the song that is on, and the one lined up, as loud as they are to
+    /// be now.
+    fn level_anew(&mut self) {
+        let playing = self.current().map_or(0., |track| self.gain_of(track, self.in_order));
+        let next = self.lined_up_at().and_then(|next| self.queue.get(next));
+        let next = next.map(|track| self.gain_of(track, self.next_in_order));
+        self.deck.set_gains(playing, next);
     }
 
     /// The sound follows the settings, also the song that is on.
@@ -861,12 +889,11 @@ impl Session {
             self.deck.set_speed(now.speed, now.keep_pitch);
             self.publish();
         }
-        let level = |playback: &Playback| (playback.levelling, playback.levelling_preamp, playback.unlevelled_gain);
+        let level = |playback: &Playback| {
+            (playback.levelling, playback.album_in_order_only, playback.levelling_preamp, playback.unlevelled_gain)
+        };
         if level(&now) != level(before) {
-            let playing = self.current().map_or(0., |track| self.gain_of(track));
-            let next = self.lined_up_at().and_then(|next| self.queue.get(next));
-            let next = next.map(|track| self.gain_of(track));
-            self.deck.set_gains(playing, next);
+            self.level_anew();
         }
         if (now.crossfade > 0.) != (before.crossfade > 0.) || now.gapless != before.gapless {
             self.plan_next(cx);
@@ -1030,11 +1057,7 @@ impl Session {
     /// is to be joined to it whatever the crossfade is.
     fn is_joined(&self, next: usize) -> bool {
         let (Some(song), Some(next)) = (self.current(), self.queue.get(next)) else { return false };
-        self.own.albums_whole
-            && song.source_id == next.source_id
-            && song.album == next.album
-            && song.album_artist == next.album_artist
-            && order::follows_on((song.disc, song.number), (next.disc, next.number))
+        self.own.albums_whole && is_next_on_album(song, next)
     }
 
     /// The next song could not be fetched, which may be over in a moment: a
@@ -1189,6 +1212,8 @@ impl Session {
                 self.song_ended();
                 self.go_to(next);
                 self.begin_song(cx);
+                // As it was lined up: that is how it sounds.
+                self.in_order = self.next_in_order;
                 self.playing = true;
                 self.song_started();
                 self.plan_next(cx);
@@ -1243,7 +1268,8 @@ impl Session {
             && left <= 4.
             && let Some((audio, song)) = self.open_next(next)
         {
-            let gain = self.queue.get(next).map_or(0., |track| self.gain_of(track));
+            self.next_in_order = in_order(&self.queue, next, self.shuffle);
+            let gain = self.queue.get(next).map_or(0., |track| self.gain_of(track, self.next_in_order));
             self.deck.line_up(audio, gain);
             self.lined_up = Some(song);
         }
@@ -1484,9 +1510,51 @@ impl Session {
 
 #[cfg(test)]
 mod tests {
+    use symphh_engine::config::{Levelling, Playback};
+    use symphh_engine::library::Track;
     use symphh_engine::player::Audio;
 
-    use super::{open_once, overlap};
+    use super::{in_order, open_once, overlap};
+
+    /// A song that is 3 dB too loud, on an album that is 6.
+    fn song(album: &str, number: u32) -> Track {
+        serde_json::from_value(serde_json::json!({
+            "source_id": "s", "locator": { "Subsonic": format!("{album}{number}") }, "title": "A", "artist": "B",
+            "album": album, "album_artist": "B", "disc": 1, "number": number, "secs": 60, "added": 0, "cover": null,
+            "cover_id": null, "gain_track": -3.0, "gain_album": -6.0
+        }))
+        .unwrap()
+    }
+
+    /// How each song of the queue is levelled when it is put on.
+    fn gains(queue: &[Track], shuffle: bool, playback: &Playback) -> Vec<f32> {
+        let gain = |place| playback.levelling_in(&queue[place], in_order(queue, place, shuffle)).db;
+        (0..queue.len()).map(gain).collect()
+    }
+
+    #[test]
+    fn an_album_is_levelled_as_one_only_where_it_is_heard_as_one() {
+        let only = Playback { levelling: Levelling::Album, album_in_order_only: true, ..Playback::default() };
+        let album = [song("X", 1), song("X", 2), song("X", 3)];
+        assert_eq!(gains(&album, false, &only), [-6., -6., -6.]);
+        assert_eq!(gains(&album, true, &only), [-3., -3., -3.], "chance picks the next");
+        let mixed = [song("X", 3), song("Y", 7), song("X", 1), song("X", 2), song("Z", 3)];
+        assert_eq!(gains(&mixed, false, &only), [-3., -3., -6., -6., -3.], "the last of a few goes with the one before");
+        assert_eq!(gains(&[song("X", 2), song("X", 1)], false, &only), [-3., -3.], "the other way round");
+        assert_eq!(gains(&album[..1], false, &only), [-3.]);
+        assert!(!in_order(&[], 0, false));
+    }
+
+    #[test]
+    fn albums_are_levelled_as_ever_unless_it_is_asked_for() {
+        let ever = Playback { levelling: Levelling::Album, ..Playback::default() };
+        assert!(!ever.album_in_order_only);
+        let mixed = [song("X", 3), song("Y", 7), song("X", 1)];
+        assert_eq!([false, true].map(|shuffle| gains(&mixed, shuffle, &ever)), [[-6.; 3]; 2]);
+        // By song it makes no difference.
+        let by_song = Playback { levelling: Levelling::Track, album_in_order_only: true, ..Playback::default() };
+        assert_eq!(gains(&[song("X", 1), song("X", 2)], false, &by_song), [-3., -3.]);
+    }
 
     #[test]
     fn a_next_song_that_will_not_open_is_tried_once() {

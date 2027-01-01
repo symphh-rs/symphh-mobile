@@ -171,6 +171,17 @@ pub fn cards(rows: &Rows, session: &Session, p: Palette) -> Vec<Card> {
                     }))
                     .child(spread("Plays quiet and loud songs equally loud", p)),
             )
+            .line_if(playback.levelling == Levelling::Album, "Albums only when played in order ReplayGain shuffle mixed", || {
+                rows.switch(
+                    "album-in-order",
+                    "Albums only when played in order",
+                    Some("Other songs by themselves"),
+                    playback.album_in_order_only,
+                    p,
+                    |session, on, cx| session.change_settings(|settings| settings.playback.album_in_order_only = on, cx),
+                )
+                .into_any_element()
+            })
             .line_if(levels, "Songs with ReplayGain", || {
                 let db = playback.levelling_preamp;
                 rows.amount("levelled", "Songs with ReplayGain", decibels(db), LEVEL, db, p, |session, db, cx| {

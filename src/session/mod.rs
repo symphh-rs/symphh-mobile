@@ -187,6 +187,10 @@ pub struct Session {
     next_up: Option<usize>,
     /// That one would not open when it was to be lined up.
     next_failed: bool,
+    /// Whether the song that is on was heard as a part of its album when it
+    /// came, by which it may be levelled, and the same for the one lined up.
+    in_order: bool,
+    next_in_order: bool,
     preloaded: Option<(TrackKey, Option<Conversion>, sources::Fetched)>,
     preloading: Option<(TrackKey, Option<Conversion>)>,
     /// The fetching of the song that is on, and of the one to follow, while
@@ -327,6 +331,8 @@ impl Session {
             elapsed: 0.,
             next_up: None,
             next_failed: false,
+            in_order: false,
+            next_in_order: false,
             preloaded: None,
             preloading: None,
             waiting: None,
