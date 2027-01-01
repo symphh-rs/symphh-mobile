@@ -40,7 +40,7 @@ use crate::look::parts::{self, Lead};
 use crate::look::skip::Skip;
 use crate::look::touch::pulled;
 use crate::phone;
-use crate::session::{MiniButtons, Session, Tab};
+use crate::session::{About, MiniButtons, Session, Tab};
 use self::pull::{Pull, Pulled};
 
 /// How long a line of news stays on the screen.
@@ -84,6 +84,8 @@ pub enum Sheet {
     AddTo(Box<Track>),
     /// What can be done with an album, an artist or a playlist.
     Songs { title: SharedString, under: SharedString, songs: Rc<Vec<TrackKey>> },
+    /// All that is known about an artist.
+    About { name: SharedString, about: About },
     /// What can be done with a source, by its id.
     Source(String),
     /// Which Japanese dictionary to get.

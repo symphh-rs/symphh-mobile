@@ -373,6 +373,7 @@ impl Session {
                         this.artist_pictures.insert(source.id.clone(), artists);
                         this.remember(&source.id, cx);
                         this.show_artist_pictures(cx);
+                        this.ask_about_unlisted(cx);
                         cx.notify();
                         this.fetch_covers(source, cx);
                         this.tidy_covers(cx);

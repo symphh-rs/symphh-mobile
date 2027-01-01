@@ -114,6 +114,17 @@ pub fn cards(rows: &Rows, session: &Session, p: Palette) -> Vec<Card> {
                     p,
                     |session, albums, cx| session.change_own(|own| own.albums_as = albums, cx),
                 )),
+            )
+            .line(
+                "Artist biographies about",
+                rows.switch(
+                    "artist-words",
+                    "Artist biographies",
+                    Some("What your servers write about them, on their pages"),
+                    own.artist_words,
+                    p,
+                    |session, on, cx| session.change_own(|own| own.artist_words = on, cx),
+                ),
             ),
         bar.line(
             "The app opens on first start tab",

@@ -34,8 +34,7 @@ What is in it:
 - a sleep timer, an equaliser for each pair of headphones, and another quality
   on mobile data.
 
-What the desktop app has and this has not yet: renaming and deleting playlists,
-artist biographies.
+What the desktop app has and this has not yet: renaming and deleting playlists.
 
 It is written in Rust with [GPUI](https://github.com/zed-industries/gpui), on
 [sympHH's engine](https://github.com/symphh-rs/symphh-engine). On an iPhone it

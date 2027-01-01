@@ -151,6 +151,8 @@ pub struct Own {
     pub compact: bool,
     pub row_covers: bool,
     pub albums_as: AlbumsAs,
+    /// What a server writes about an artist stands on their page.
+    pub artist_words: bool,
     /// The tab the app opens on, and those that are not shown. Home always
     /// is: the way to the settings is there.
     pub first_tab: Tab,
@@ -242,6 +244,7 @@ impl Default for Own {
             compact: false,
             row_covers: true,
             albums_as: AlbumsAs::Two,
+            artist_words: true,
             first_tab: Tab::Home,
             hidden_tabs: Vec::new(),
             home_sign: true,
@@ -322,6 +325,14 @@ mod tests {
         let own: Own = serde_json::from_str(r#"{"visual_size": 80, "first_tab": "library"}"#).unwrap();
         assert_eq!((own.visual_size, own.first_tab), (80, Tab::Library));
         assert_eq!(Own { visual_size: 100, first_tab: Tab::Home, ..own }, Own::default());
+    }
+
+    #[test]
+    fn what_came_later_begins_as_it_was_before_and_is_kept() {
+        let own: Own = serde_json::from_str("{}").unwrap();
+        assert!(own.artist_words);
+        let other = Own { artist_words: false, ..own };
+        assert_eq!(serde_json::from_str::<Own>(&serde_json::to_string(&other).unwrap()).unwrap(), other);
     }
 
     #[test]

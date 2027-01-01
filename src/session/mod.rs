@@ -8,6 +8,7 @@
 //!
 //! The rules are the desktop app's. Where a phone differs, it says so.
 
+mod abouts;
 pub mod away;
 mod backup;
 mod equal;
@@ -18,6 +19,7 @@ mod play;
 mod shelf;
 mod words;
 
+pub use abouts::About;
 pub use away::Sleep;
 pub use own::{AlbumsAs, Curve, MiniButtons, Notices, OpensOn, TapPlays, Tab, Twice};
 
@@ -166,6 +168,7 @@ pub struct Session {
     /// Songs only a server's playlist has brought in, of libraries left out.
     aside: HashMap<String, Vec<Track>>,
     artist_pictures: HashMap<String, Vec<SourceArtist>>,
+    abouts: abouts::Abouts,
     downloading: HashSet<PathBuf>,
     fetching: HashSet<String>,
     cover_epoch: u64,
@@ -312,6 +315,7 @@ impl Session {
             read: HashSet::new(),
             aside: HashMap::new(),
             artist_pictures: HashMap::new(),
+            abouts: abouts::Abouts::default(),
             downloading: HashSet::new(),
             fetching: HashSet::new(),
             cover_epoch: 0,

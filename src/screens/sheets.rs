@@ -19,7 +19,7 @@ use crate::look::material::{Material as _, Palette};
 use crate::look::parts::{self, SIDE};
 use crate::look::scrollbar::{self, Scrolls};
 use crate::look::typing;
-use crate::session::Session;
+use crate::session::{About, Session};
 
 pub struct SheetView {
     hub: Hub,
@@ -540,6 +540,7 @@ impl Render for SheetView {
             Sheet::Song { track, queued } => self.draw_song(&track, queued, p, cx),
             Sheet::AddTo(track) => self.draw_add_to(&track, p, window, cx),
             Sheet::Songs { title, under, songs } => self.draw_songs(title, under, &songs, p, cx),
+            Sheet::About { name, about } => draw_about(name, about, p),
             Sheet::Source(id) => self.draw_source(&id, p, cx),
             Sheet::Dictionary => self.draw_dictionary(p, cx),
             // These have views of their own.
@@ -551,6 +552,15 @@ impl Render for SheetView {
             Sheet::Pick { title, options, chosen, on_pick } => self.draw_pick(title, &options, chosen, on_pick, p, cx),
         }
     }
+}
+
+/// An artist's biography. The panel scrolls by itself.
+fn draw_about(name: SharedString, about: About, p: Palette) -> Div {
+    v_flex()
+        .px(SIDE)
+        .child(parts::headline(name, 23.))
+        .child(parts::quiet(format!("From {}", about.from), p).mt(px(2.)))
+        .child(div().pt(px(14.)).pb(px(8.)).text_size(px(15.)).line_height(relative(1.55)).child(about.text))
 }
 
 // ---- Parts ----------------------------------------------------------------
