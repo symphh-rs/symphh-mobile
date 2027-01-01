@@ -585,7 +585,7 @@ impl Session {
                 // Whether to go on by itself is the system's to say: not
                 // after another music app was started on purpose, say.
                 if std::mem::take(&mut self.interrupted) && resume && self.own.call_resumes {
-                    self.set_playing(true, cx);
+                    self.go_on(cx);
                 }
             }
             Event::OutputGone => self.ears_went(cx),

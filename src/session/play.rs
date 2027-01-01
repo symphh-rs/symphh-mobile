@@ -433,6 +433,9 @@ impl Session {
         // Asked for by hand now, whatever a call left waiting.
         self.interrupted = false;
         self.hearing.stopped = false;
+        if on {
+            self.stir();
+        }
         if self.loading {
             self.hold(!on, cx);
             return;
@@ -451,7 +454,6 @@ impl Session {
             self.start_current(at, cx);
             return;
         } else {
-            self.stir();
             self.deck.resume(fade);
             self.playing = true;
             self.tell_paused(false);
@@ -1142,7 +1144,7 @@ impl Session {
             cx.notify();
             if self.moves_on() {
                 self.deck.output_stopped();
-                self.set_playing(true, cx);
+                self.go_on(cx);
             }
             return;
         }

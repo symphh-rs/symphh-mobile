@@ -229,7 +229,7 @@ impl Session {
             cx.background_executor().timer(SETTLED).await;
             this.update(cx, |this, cx| {
                 if this.hearing.ears == Some(ears) {
-                    this.set_playing(true, cx);
+                    this.go_on(cx);
                 }
             })
             .ok();
@@ -307,6 +307,14 @@ impl Session {
         self.nightfall.stir(left, self.own.sleep_fade);
     }
 
+    /// Have the music go on without anybody having touched it, as after a call.
+    /// If it was on its way down for the night, it still is.
+    pub(super) fn go_on(&mut self, cx: &mut Context<Self>) {
+        let nightfall = self.nightfall;
+        self.set_playing(true, cx);
+        self.nightfall = nightfall;
+    }
+
     /// Another song is on. Where the music ends with a song, its end is the
     /// one that counts now.
     pub(super) fn sleep_through(&mut self) {
@@ -340,6 +348,10 @@ impl Session {
         } else {
             self.stay_awake(cx);
             self.set_playing(false, cx);
+            // A call or headphones may have stopped it before. It is not to go
+            // on after them now.
+            self.interrupted = false;
+            self.hearing.stopped = false;
         }
     }
 }
