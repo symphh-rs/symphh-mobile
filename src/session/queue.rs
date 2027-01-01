@@ -1,13 +1,15 @@
-//! What is in the queue, and where it goes from song to song.
+//! What is in the queue, and arranging it: what is taken out can be put back.
 
 use std::borrow::Borrow;
-use std::ops::{Deref, DerefMut};
+use std::ops::{Deref, DerefMut, Range};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use gpui_kit::Context;
 use symphh_engine::config::Repeat;
-use symphh_engine::library::Track;
+use symphh_engine::library::{Track, TrackKey};
+use symphh_engine::words::plural;
 
+use super::playlists::Undo;
 use super::Session;
 use crate::heard::EntryId;
 use crate::order;
@@ -49,6 +51,53 @@ impl Borrow<Track> for Entry {
 
 fn ids(queue: &[Entry]) -> Vec<EntryId> {
     queue.iter().map(|entry| entry.id).collect()
+}
+
+/// Songs in a row that were taken out of the queue.
+#[derive(Clone, Debug)]
+pub struct Taken {
+    songs: Vec<Entry>,
+    /// Where the first of them was, and which song was before it.
+    place: usize,
+    after: Option<EntryId>,
+    /// How many of them, the first ones, were asked for with Play next.
+    asked: usize,
+}
+
+/// Where the playing song is, how many behind it were asked for, and the one
+/// lined up to follow it.
+type Places = (usize, usize, Option<usize>);
+
+impl Taken {
+    fn out_of(queue: &mut Vec<Entry>, places: Range<usize>, at: usize, asked: usize) -> Self {
+        Self {
+            place: places.start,
+            after: places.start.checked_sub(1).map(|before| queue[before].id),
+            asked: places.clone().filter(|place| *place > at && *place <= at + asked).count(),
+            songs: queue.drain(places).collect(),
+        }
+    }
+
+    /// Put them back behind the song they were behind, whatever has changed
+    /// since. Gives back where the others are then.
+    fn put_back(self, queue: &mut Vec<Entry>, (at, asked, lined_up): Places) -> Places {
+        let many = self.songs.len();
+        let before = self.after.and_then(|after| queue.iter().position(|entry| entry.id == after));
+        let mut place = before.map_or(self.place.min(queue.len()), |before| before + 1);
+        // Songs asked for since stay together.
+        if place > at && place <= at + asked && self.asked < many {
+            place = at + asked + 1;
+        }
+        // And what is lined up is heard next in any case.
+        if lined_up == Some(place) {
+            place += 1;
+        }
+        let moved = |other: usize| if other >= place { other + many } else { other };
+        let now = if queue.is_empty() { 0 } else { moved(at) };
+        let first_ones = place > at && place <= at + asked + 1;
+        queue.splice(place..place, self.songs);
+        (now, if first_ones { asked + self.asked } else { asked }, lined_up.map(moved))
+    }
 }
 
 impl Session {
@@ -103,9 +152,70 @@ impl Session {
         if self.company.leads() || place >= self.queue.len() || place == self.at || !self.may_change(cx) {
             return;
         }
-        self.queue.remove(place);
+        let said = format!("“{}” was taken out of the queue", self.queue[place].title);
+        let taken = Taken::out_of(&mut self.queue, place..place + 1, self.at, self.asked);
         (self.at, self.asked) = order::removed(self.at, self.asked, place);
+        self.say_taken(said, taken, cx);
+    }
+
+    /// How many songs are behind the playing one.
+    pub fn follow_it(&self) -> usize {
+        self.queue.len().saturating_sub(self.at + 1)
+    }
+
+    /// Take out all that is behind the playing song, which goes on.
+    pub fn clear_rest(&mut self, cx: &mut Context<Self>) {
+        let many = self.follow_it();
+        if self.company.leads() || many == 0 || !self.may_change(cx) {
+            return;
+        }
+        let taken = Taken::out_of(&mut self.queue, self.at + 1..self.at + 1 + many, self.at, self.asked);
+        self.asked = 0;
+        let were = if many == 1 { "was" } else { "were" };
+        self.say_taken(format!("{} {were} taken out of the queue", plural(many, "song")), taken, cx);
+    }
+
+    fn say_taken(&mut self, said: String, taken: Taken, cx: &mut Context<Self>) {
+        self.say(said, cx);
+        if let Some(notice) = &mut self.notice {
+            notice.undo = Some(Undo::Songs(taken));
+        }
         self.queue_changed(cx);
+    }
+
+    /// Put songs back that were taken out: into one's own queue, also while
+    /// somebody else chooses the songs.
+    pub(super) fn put_back(&mut self, mut taken: Taken, cx: &mut Context<Self>) {
+        // Their source may have been switched off since.
+        let on = |song: &Entry| self.is_on(&song.source_id);
+        taken.asked = taken.songs.iter().take(taken.asked).filter(|song| on(song)).count();
+        taken.songs = taken.songs.into_iter().filter(|song| self.is_on(&song.source_id)).collect();
+        if let Some(own) = self.company.kept_mut() {
+            (own.at, own.asked, _) = taken.put_back(&mut own.queue, (own.at, own.asked, None));
+            self.queue_rev += 1;
+            own.rev = self.queue_rev;
+            cx.notify();
+            return;
+        }
+        // What cannot be taken back is heard first.
+        self.unline();
+        let places = (self.at, self.asked, self.lined_up_at());
+        (self.at, self.asked, self.next_up) = taken.put_back(&mut self.queue, places);
+        self.queue_changed(cx);
+    }
+
+    /// The queue is another one now: what was taken out of the one before is
+    /// not to come back into it.
+    pub(super) fn forget_taken(&mut self, cx: &mut Context<Self>) {
+        if self.notice.as_ref().is_some_and(|notice| matches!(notice.undo, Some(Undo::Songs(_)))) {
+            self.dismiss_notice(cx);
+        }
+    }
+
+    /// Make a playlist of one's own queue, in its order.
+    pub fn save_queue_as(&mut self, name: &str, cx: &mut Context<Self>) {
+        let songs: Vec<TrackKey> = self.own_queue().0.iter().map(|song| song.key()).collect();
+        self.new_playlist(name, &songs, cx);
     }
 }
 
@@ -114,10 +224,10 @@ pub(super) mod tests {
     use std::time::Duration;
 
     use symphh_engine::config::{Repeat, SourceConfig, SourceKind};
-    use symphh_engine::library::Track;
+    use symphh_engine::library::{Library, Track};
 
-    use super::{Entry, Session};
-    use crate::session::along::tests::{sam_paused, server};
+    use super::{Entry, Session, Taken, ids};
+    use crate::session::along::tests::{along_with_sam, sam_paused, server};
     use crate::session::tests::with_session;
 
     fn song(name: impl ToString) -> Entry {
@@ -138,8 +248,147 @@ pub(super) mod tests {
         session.queue_rev += 1;
     }
 
+    fn titles(queue: &[Entry]) -> Vec<&str> {
+        queue.iter().map(|song| song.title.as_str()).collect()
+    }
+
     fn on(session: &Session) -> String {
         session.current().map(|song| song.title.clone()).unwrap_or_default()
+    }
+
+    #[test]
+    fn what_is_taken_out_comes_back_as_it_was() {
+        const LEN: usize = 6;
+        let all: Vec<Entry> = (0..LEN).map(song).collect();
+        for at in 0..LEN {
+            for asked in 0..LEN - at {
+                let lists = (0..LEN).filter(|place| *place != at).map(|place| place..place + 1);
+                for places in lists.chain([at + 1..LEN]) {
+                    let mut queue = all.clone();
+                    let taken = Taken::out_of(&mut queue, places.clone(), at, asked);
+                    assert_eq!(queue.len(), LEN - places.len());
+                    let gone = places.clone().filter(|place| *place > at && *place <= at + asked).count();
+                    let now = at - if places.start < at { 1 } else { 0 };
+                    let back = taken.put_back(&mut queue, (now, asked - gone, None));
+                    assert_eq!((ids(&queue), back), (ids(&all), (at, asked, None)), "{places:?} of {asked} behind {at}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn what_is_taken_out_comes_back_into_a_queue_that_has_changed() {
+        let all: Vec<Entry> = (0..6).map(song).collect();
+        let without = |places: std::ops::Range<usize>, at, asked| {
+            let mut queue = all.clone();
+            let taken = Taken::out_of(&mut queue, places, at, asked);
+            (queue, taken)
+        };
+        // Two songs were asked for since. They are heard first.
+        let (mut queue, taken) = without(2..6, 1, 1);
+        queue.extend([song("x"), song("y")]);
+        assert_eq!(taken.put_back(&mut queue, (1, 2, None)), (1, 3, None));
+        assert_eq!(titles(&queue), ["0", "1", "x", "y", "2", "3", "4", "5"]);
+        // One that is lined up is heard next, wherever it is.
+        let (mut queue, taken) = without(2..6, 1, 0);
+        queue.push(song("x"));
+        assert_eq!(taken.put_back(&mut queue, (1, 0, Some(2))), (1, 0, Some(2)));
+        assert_eq!(titles(&queue), ["0", "1", "x", "2", "3", "4", "5"]);
+        let (mut queue, taken) = without(2..3, 1, 0);
+        assert_eq!(taken.put_back(&mut queue, (1, 0, Some(4))), (1, 0, Some(5)));
+        // The song that was before it is gone, or there is none at all.
+        let (mut queue, taken) = without(4..5, 1, 0);
+        queue.remove(3);
+        assert_eq!(taken.clone().put_back(&mut queue, (1, 0, None)), (1, 0, None));
+        assert_eq!(titles(&queue), ["0", "1", "2", "5", "4"]);
+        assert_eq!(taken.put_back(&mut Vec::new(), (0, 0, None)), (0, 0, None));
+    }
+
+    #[test]
+    fn what_follows_is_cleared_and_comes_back_after_the_song_changed() {
+        with_session("queue-clear", |session, cx| {
+            local_songs(session, 6);
+            (session.at, session.asked) = (2, 2);
+            session.plan_next(cx);
+            session.clear_rest(cx);
+            assert_eq!((titles(&session.queue), session.at, session.asked), (vec!["0", "1", "2"], 2, 0));
+            assert_eq!((session.next_up, session.follow_it()), (None, 0));
+            assert!(session.notice.as_ref().is_some_and(|notice| notice.text == "3 songs were taken out of the queue"));
+            session.undo(cx);
+            assert_eq!((titles(&session.queue), session.at, session.asked), (vec!["0", "1", "2", "3", "4", "5"], 2, 2));
+            assert!(session.notice.is_none() && session.next_up == Some(3));
+
+            session.clear_rest(cx);
+            session.at = 0;
+            session.undo(cx);
+            assert_eq!((titles(&session.queue), on(session)), (vec!["0", "1", "2", "3", "4", "5"], "0".into()));
+        });
+    }
+
+    #[test]
+    fn a_song_taken_out_comes_back_where_it_was() {
+        with_session("queue-remove", |session, cx| {
+            local_songs(session, 4);
+            session.at = 2;
+            session.remove_queued(0, cx);
+            session.remove_queued(1, cx);
+            assert_eq!((titles(&session.queue), session.at), (vec!["1", "2", "3"], 1), "the one that is on stays");
+            session.undo(cx);
+            assert_eq!((titles(&session.queue), session.at), (vec!["0", "1", "2", "3"], 2));
+            session.undo(cx);
+            assert_eq!(session.queue.len(), 4, "once");
+        });
+    }
+
+    #[test]
+    fn what_is_about_to_start_cannot_be_cleared_away() {
+        with_session("queue-lined-up", |session, cx| {
+            local_songs(session, 4);
+            (session.next_up, session.lined_up) = (Some(1), Some(None));
+            session.clear_rest(cx);
+            assert_eq!((session.queue.len(), session.next_up), (4, Some(1)));
+            assert!(session.notice.as_ref().is_some_and(|notice| notice.undo.is_none()), "it is said why");
+        });
+    }
+
+    #[test]
+    fn nothing_comes_back_into_another_queue() {
+        with_session("queue-other", |session, cx| {
+            local_songs(session, 4);
+            session.library = Library::build(vec![Track::clone(&song("new"))]);
+            session.clear_rest(cx);
+            session.play(vec![0], 0, cx);
+            session.undo(cx);
+            assert_eq!(titles(&session.queue), ["new"]);
+        });
+    }
+
+    #[test]
+    fn a_queue_is_saved_in_its_order_with_each_song_once() {
+        with_session("queue-save", |session, cx| {
+            local_songs(session, 3);
+            let mut other = song("2");
+            other.source_id = "other".into();
+            session.queue.insert(1, other);
+            session.queue.push(song("0"));
+            session.at = 2;
+            session.save_queue_as(" Evening ", cx);
+            let list = session.collections.playlists.last().expect("it was made");
+            let wanted: Vec<_> = session.queue[..4].iter().map(|song| song.key()).collect();
+            assert_eq!((list.name.as_str(), &list.tracks), ("Evening", &wanted));
+        });
+    }
+
+    #[test]
+    fn songs_move_past_the_one_that_is_on() {
+        with_session("queue-move", |session, cx| {
+            local_songs(session, 5);
+            session.at = 2;
+            session.move_queued(0, 4, cx);
+            assert_eq!((titles(&session.queue), on(session)), (vec!["1", "2", "3", "4", "0"], "2".into()));
+            session.move_queued(3, 0, cx);
+            assert_eq!((titles(&session.queue), on(session)), (vec!["4", "1", "2", "3", "0"], "2".into()));
+        });
     }
 
     #[test]
@@ -155,6 +404,8 @@ pub(super) mod tests {
                 // Places change, and songs do not.
                 session.move_queued(n, 11 - n, cx);
             }
+            session.remove_queued((session.at + 1) % 12, cx);
+            session.undo(cx);
             for back in [7, 6, 5] {
                 session.previous(cx);
                 assert_eq!(on(session), way[back]);
@@ -166,6 +417,7 @@ pub(super) mod tests {
             session.listen_along(sam, cx);
             session.previous(cx);
             session.next(cx);
+            session.clear_rest(cx);
             session.leave_along(cx);
             assert_eq!(session.heard, heard);
             for again in [6, 7, 8] {
@@ -203,6 +455,23 @@ pub(super) mod tests {
         });
     }
 
+    #[test]
+    fn what_was_taken_out_comes_back_into_ones_own_queue_while_they_choose() {
+        with_session("queue-along-undo", |session, cx| {
+            along_with_sam(session, cx);
+            session.leave_along(cx);
+            session.clear_rest(cx);
+            assert_eq!(titles(&session.queue), ["a", "b"]);
+            let sam = sam_paused();
+            session.listen_along(sam, cx);
+            session.undo(cx);
+            assert_eq!((titles(&session.queue), session.asked), (vec!["s1"], 0), "theirs is as it was");
+            session.leave_along(cx);
+            assert_eq!((titles(&session.queue), session.at, session.asked), (vec!["a", "b", "c", "d"], 1, 1));
+            assert_eq!(session.position(), 42.);
+        });
+    }
+
     /// A long queue is planned anew with every song and every change.
     #[test]
     fn a_queue_of_thousands_is_no_trouble() {
@@ -212,6 +481,8 @@ pub(super) mod tests {
             session.shuffle_once(true, cx);
             let since = std::time::Instant::now();
             (0..20).for_each(|_| session.next(cx));
+            session.clear_rest(cx);
+            session.undo(cx);
             assert_eq!(session.queue.len(), 50_000);
             assert!(since.elapsed() < Duration::from_secs(4), "{:?}", since.elapsed());
         });

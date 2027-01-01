@@ -190,10 +190,18 @@ impl SheetView {
         }
         match queued {
             Some(_) if plays => {}
-            Some(at) => rows.push(
-                action("unqueue", Lucide::X, "Remove from queue", p)
-                    .on_click(cx.listener(move |this, _, _, cx| this.act(cx, |session, cx| session.remove_queued(at, cx)))),
-            ),
+            Some(at) => {
+                let last = session.queue.len() - 1;
+                rows.extend((at < last).then(|| {
+                    action("to-end", Lucide::ListEnd, "Move to the end", p).on_click(cx.listener(move |this, _, _, cx| {
+                        this.act(cx, |session, cx| session.move_queued(at, session.queue.len() - 1, cx));
+                    }))
+                }));
+                rows.push(
+                    action("unqueue", Lucide::X, "Remove from queue", p)
+                        .on_click(cx.listener(move |this, _, _, cx| this.act(cx, |session, cx| session.remove_queued(at, cx)))),
+                );
+            }
             None => rows.extend(place.map(|place| {
                 action("queue", Lucide::ListEnd, "Add to queue", p).on_click(cx.listener(move |this, _, _, cx| {
                     this.act(cx, |session, cx| session.enqueue(vec![place], false, cx));
@@ -237,6 +245,34 @@ impl SheetView {
             })));
         }
         v_flex().child(head(Some(picture), track.title.clone(), track.artist.clone(), p)).child(rule(p)).children(rows)
+    }
+
+    // ---- The queue ------------------------------------------------------
+
+    fn draw_queue(&self, p: Palette, cx: &mut Context<Self>) -> Div {
+        let session = self.hub.session.read(cx);
+        let rest = session.follow_it();
+        let under = if rest == 0 { "Nothing follows".into() } else { format!("{} to come", songs(rest)) };
+        let hub = self.hub.session.clone();
+        let save = Sheet::Name {
+            title: "Save as playlist".into(),
+            now: "".into(),
+            button: "Save",
+            on_done: Rc::new(move |name, _, cx| hub.update(cx, |session, cx| session.save_queue_as(&name, cx))),
+        };
+        v_flex()
+            .child(head(None, "Queue", under, p))
+            .child(rule(p))
+            .child(
+                action("save-queue", Lucide::ListMusic, "Save as playlist", p)
+                    .on_click(cx.listener(move |this, _, window, cx| this.go_on(save.clone(), window, cx))),
+            )
+            .when(rest > 0, |sheet| {
+                sheet.child(
+                    action("clear-rest", Lucide::ListX, "Clear what follows", p)
+                        .on_click(cx.listener(|this, _, _, cx| this.act(cx, |session, cx| session.clear_rest(cx)))),
+                )
+            })
     }
 
     // ---- Several songs --------------------------------------------------
@@ -652,6 +688,7 @@ impl Render for SheetView {
         let p = cx.m3();
         match self.sheet.clone() {
             Sheet::Song { track, queued, listed } => self.draw_song(&track, queued, listed, p, cx),
+            Sheet::Queue => self.draw_queue(p, cx),
             Sheet::AddTo { what, songs } => self.draw_add_to(what, &songs, p, window, cx),
             Sheet::Songs { title, under, songs, own } => self.draw_songs(title, under, &songs, own, p, cx),
             Sheet::About { name, about } => draw_about(name, about, p),

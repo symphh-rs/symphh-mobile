@@ -341,6 +341,7 @@ impl NowPlaying {
                 view.update(cx, |this, cx| this.take_out(row, f32::from(width), cx)).ok();
             });
         }
+        let hub = self.hub.clone();
         v_flex()
             .size_full()
             .child(
@@ -352,6 +353,10 @@ impl NowPlaying {
                             .min_w_0()
                             .child(parts::headline("Queue", 21.))
                             .child(parts::quiet(self.queue.count.clone(), p).text_size(px(12.5))),
+                    )
+                    .child(
+                        parts::icon_button("queue-menu", Lucide::EllipsisVertical, p.on_surface_variant, p)
+                            .on_click(move |_, window, cx| hub.sheet(Sheet::Queue, window, cx)),
                     ),
             )
             .child(self.draw_songs(p, cx))

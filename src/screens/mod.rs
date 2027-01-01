@@ -111,6 +111,8 @@ pub enum Sheet {
     /// one that was pressed there, and `listed` the id of your playlist whose
     /// page it was pressed on.
     Song { track: Box<Track>, queued: Option<usize>, listed: Option<String> },
+    /// What can be done with the queue as a whole.
+    Queue,
     /// Your playlists, to put a song in, or several.
     AddTo { what: SharedString, songs: Rc<Vec<TrackKey>> },
     /// What can be done with an album, an artist or a playlist. `own` is the

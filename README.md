@@ -17,7 +17,8 @@ What is in it:
 - lyrics that follow the song, with furigana and a reading in Latin letters
   over and under Japanese, and a translation; for each song its own or the ones
   found online;
-- a queue you can rearrange, colours taken from the cover;
+- a queue you can rearrange, clear and save as a playlist, and a shuffle that can
+  play every song once; colours taken from the cover;
 - listening along with somebody else on the same Navidrome server (0.62 or
   later): their song, at the same place in it;
 - a visualiser over the whole screen, with the desktop app's twelve styles, two

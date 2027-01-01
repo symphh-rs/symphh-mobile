@@ -257,6 +257,7 @@ impl Session {
             return;
         }
         self.end_along();
+        self.forget_taken(cx);
         self.at = start.min(queue.len() - 1);
         self.asked = 0;
         self.queue = queue.into_iter().map(Entry::from).collect();

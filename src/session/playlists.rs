@@ -9,6 +9,7 @@ use symphh_engine::library::TrackKey;
 use symphh_engine::words::plural;
 
 use super::Session;
+use super::queue::Taken;
 
 /// How many characters of a name are kept.
 const NAME: usize = 200;
@@ -18,6 +19,13 @@ const NAME: usize = 200;
 pub struct Deleted {
     place: usize,
     playlist: Playlist,
+}
+
+/// What the button beside a line of news brings back.
+#[derive(Clone, Debug)]
+pub enum Undo {
+    Playlist(Deleted),
+    Songs(Taken),
 }
 
 impl Session {
@@ -71,16 +79,21 @@ impl Session {
         let Some(deleted) = delete(&mut self.collections.playlists, id) else { return };
         self.say(format!("“{}” was deleted", deleted.playlist.name), cx);
         if let Some(notice) = &mut self.notice {
-            notice.undo = Some(deleted);
+            notice.undo = Some(Undo::Playlist(deleted));
         }
         self.save_collections(cx);
     }
 
-    /// Bring back what the line of news says was deleted.
+    /// Bring back what the line of news says was deleted, or taken out.
     pub fn undo(&mut self, cx: &mut Context<Self>) {
-        let Some(deleted) = self.notice.take().and_then(|notice| notice.undo) else { return };
-        put_back(&mut self.collections.playlists, deleted);
-        self.save_collections(cx);
+        let Some(undo) = self.notice.take().and_then(|notice| notice.undo) else { return };
+        match undo {
+            Undo::Playlist(deleted) => {
+                put_back(&mut self.collections.playlists, deleted);
+                self.save_collections(cx);
+            }
+            Undo::Songs(taken) => self.put_back(taken, cx),
+        }
         if self.notice.is_none() {
             // What waited behind that line comes now.
             self.dismiss_notice(cx);

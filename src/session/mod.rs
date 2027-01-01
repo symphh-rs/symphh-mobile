@@ -29,7 +29,7 @@ pub use abouts::About;
 pub use along::shortened;
 pub use away::Sleep;
 pub use own::{AlbumsAs, Curve, MiniButtons, Notices, OpensOn, Own, TapPlays, Tab, Twice};
-use playlists::Deleted;
+use playlists::Undo;
 pub use queue::Entry;
 
 use std::collections::{HashMap, HashSet};
@@ -126,7 +126,7 @@ pub struct Notice {
     pub text: SharedString,
     pub since: Instant,
     /// What the button beside it brings back.
-    pub undo: Option<Deleted>,
+    pub undo: Option<Undo>,
 }
 
 pub struct Session {
