@@ -102,11 +102,18 @@ pub struct Tuned {
     pub gains: [f32; 10],
     pub preamp: f32,
     pub balance: f32,
+    /// 1.0 is as songs come, and 0.0 would be mono.
+    #[serde(default = "as_it_came")]
+    pub width: f32,
     /// Bands that stand anywhere, and whether they are the ones that count.
     #[serde(default)]
     pub bands: Vec<Band>,
     #[serde(default)]
     pub parametric: bool,
+}
+
+fn as_it_came() -> f32 {
+    1.
 }
 
 impl Tuned {
@@ -117,6 +124,7 @@ impl Tuned {
             gains: effects.eq,
             preamp: effects.preamp,
             balance: effects.balance,
+            width: effects.width,
             bands: effects.bands.clone(),
             parametric: effects.parametric,
         }
@@ -124,7 +132,7 @@ impl Tuned {
 
     fn set(&self, effects: &mut Effects) {
         (effects.eq_on, effects.eq) = (self.on, self.gains);
-        (effects.preamp, effects.balance) = (self.preamp, self.balance);
+        (effects.preamp, effects.balance, effects.width) = (self.preamp, self.balance, self.width);
         (effects.parametric, effects.bands) = (self.parametric, self.bands.clone());
     }
 }
@@ -396,13 +404,26 @@ mod tests {
 
     #[test]
     fn a_tuning_comes_back_as_it_was() {
-        let mut effects = Effects { eq_on: true, preamp: -4., balance: 0.5, ..Default::default() };
+        let mut effects = Effects { eq_on: true, preamp: -4., balance: 0.5, width: 1.35, ..Default::default() };
         effects.eq[3] = 6.;
         (effects.parametric, effects.bands) = (true, vec![Band::peak(3000., -2., 1.4)]);
         let tuned = Tuned::of("IEM".into(), &effects);
         let mut other = Effects { mono: true, ..Default::default() };
         tuned.set(&mut other);
         assert_eq!(other, Effects { mono: true, ..effects });
+        let kept = serde_json::to_string(&tuned).unwrap();
+        assert_eq!(serde_json::from_str::<Tuned>(&kept).unwrap(), tuned);
+    }
+
+    #[test]
+    fn a_tuning_from_before_leaves_the_sound_as_it_was() {
+        let kept = r#"{"name":"IEM","on":true,"gains":[1,0,0,0,0,0,0,0,0,0],"preamp":-2,"balance":0}"#;
+        let tuned: Tuned = serde_json::from_str(kept).expect("one from the version before");
+        let mut effects = Effects::default();
+        tuned.set(&mut effects);
+        let mut eq = [0.; 10];
+        eq[0] = 1.;
+        assert_eq!(effects, Effects { eq_on: true, eq, preamp: -2., ..Default::default() });
     }
 
     #[test]

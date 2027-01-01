@@ -5,6 +5,7 @@ use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use symphh_engine::config::Levelling;
+use symphh_engine::player::WIDEST;
 use symphh_engine::resample::Quality;
 
 use super::{Card, Group, equaliser};
@@ -17,6 +18,8 @@ use crate::session::Session;
 const VOLUME: Scale = Scale::new(0., 100., 1.);
 const LEVEL: Scale = Scale::new(-12., 12., 0.5);
 const SPEED: Scale = Scale::new(0.5, 2., 0.05);
+/// In percent, whose steps are whole: at 100 the songs are to stay as they are.
+const WIDTH: Scale = Scale::new(0., WIDEST * 100., 5.);
 
 const LEVELLING: [(&str, Levelling); 3] =
     [("Off", Levelling::Off), ("By song", Levelling::Track), ("By album", Levelling::Album)];
@@ -39,6 +42,13 @@ pub fn draw_pitch(rows: &Rows, session: &Session, p: Palette) -> Stateful<Div> {
     let about = "Voices stay as high as they are at any speed";
     rows.switch("keep-pitch", "Keep the pitch", Some(about), session.settings.playback.keep_pitch, p, |session, on, cx| {
         session.change_settings(|settings| settings.playback.keep_pitch = on, cx)
+    })
+}
+
+fn draw_width(rows: &Rows, width: f32, p: Palette) -> Div {
+    let percent = (width * 100.).round();
+    rows.amount("width", "Stereo width", format!("{percent}%"), WIDTH, percent, p, |session, percent, cx| {
+        session.try_settings(|settings| settings.playback.effects.width = percent / 100., cx)
     })
 }
 
@@ -112,7 +122,9 @@ pub fn cards(rows: &Rows, session: &Session, p: Palette) -> Vec<Card> {
                 rows.switch("mono", "Mono", Some("Both ears hear everything"), effects.mono, p, |session, on, cx| {
                     session.change_settings(|settings| settings.playback.effects.mono = on, cx)
                 }),
-            ),
+            )
+            // Of two sides that are the same there is no width.
+            .line_if(!effects.mono, "Stereo width wide wider narrow", || draw_width(rows, effects.width, p).into_any_element()),
         Card::named("Volume levelling")
             .line(
                 "ReplayGain loudness normalise volume same",
@@ -158,7 +170,7 @@ fn times(speed: f32) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{SPEED, decibels, times};
+    use super::{SPEED, WIDTH, decibels, times};
 
     #[test]
     fn amounts_are_said_shortly() {
@@ -170,5 +182,15 @@ mod tests {
     fn the_usual_speed_can_be_set_again() {
         assert_eq!(times(SPEED.value(SPEED.part(1.))), "1.0×");
         assert!((SPEED.value(SPEED.part(1.)) - 1.).abs() < 1e-4);
+    }
+
+    /// Anything but 1.0 would have the engine work on every sample.
+    #[test]
+    fn a_hundred_percent_leaves_the_songs_as_they_are() {
+        assert_eq!(WIDTH.value(WIDTH.part(100.)) / 100., 1.);
+        let bar = 378.;
+        let nearest = (0..=378).filter(|x| WIDTH.value(*x as f32 / bar) / 100. == 1.);
+        assert!(nearest.count() > 5, "a finger near the middle sets it too");
+        assert_eq!([0., 1.].map(|part| WIDTH.value(part) / 100.), [0., 2.]);
     }
 }

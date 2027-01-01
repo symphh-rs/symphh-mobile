@@ -26,8 +26,9 @@ What is in it:
   with a finger on their curve; it takes the profiles
   [AutoEq](https://autoeq.app) has for thousands of headphones, by name or from
   a file;
-- crossfade, volume levelling, speed with or without a change of pitch, and a
-  page that shows what happens to the sound on its way to your ears;
+- crossfade, volume levelling, stereo width, speed with or without a change of
+  pitch, and a page that shows what happens to the sound on its way to your
+  ears;
 - settings, with a search, for what swipes and double taps do, how lists and
   lyrics look, which tabs there are and what Home shows, saved to a file if you
   like;
