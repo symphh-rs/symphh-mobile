@@ -117,14 +117,6 @@ impl Download {
     }
 }
 
-/// What a search found, as places in the library.
-#[derive(Default)]
-pub struct Found {
-    pub tracks: Vec<usize>,
-    pub albums: Vec<usize>,
-    pub artists: Vec<usize>,
-}
-
 /// A line for the person holding the phone, shown for a few seconds.
 #[derive(Clone)]
 pub struct Notice {

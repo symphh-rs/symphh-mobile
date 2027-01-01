@@ -9,6 +9,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use symphh_engine::library::Found;
 use symphh_engine::words::plural;
 
 use super::Hub;
@@ -16,7 +17,6 @@ use super::lists;
 use crate::look::field;
 use crate::look::material::{Material as _, Palette};
 use crate::look::parts::{self, SIDE};
-use crate::session::Found;
 
 /// A search that takes no longer than this is done with each letter typed.
 /// It is less than half the time a frame has.

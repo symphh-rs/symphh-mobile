@@ -5,12 +5,12 @@ use std::path::PathBuf;
 
 use gpui_kit::Context;
 use symphh_engine::config::{self, SourceConfig, SourceKind};
-use symphh_engine::library::{Library, SourceArtist, Track, TrackKey};
+use symphh_engine::library::{Found, Library, SourceArtist, Track, TrackKey};
 use symphh_engine::secrets;
 use symphh_engine::sources::{self, ServerKind};
 
 use super::keep::{self, Remembered};
-use super::{Found, PHONE_MUSIC, ServerPlaylists, Session, Status};
+use super::{PHONE_MUSIC, ServerPlaylists, Session, Status};
 use crate::phone;
 
 /// Whether these are the same songs, with the same in them.
@@ -520,10 +520,7 @@ impl Session {
 
     /// Search every source that is on.
     pub fn search(&self, query: &str) -> Found {
-        if query.trim().is_empty() {
-            return Found::default();
-        }
-        found(&self.library, self.library.search(query))
+        self.library.found(query)
     }
 
     /// The places of these songs in the library. Ones it lacks are left out.
@@ -682,34 +679,6 @@ impl Session {
     }
 }
 
-/// What a search says besides songs. An album is found when every song of it
-/// is, since then it was its own name or its artist's that fitted, in
-/// whichever script; and an artist when every album of theirs is.
-fn found(library: &Library, tracks: Vec<usize>) -> Found {
-    let hit: HashSet<usize> = tracks.iter().copied().collect();
-    let whole: HashSet<usize> = (0..library.shown_albums)
-        .filter(|&album| {
-            let songs = &library.albums[album].tracks;
-            !songs.is_empty() && songs.iter().all(|song| hit.contains(song))
-        })
-        .collect();
-    // In the order the songs were found in, the best first.
-    let mut seen = HashSet::new();
-    let albums = tracks
-        .iter()
-        .filter_map(|&song| library.album_of.get(song).copied())
-        .filter(|album| whole.contains(album) && seen.insert(*album))
-        .collect();
-    let artists = library
-        .artists
-        .iter()
-        .enumerate()
-        .filter(|(_, artist)| !artist.albums.is_empty() && artist.albums.iter().all(|album| whole.contains(album)))
-        .map(|(place, _)| place)
-        .collect();
-    Found { tracks, albums, artists }
-}
-
 /// The pictures a source has of artists the library shows, each once.
 fn wanted_pictures(library: &Library, listed: &[SourceArtist]) -> Vec<(String, PathBuf)> {
     let shown: HashSet<&PathBuf> = library.artists.iter().flat_map(|artist| artist.members.iter().flatten()).collect();
@@ -735,8 +704,11 @@ fn unknown_tracks(known: &HashMap<TrackKey, usize>, entries: &[Track]) -> Vec<Tr
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use symphh_engine::library::Locator;
+    // Not `super::*`: GPUI has a `test` attribute of its own.
+    use super::{Library, Track, unknown_tracks};
+    use symphh_engine::library::{Found, Locator};
+
+    use crate::session::tests::with_session;
 
     fn track(title: &str, artist: &str, album: &str) -> Track {
         Track {
@@ -764,21 +736,31 @@ mod tests {
 
     #[test]
     fn a_search_finds_albums_and_artists_by_their_own_names() {
-        let library = Library::build(vec![
-            track("Night", "Aru", "Harbour"),
-            track("Day", "Aru", "Harbour"),
-            track("Harbour lights", "Bee", "Other"),
-            track("Else", "Bee", "Other"),
-        ]);
-        let titles = |found: &Found| -> Vec<String> { found.albums.iter().map(|&a| library.albums[a].title.clone()).collect() };
-        let names = |found: &Found| -> Vec<String> { found.artists.iter().map(|&a| library.artists[a].name.clone()).collect() };
-
-        let by_album = found(&library, library.search("harbour"));
-        assert_eq!(by_album.tracks.len(), 3);
-        assert_eq!(titles(&by_album), ["Harbour"], "not the album that only has a song of that name");
-
-        let by_artist = found(&library, library.search("bee"));
-        assert_eq!((titles(&by_artist), names(&by_artist)), (vec!["Other".to_string()], vec!["Bee".to_string()]));
+        with_session("search", |session, _| {
+            session.library = Library::build(vec![
+                track("Night", "Aru", "Harbour"),
+                track("Day", "Aru", "Harbour"),
+                track("Harbour lights", "Beyoncé", "Other"),
+                track("Else", "Beyoncé", "Other"),
+                track("が", "Aru", "Harbour"),
+            ]);
+            let library = &session.library;
+            let albums = |words: &str| -> Vec<&str> {
+                session.search(words).albums.iter().map(|&place| library.albums[place].title.as_str()).collect()
+            };
+            let artists = |words: &str| -> Vec<&str> {
+                session.search(words).artists.iter().map(|&place| library.artists[place].name.as_str()).collect()
+            };
+            let songs = |words: &str| -> Vec<&str> {
+                session.search(words).tracks.iter().map(|&place| library.tracks[place].title.as_str()).collect()
+            };
+            assert_eq!(albums("harbour"), ["Harbour"], "not the album that only has a song of that name");
+            assert_eq!(songs("harbour")[0], "Harbour lights", "a title before the album of other songs");
+            assert_eq!((albums("beyonce"), artists("beyonce")), (vec!["Other"], vec!["Beyoncé"]));
+            assert_eq!(songs("beyonce else"), ["Else"], "one word of the artist, one of the title");
+            assert_eq!((songs("が"), songs("か").is_empty()), (vec!["が"], true));
+            assert_eq!(session.search("  "), Found::default());
+        });
     }
 
     #[test]
