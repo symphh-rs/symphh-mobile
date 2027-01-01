@@ -66,6 +66,7 @@ impl NowPlaying {
         let (hub, page) = (self.hub.clone(), Page::Album { artist: track.album_artist.clone(), title: track.album.clone() });
         let local = session.source(&track.source_id).is_none_or(|source| matches!(source.kind, SourceKind::Local { .. }));
         let theirs = session.following().cloned();
+        let group = session.group_name(18);
         let source = h_flex()
             .flex_none()
             .max_w(relative(0.45))
@@ -92,9 +93,10 @@ impl NowPlaying {
                     .on_click(move |_, window, cx| hub.open(page.clone(), window, cx))
                     .child(div().min_w_0().truncate().child(track.album.clone())),
             )
-            .map(|row| match &theirs {
-                Some(theirs) => row.child(along::pill(&self.hub, theirs, p)),
-                None => row.child(source),
+            .map(|row| match (&theirs, group) {
+                (Some(theirs), _) => row.child(along::pill(&self.hub, theirs, p)),
+                (None, Some(name)) => row.child(along::group_pill(&self.hub, name, p)),
+                (None, None) => row.child(source),
             });
 
         let (key, liked) = (track.key(), session.is_liked(&track.key()));

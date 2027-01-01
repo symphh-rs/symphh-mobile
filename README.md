@@ -18,6 +18,9 @@ What is in it:
 - a queue you can rearrange, colours taken from the cover;
 - listening along with somebody else on the same Navidrome server (0.62 or
   later): their song, at the same place in it;
+- groups on a Jellyfin server: one queue that everyone in the group hears at the
+  same moment and can change, with the desktop app and Jellyfin's own web
+  player (which calls it SyncPlay) as well;
 - a visualiser over the whole screen, with the desktop app's twelve styles, two
   of the phone's own, and lyrics above or below;
 - playing with the screen off, and the lock screen's controls;

@@ -114,9 +114,24 @@ impl Session {
             return;
         }
         if silent && self.is_going() {
-            self.set_playing(false, cx);
+            self.be_quiet(cx);
             self.hearing.silenced = true;
         } else if !silent && self.hearing.silenced {
+            self.go_on(cx);
+        }
+    }
+
+    /// Pause, without anybody having asked for it. In a group the others play on.
+    fn be_quiet(&mut self, cx: &mut Context<Self>) {
+        if !self.rest_together() {
+            self.set_playing(false, cx);
+        }
+    }
+
+    /// And go on. The group may have been paused by now, and then it stays so.
+    pub(super) fn go_on(&mut self, cx: &mut Context<Self>) {
+        self.hearing.silenced &= !self.shares();
+        if !self.come_back_together() {
             self.set_playing(true, cx);
         }
     }
@@ -162,7 +177,7 @@ impl Session {
             cx.background_executor().timer(SETTLED).await;
             this.update(cx, |this, cx| {
                 if this.hearing.ears == Some(ears) {
-                    this.set_playing(true, cx);
+                    this.go_on(cx);
                 }
             })
             .ok();
@@ -235,7 +250,7 @@ impl Session {
             self.sleep_after_song(cx);
         } else {
             self.stay_awake(cx);
-            self.set_playing(false, cx);
+            self.be_quiet(cx);
         }
     }
 }

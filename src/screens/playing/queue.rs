@@ -23,6 +23,7 @@ use crate::look::scrollbar::{self, Scrolls};
 use crate::look::seek::settled;
 use crate::look::touch::{Aside, Grasp, Hold, held, pulled};
 use crate::screens::Sheet;
+use crate::screens::lists::facts;
 use crate::session::{Session, shortened};
 
 /// How wide the strip at the right is that a finger takes hold of.
@@ -341,18 +342,31 @@ impl NowPlaying {
                 view.update(cx, |this, cx| this.take_out(row, f32::from(width), cx)).ok();
             });
         }
+        let session = self.hub.session.read(cx);
+        let group = session.group().and_then(|together| {
+            let songs = plural(session.queue.len(), "song");
+            Some((together.group()?.name.clone(), facts([together.who(), songs])))
+        });
+        let leave = group.is_some().then(|| {
+            parts::pill("leave-group", None, "Leave", true, p).flex_none().h(px(40.)).px(px(18.)).on_click(cx.listener(
+                |this, _, _, cx| this.hub.session.update(cx, |session, cx| session.leave_group(cx)),
+            ))
+        });
+        let (name, about) = group.unwrap_or_else(|| ("Queue".into(), self.queue.count.to_string()));
         v_flex()
             .size_full()
             .child(
                 self.head()
+                    .when(leave.is_some(), |head| head.pr(px(16.)))
                     .child(self.draw_close(p))
                     .child(
                         v_flex()
                             .flex_1()
                             .min_w_0()
-                            .child(parts::headline("Queue", 21.))
-                            .child(parts::quiet(self.queue.count.clone(), p).text_size(px(12.5))),
-                    ),
+                            .child(parts::headline(name, 21.).truncate())
+                            .child(parts::quiet(about, p).truncate().text_size(px(12.5))),
+                    )
+                    .children(leave),
             )
             .child(self.draw_songs(p, cx))
             .child(self.draw_small_controls(p, cx))

@@ -10,6 +10,7 @@ use symphh_engine::resample::Quality;
 use super::{Card, Group, equaliser};
 use crate::look::material::Palette;
 use crate::look::slider::Scale;
+use crate::screens::along::OFF;
 use crate::screens::{Page, Sheet};
 use crate::screens::setting::{Rows, spread};
 use crate::session::Session;
@@ -29,6 +30,10 @@ pub fn draw_volume(rows: &Rows, session: &Session, p: Palette) -> Div {
 }
 
 pub fn draw_speed(rows: &Rows, session: &Session, p: Palette) -> Div {
+    if session.group().is_some() {
+        // Everybody is at the same place, so nobody goes faster.
+        return rows.amount("speed", "Speed in a group", times(1.), SPEED, 1., p, |_, _, _| {}).opacity(OFF);
+    }
     let speed = session.settings.playback.speed;
     rows.amount("speed", "Speed", times(speed), SPEED, speed, p, |session, speed, cx| {
         session.try_settings(|settings| settings.playback.speed = speed, cx)

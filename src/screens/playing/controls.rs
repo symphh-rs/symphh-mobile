@@ -131,7 +131,7 @@ impl NowPlaying {
             Buttons::Big => (24., 56., 112., 76., 33.),
         };
         let state = if session.is_going() { Lucide::Pause } else { Lucide::Play };
-        let (shuffle, repeat) = (session.shuffle, session.repeat());
+        let (shuffle, repeat) = (session.is_shuffled(), session.repeat());
         // Somebody else chooses the songs: these do nothing meanwhile.
         let led = session.following().is_some();
         let play = if session.they_paused() { along::OFF } else { 1. };

@@ -24,6 +24,13 @@ const REST: Duration = Duration::from_millis(400);
 enum Order {
     Play { audio: Audio, gain: f32, blend: f32, at: Option<Duration>, paused: bool },
     LineUp { audio: Audio, gain: f32 },
+    /// Have a song ready at this place without a sound of it: others are
+    /// waited for. The output stays open meanwhile.
+    Ready { audio: Audio, gain: f32, at: Duration },
+    /// Be silent at this place. `awaits`: it will not be for long.
+    Hold { at: Duration, awaits: bool },
+    /// Sound from this place, at this very moment.
+    StartAt { from: Duration, when: Instant },
     /// Fades are in seconds, and 0 is none.
     Pause { fade: f32 },
     Resume { fade: f32 },
@@ -60,16 +67,20 @@ pub struct Said {
     pub rate: Option<u32>,
     /// The song is silent for now: the rest of it has yet to arrive.
     pub waiting: bool,
+    /// There is enough of it at its place to go on with, also in a pause.
+    pub ready: bool,
     /// All that came of the song has been played, and no more will come.
     pub broken: bool,
     position: Duration,
+    /// The same without what the output has only read ahead.
+    heard: Duration,
     read: Instant,
     moving: bool,
     speed: f32,
 }
 
 impl Said {
-    fn nothing() -> Self {
+    pub(crate) fn nothing() -> Self {
         Self {
             done: 0,
             open: false,
@@ -78,8 +89,10 @@ impl Said {
             finished: true,
             rate: None,
             waiting: false,
+            ready: false,
             broken: false,
             position: Duration::ZERO,
+            heard: Duration::ZERO,
             read: Instant::now(),
             moving: false,
             speed: 1.,
@@ -88,13 +101,22 @@ impl Said {
 
     /// How far into the song the sound is by now.
     pub fn position(&self) -> Duration {
+        self.moved_on(self.position)
+    }
+
+    /// The same as exactly as can be told, to compare it with others.
+    pub fn heard(&self) -> Duration {
+        self.moved_on(self.heard)
+    }
+
+    fn moved_on(&self, place: Duration) -> Duration {
         if !self.moving {
-            return self.position;
+            return place;
         }
         // It moves on between two looks. Not for long, though: if the thread
         // has not looked for a while, the sound may be stuck too.
         let since = self.read.elapsed().min(Duration::from_millis(250));
-        self.position + since.mul_f32(self.speed)
+        place + since.mul_f32(self.speed)
     }
 }
 
@@ -137,6 +159,7 @@ impl Deck {
             lost_since: None,
             seek_to: None,
             awaits: false,
+            starts: None,
             rests: None,
             done: 0,
             said: said.clone(),
@@ -170,6 +193,21 @@ impl Deck {
     /// Have a song follow the playing one with no gap.
     pub fn line_up(&mut self, audio: Audio, gain: f32) {
         self.order(Order::LineUp { audio, gain });
+    }
+
+    /// Have a song wait silently at this place, in place of whatever plays.
+    pub fn ready(&mut self, audio: Audio, gain: f32, at: Duration) {
+        self.order(Order::Ready { audio, gain, at });
+    }
+
+    /// Be silent at this place. `awaits`: it is to go on soon.
+    pub fn hold(&mut self, at: Duration, awaits: bool) {
+        self.order(Order::Hold { at, awaits });
+    }
+
+    /// Have the song sound from this place at this very moment.
+    pub fn start_at(&mut self, from: Duration, when: Instant) {
+        self.order(Order::StartAt { from, when });
     }
 
     pub fn pause(&mut self, fade: f32) {
@@ -310,6 +348,8 @@ struct Runner {
     seek_to: Option<Duration>,
     /// A song is on its way, so the output stays open.
     awaits: bool,
+    /// When the song was to begin, where that was said.
+    starts: Option<Instant>,
     /// Since when nothing has played on an open output.
     rests: Option<Instant>,
     done: u64,
@@ -327,6 +367,8 @@ impl Runner {
             // Often enough for the picture while the sound is watched, for a
             // join without a gap while it plays, and seldom at rest.
             let wait = match (self.paused && self.pause_at.is_none(), self.watched.load(Ordering::Relaxed)) {
+                // Others wait to hear that the song is here.
+                (true, _) if self.awaits => 30,
                 (true, _) => 250,
                 (false, true) => 12,
                 (false, false) => 40,
@@ -474,6 +516,50 @@ impl Runner {
                     player.queue(audio, gain);
                 }
             }
+            Order::Ready { audio, gain, at } => {
+                (self.pause_at, self.paused, self.seek_to) = (None, true, None);
+                if !self.ready() {
+                    self.player = None;
+                    return;
+                }
+                let Some(player) = &self.player else { return };
+                player.load(audio, gain);
+                if !at.is_zero()
+                    && let Err(err) = player.seek(at)
+                {
+                    log::warn!("getting ready part-way in: {err:#}");
+                }
+                self.awaits = true;
+            }
+            Order::Hold { at, awaits } => {
+                (self.pause_at, self.paused, self.awaits) = (None, true, awaits);
+                let Some(player) = &self.player else { return };
+                player.pause();
+                if self.is_cut_off() {
+                    self.seek_to = Some(at);
+                } else if player.position() != at
+                    && let Err(err) = player.seek(at)
+                {
+                    log::warn!("going to another place: {err:#}");
+                }
+            }
+            Order::StartAt { from, when } => {
+                (self.pause_at, self.seek_to) = (None, None);
+                if !self.ready() {
+                    return;
+                }
+                let Some(player) = &self.player else { return };
+                if !self.paused {
+                    player.pause();
+                }
+                if player.position() != from
+                    && let Err(err) = player.seek(from)
+                {
+                    log::warn!("starting from another place: {err:#}");
+                }
+                player.resume_at(when);
+                (self.paused, self.awaits, self.starts) = (false, false, Some(when));
+            }
             Order::Pause { fade } => {
                 self.awaits = false;
                 let Some(player) = &self.player else { return };
@@ -583,6 +669,7 @@ impl Runner {
         let finished = player.finished();
         let lost = player.output_lost();
         let waiting = player.waiting();
+        let read = Instant::now();
         let now = Said {
             done: self.done,
             open: true,
@@ -591,10 +678,13 @@ impl Runner {
             finished,
             rate: player.song_rate(),
             waiting,
+            ready: player.is_ready(),
             broken: player.broken_off(),
             position: player.position(),
-            read: Instant::now(),
-            moving: !self.paused && !finished && !lost && !waiting,
+            heard: player.place_at(read),
+            read,
+            // Before the moment it is to sound, it stands still.
+            moving: !self.paused && !finished && !lost && !waiting && self.starts.is_none_or(|when| read >= when),
             speed: self.speed,
         };
         if let Ok(mut said) = self.said.lock() {

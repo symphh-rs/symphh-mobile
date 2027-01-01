@@ -18,10 +18,12 @@ pub mod own;
 mod play;
 mod shelf;
 mod standing;
+mod together;
 mod words;
 
 pub use along::{Lost, shortened};
 pub use away::Sleep;
+pub use together::NoGroups;
 pub use own::{AlbumsAs, Curve, MiniButtons, Notices, OpensOn, TapPlays, Tab, Twice};
 
 use std::collections::{HashMap, HashSet};
@@ -245,6 +247,9 @@ pub struct Session {
     /// Who else listens, and who of them is listened along with. Then the
     /// queue is their song, and one's own is in here.
     company: along::Company,
+    /// The groups there are on one's servers, and the one one is in. Then the
+    /// queue is the group's, and one's own is in here.
+    circle: together::Circle,
     /// The queue and the place in it as they were last written down.
     saved: (u64, Option<keep::Bookmark>),
 
@@ -363,6 +368,7 @@ impl Session {
             failed: 0,
             dice: Dice::new(),
             company: Default::default(),
+            circle: Default::default(),
             saved: (0, None),
             lyrics: Lyrics::Unloaded,
             readings: Vec::new(),
@@ -593,7 +599,7 @@ impl Session {
                 // Whether to go on by itself is the system's to say: not
                 // after another music app was started on purpose, say.
                 if std::mem::take(&mut self.interrupted) && resume && self.own.call_resumes {
-                    self.set_playing(true, cx);
+                    self.go_on(cx);
                 }
             }
             Event::OutputGone => self.ears_went(cx),
@@ -644,8 +650,14 @@ impl Session {
         self.dice.below(below)
     }
 
+    /// What is repeated: in a group, what is for all.
     pub fn repeat(&self) -> Repeat {
-        self.settings.playback.repeat
+        self.group().map_or(self.settings.playback.repeat, |group| group.repeat())
+    }
+
+    /// Whether the queue is shuffled, one's own or the group's.
+    pub fn is_shuffled(&self) -> bool {
+        self.group().map_or(self.shuffle, |group| group.is_shuffled())
     }
 }
 

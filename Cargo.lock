@@ -6870,6 +6870,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "sha1"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aacc4cc499359472b4abe1bf11d0b12e688af9a805fa5e3016f9a386dc2d0214"
+dependencies = [
+ "cfg-if",
+ "cpufeatures",
+ "digest",
+]
+
+[[package]]
 name = "sha1_smol"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7195,7 +7206,7 @@ dependencies = [
 [[package]]
 name = "symphh-engine"
 version = "0.5.0"
-source = "git+https://github.com/symphh-rs/symphh-engine?rev=264eca004fd30f50282114280b9e87eacbb0e937#264eca004fd30f50282114280b9e87eacbb0e937"
+source = "git+https://github.com/symphh-rs/symphh-engine?rev=bde587c7814e85c059e7a1b1a66a9962e5d11052#bde587c7814e85c059e7a1b1a66a9962e5d11052"
 dependencies = [
  "anyhow",
  "dirs 7.0.0",
@@ -7208,12 +7219,15 @@ dependencies = [
  "pinyin",
  "rodio",
  "rubato",
+ "rustls",
  "serde",
  "serde_json",
  "sha2",
  "timestretch",
+ "tungstenite",
  "unicode-normalization",
  "ureq",
+ "webpki-roots",
  "zip",
 ]
 
@@ -7250,7 +7264,7 @@ dependencies = [
 [[package]]
 name = "symphh-opus"
 version = "0.1.0"
-source = "git+https://github.com/symphh-rs/symphh-engine?rev=264eca004fd30f50282114280b9e87eacbb0e937#264eca004fd30f50282114280b9e87eacbb0e937"
+source = "git+https://github.com/symphh-rs/symphh-engine?rev=bde587c7814e85c059e7a1b1a66a9962e5d11052#bde587c7814e85c059e7a1b1a66a9962e5d11052"
 dependencies = [
  "opus1",
  "symphonia-core",
@@ -7259,7 +7273,7 @@ dependencies = [
 [[package]]
 name = "symphonia"
 version = "0.5.5"
-source = "git+https://github.com/symphh-rs/symphh-engine?rev=264eca004fd30f50282114280b9e87eacbb0e937#264eca004fd30f50282114280b9e87eacbb0e937"
+source = "git+https://github.com/symphh-rs/symphh-engine?rev=bde587c7814e85c059e7a1b1a66a9962e5d11052#bde587c7814e85c059e7a1b1a66a9962e5d11052"
 dependencies = [
  "lazy_static",
  "symphh-opus",
@@ -7302,7 +7316,7 @@ dependencies = [
 [[package]]
 name = "symphonia-codec-aac"
 version = "0.5.5"
-source = "git+https://github.com/symphh-rs/symphh-engine?rev=264eca004fd30f50282114280b9e87eacbb0e937#264eca004fd30f50282114280b9e87eacbb0e937"
+source = "git+https://github.com/symphh-rs/symphh-engine?rev=bde587c7814e85c059e7a1b1a66a9962e5d11052#bde587c7814e85c059e7a1b1a66a9962e5d11052"
 dependencies = [
  "lazy_static",
  "log",
@@ -7957,6 +7971,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
 dependencies = [
  "core_maths",
+]
+
+[[package]]
+name = "tungstenite"
+version = "0.30.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e48ac77174b19c110a50ab2128b24215ac9cb40e0e12e093fb602d175c569d22"
+dependencies = [
+ "bytes",
+ "data-encoding",
+ "http",
+ "httparse",
+ "log",
+ "rand 0.10.5",
+ "sha1",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

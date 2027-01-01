@@ -314,9 +314,10 @@ impl Session {
         self.following().is_some_and(|theirs| same_person(theirs, listener))
     }
 
-    /// The list of them is opened or closed.
+    /// The list of them and of the groups is opened or closed.
     pub fn look_at_people(&mut self, on: bool) {
         self.company.looked_at = on;
+        self.circle.look(on);
     }
 
     /// They have paused the song, and so it is silent here too: Play does
@@ -328,10 +329,12 @@ impl Session {
     /// Nobody looks at the app any more.
     pub fn went_away(&mut self) {
         self.company.away = true;
+        self.circle.went_away();
     }
 
     pub(super) fn looked_at_again(&mut self) {
         self.company.looked_at_again();
+        self.circle.looked_at_again();
     }
 
     /// Ask the servers whose turn it is who listens to what.
@@ -474,15 +477,25 @@ impl Session {
     /// One's own queue and the place in it, also while somebody else chooses
     /// the songs.
     pub fn own_queue(&self) -> (&[Track], usize) {
-        self.company.kept().map_or((&self.queue, self.at), |kept| (&kept.queue, kept.at))
+        self.kept().map_or((&self.queue, self.at), |kept| (&kept.queue, kept.at))
     }
 
-    /// The speed songs play at: theirs, while somebody is listened along with.
+    /// One's own queue while it is put aside, for somebody else's songs or for
+    /// those of a group.
+    pub(super) fn kept(&self) -> Option<&Kept> {
+        self.company.kept().or(self.circle.kept())
+    }
+
+    /// The speed songs play at: theirs, while somebody is listened along with,
+    /// and their own in a group.
     pub(super) fn speed(&self) -> f32 {
+        if self.shares() {
+            return 1.;
+        }
         self.following().map_or(self.settings.playback.speed, |theirs| theirs.speed)
     }
 
-    fn apply_speed(&mut self) {
+    pub(super) fn apply_speed(&mut self) {
         let speed = self.speed();
         self.deck.set_speed(speed, self.settings.playback.keep_pitch);
     }
@@ -492,6 +505,7 @@ impl Session {
         if self.is_with_me(&listener) {
             return;
         }
+        self.leave_group(cx);
         self.forget_stops();
         let kept = match self.company.following.take() {
             // From one person to another: the queue kept is still one's own.
@@ -527,6 +541,11 @@ impl Session {
         }
         self.stop();
         let Some(kept) = self.end_along() else { return };
+        self.take_back(kept, cx);
+    }
+
+    /// One's own queue is the one that plays again, paused where it was.
+    pub(super) fn take_back(&mut self, kept: Kept, cx: &mut Context<Self>) {
         self.queue = kept.queue;
         self.at = kept.at;
         self.queue_rev += 1;

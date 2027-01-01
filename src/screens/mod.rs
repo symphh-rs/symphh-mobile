@@ -623,14 +623,16 @@ impl Shell {
         let state = if session.is_going() { Lucide::Pause } else { Lucide::Play };
         let theirs = session.following();
         let led = theirs.is_some();
-        let words = match theirs {
-            Some(theirs) => parts::two_lines_of(track.title.clone(), p.on_surface).child(
+        let with = theirs.map(|theirs| (Lucide::Headphones, along::said(theirs)));
+        let with = with.or_else(|| Some((Lucide::Users, session.group_name(24)?)));
+        let words = match with {
+            Some((sign, with)) => parts::two_lines_of(track.title.clone(), p.on_surface).child(
                 h_flex()
                     .gap(px(6.))
                     .text_size(px(12.5))
                     .text_color(p.primary)
-                    .child(parts::icon(Lucide::Headphones, 13., p.primary))
-                    .child(div().min_w_0().truncate().child(along::said(theirs))),
+                    .child(parts::icon(sign, 13., p.primary))
+                    .child(div().min_w_0().truncate().child(with)),
             ),
             None => parts::two_lines(track.title.clone(), track.artist.clone(), p.on_surface, p),
         };

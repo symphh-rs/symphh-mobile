@@ -191,6 +191,10 @@ impl Session {
 
     /// Replace the queue with these songs of the library and play the one at `start`.
     pub fn play(&mut self, places: Vec<usize>, start: usize, cx: &mut Context<Self>) {
+        // In a group it is for everybody, and the rest of its queue stays.
+        if self.give_group(places.get(start..).unwrap_or_default(), true, true, cx) {
+            return;
+        }
         let queue = self.of_library(places);
         if queue.is_empty() {
             return;
@@ -212,13 +216,15 @@ impl Session {
             return;
         }
         match self.own.tap_plays {
+            // A group is not given a whole list for a tap on one of its songs.
+            TapPlays::List if self.shares() => self.play(vec![place], 0, cx),
             TapPlays::List => self.play(list.to_vec(), n, cx),
             TapPlays::One => self.play(vec![place], 0, cx),
             TapPlays::Next if self.queue.is_empty() => self.play(vec![place], 0, cx),
             TapPlays::Next => {
                 let title = track.title.clone();
                 self.enqueue(vec![place], true, cx);
-                if !self.company.leads() {
+                if !self.company.leads() && !self.shares() {
                     self.say(format!("Next: {title}"), cx);
                 }
             }
@@ -258,6 +264,9 @@ impl Session {
     /// With nothing queued they start to play. While somebody else chooses the
     /// songs they are for afterwards.
     pub fn enqueue(&mut self, places: Vec<usize>, next: bool, cx: &mut Context<Self>) {
+        if self.give_group(&places, self.queue.is_empty(), next, cx) {
+            return;
+        }
         if self.queue.is_empty() {
             self.play(places, 0, cx);
             return;
@@ -285,6 +294,9 @@ impl Session {
 
     /// Play the song at a place in the queue.
     pub fn play_queued(&mut self, place: usize, cx: &mut Context<Self>) {
+        if self.ask_group(cx, |group, _| group.go_to(place)) {
+            return;
+        }
         if place < self.queue.len() && !self.company.leads() {
             self.at = place;
             self.start_current(None, cx);
@@ -292,6 +304,9 @@ impl Session {
     }
 
     pub fn move_queued(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
+        if self.ask_group(cx, |group, _| group.move_to(from, to)) {
+            return;
+        }
         if self.company.leads() || !self.unline() {
             return;
         }
@@ -303,6 +318,9 @@ impl Session {
 
     /// Take a song out of the queue. The playing one stays.
     pub fn remove_queued(&mut self, place: usize, cx: &mut Context<Self>) {
+        if self.ask_group(cx, |group, _| group.remove(place)) {
+            return;
+        }
         if self.company.leads() || place >= self.queue.len() || place == self.at || !self.unline() {
             return;
         }
@@ -349,7 +367,7 @@ impl Session {
     }
 
     pub fn cycle_repeat(&mut self, cx: &mut Context<Self>) {
-        if self.company.leads() {
+        if self.company.leads() || self.ask_group(cx, |group, _| group.cycle_repeat()) {
             return;
         }
         let next = match self.repeat() {
@@ -362,7 +380,7 @@ impl Session {
     }
 
     pub fn toggle_shuffle(&mut self, cx: &mut Context<Self>) {
-        if self.company.leads() {
+        if self.company.leads() || self.ask_group(cx, |group, _| group.toggle_shuffle()) {
             return;
         }
         self.shuffle = !self.shuffle;
@@ -378,6 +396,9 @@ impl Session {
     /// Whether it plays, or will as soon as the song has been fetched. What a
     /// play button goes by.
     pub fn is_going(&self) -> bool {
+        if let Some(group) = self.group() {
+            return group.is_going();
+        }
         self.playing || (self.loading && !self.held)
     }
 
@@ -390,6 +411,11 @@ impl Session {
         if self.company.leads() {
             self.forget_stops();
             self.set_along(on, fade, cx);
+            return;
+        }
+        if self.shares() {
+            self.forget_stops();
+            self.ask_group(cx, |group, now| if on { group.play(now) } else { group.pause(now) });
             return;
         }
         if on == self.is_going() || self.current().is_none() {
@@ -449,6 +475,10 @@ impl Session {
             self.set_along(false, 0., cx);
             return;
         }
+        if self.rest_together() {
+            self.keep_together(cx);
+            return;
+        }
         if self.loading {
             self.hold(true, cx);
         }
@@ -459,7 +489,7 @@ impl Session {
 
     /// Go to the next song, asked for by hand.
     pub fn next(&mut self, cx: &mut Context<Self>) {
-        if self.company.leads() {
+        if self.company.leads() || self.ask_group(cx, |group, now| group.next(now)) {
             return;
         }
         let Some(to) = self.follower(false) else { return };
@@ -480,6 +510,9 @@ impl Session {
             return;
         }
         let elapsed = if self.own.previous_restarts { self.position() as u32 } else { 0 };
+        if self.ask_group(cx, |group, now| group.previous(elapsed > 3, now)) {
+            return;
+        }
         self.at = order::before(self.queue.len(), self.at, elapsed);
         self.start_current(None, cx);
     }
@@ -495,6 +528,7 @@ impl Session {
         match to {
             To::Next => self.next(cx),
             To::Previous if self.queue.is_empty() || self.company.leads() => {}
+            To::Previous if self.ask_group(cx, |group, now| group.previous(false, now)) => {}
             To::Previous => {
                 self.at = order::before(self.queue.len(), self.at, 0);
                 self.start_current(None, cx);
@@ -509,6 +543,9 @@ impl Session {
             return;
         }
         let to = to.clamp(0., (length - 1.).max(0.));
+        if self.ask_group(cx, |group, _| group.seek(Duration::from_secs_f32(to))) {
+            return;
+        }
         if self.playing && self.deck.said().is_some_and(|said| said.finished) {
             // It has only just run out, and the next one is about to start.
             return;
@@ -717,6 +754,19 @@ impl Session {
     /// Hand a song to the player and settle what goes with it.
     fn launch(&mut self, audio: anyhow::Result<Audio>, blend: f32, from: Option<f32>, cx: &mut Context<Self>) {
         match audio {
+            // The others may not have it yet. `keep_together` starts it.
+            Ok(audio) if self.shares() => {
+                let gain = self.current().map_or(0., |track| self.gain_of(track));
+                let at = Duration::from_secs_f32(from.unwrap_or(0.));
+                self.deck.ready(audio, gain, at);
+                (self.elapsed, self.on_deck, self.playing) = (at.as_secs_f32(), true, false);
+                self.plan_next(cx);
+            }
+            Err(err) if self.shares() => {
+                // It is tried again, and told if that does not help.
+                log::warn!("a song of the group would not play: {err:#}");
+                (self.on_deck, self.playing) = (false, false);
+            }
             // Paused meanwhile, by hand or by a call. Play starts it.
             Ok(_) if std::mem::take(&mut self.held) => {
                 self.elapsed = from.unwrap_or(0.);
@@ -895,10 +945,16 @@ impl Session {
             self.next_up = None;
             return;
         }
-        self.next_up = self.follower(true);
-        if self.next_up.is_none() && self.own.goes_on && self.add_others() {
+        if let Some(group) = self.group() {
+            // It is fetched ahead, and the server says when it is on. One that
+            // is repeated is here already.
+            self.next_up = group.next_up().filter(|next| *next != self.at);
+        } else {
             self.next_up = self.follower(true);
-            cx.notify();
+            if self.next_up.is_none() && self.own.goes_on && self.add_others() {
+                self.next_up = self.follower(true);
+                cx.notify();
+            }
         }
         let Some(track) = self.next_up.and_then(|place| self.queue.get(place)).cloned() else { return };
         if matches!(track.locator, Locator::File(_)) {
@@ -1013,6 +1069,8 @@ impl Session {
         self.look_at_clock(cx);
         self.ask_who_listens(cx);
         self.keep_along(cx);
+        self.ask_for_groups(cx);
+        self.keep_together(cx);
         self.save_queue(cx);
         if self.told.elapsed() >= STILL_PLAYING_EVERY {
             let jellyfin = self.listening.as_ref().filter(|l| matches!(l.track.locator, Locator::Jellyfin(_)));
@@ -1064,6 +1122,8 @@ impl Session {
     /// Say that a song is waited for, once that has taken a moment.
     fn follow_wait(&mut self, cx: &mut Context<Self>) {
         let silent = (self.loading && !self.held)
+            // Somebody in the group is not there yet.
+            || (self.shares() && self.is_going() && !self.playing)
             || (self.playing && self.deck.said().is_some_and(|said| said.waiting));
         self.silent_since = if silent { self.silent_since.or_else(|| Some(Instant::now())) } else { None };
         let waits = self.silent_since.is_some_and(|since| since.elapsed() >= SAY_AFTER);
@@ -1128,8 +1188,10 @@ impl Session {
             cx.notify();
             if self.moves_on() {
                 self.deck.output_stopped();
-                self.set_playing(true, cx);
-            } else {
+                if !self.shares() {
+                    self.set_playing(true, cx);
+                }
+            } else if !self.rest_together() {
                 self.rest_along();
             }
             return;
@@ -1160,6 +1222,8 @@ impl Session {
             self.song_ended();
             if self.company.leads() {
                 self.song_over_along(cx);
+            } else if self.shares() {
+                self.song_over_together(cx);
             } else if self.sleep == Sleep::AfterSong {
                 self.rest_at_next(cx);
             } else {
@@ -1178,6 +1242,10 @@ impl Session {
             self.tell(what);
         }
 
+        // The next song of a group begins once everybody has it.
+        if self.shares() {
+            return;
+        }
         let secs = self.length();
         // Nothing is to follow a song that the music ends with.
         let Some(next) = self.next_up.filter(|_| secs > 0. && self.sleep != Sleep::AfterSong) else { return };
@@ -1212,6 +1280,7 @@ impl Session {
         let volume = self.own.volume as f32 / 100.;
         self.deck = Deck::start(playback.effects.clone(), self.speed(), playback.keep_pitch, volume);
         self.rest_along();
+        self.rest_together();
         self.on_deck = false;
         self.lined_up = None;
         self.playing = false;
@@ -1254,6 +1323,14 @@ impl Session {
         // The songs of whoever is listened along with are its songs too.
         if self.following().is_some_and(|theirs| !self.is_on(&theirs.source_id)) {
             self.leave_along(cx);
+            return;
+        }
+        if let Some(source) = self.group().and_then(|group| group.group()).map(|group| group.source_id.clone()) {
+            // Nor is there a group without its server. One's own queue is seen
+            // to when it is back.
+            if !self.is_on(&source) {
+                self.leave_group(cx);
+            }
             return;
         }
         let mut queue = std::mem::take(&mut self.queue);
@@ -1325,13 +1402,13 @@ impl Session {
         }
     }
 
-    fn tell_paused(&mut self, paused: bool) {
+    pub(super) fn tell_paused(&mut self, paused: bool) {
         if let Some(what) = self.listening.as_ref().map(|listening| listening.paused(paused)) {
             self.tell(what);
         }
     }
 
-    fn song_started(&mut self) {
+    pub(super) fn song_started(&mut self) {
         let at = Duration::from_secs_f32(self.elapsed);
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
         self.listening = self.current().map(|track| Listening::begin(track, at, now.as_millis() as u64));
@@ -1362,6 +1439,7 @@ impl Session {
             return;
         }
         self.deck.stop();
+        self.circle.close();
         self.song_over();
         self.reporter.finish(LAST_WORD);
     }
@@ -1405,7 +1483,7 @@ impl Session {
             speed: self.speed(),
             cover: track.cover.as_deref().filter(|cover| self.own.notice_cover && cover.exists()),
             liked: self.own.notice_like.then(|| self.is_liked(&track.key())),
-            shuffled: (self.own.notice_shuffle && !self.company.leads()).then_some(self.shuffle),
+            shuffled: (self.own.notice_shuffle && !self.company.leads()).then_some(self.is_shuffled()),
             led: self.company.leads(),
         }));
     }
@@ -1437,7 +1515,7 @@ impl Session {
     fn bookmark(&self) -> Option<Bookmark> {
         let (queue, at) = self.own_queue();
         // The place in the song every five seconds.
-        let elapsed = self.company.kept().map_or(self.elapsed, |own| own.elapsed) as u32 / 5 * 5;
+        let elapsed = self.kept().map_or(self.elapsed, |own| own.elapsed) as u32 / 5 * 5;
         Some(Bookmark { track: queue.get(at)?.key(), at, elapsed, shuffle: self.shuffle })
     }
 
@@ -1445,7 +1523,7 @@ impl Session {
     /// changes all the time and is a line; the queue can be the whole
     /// library, and is written only when its songs are others.
     fn save_queue(&mut self, cx: &mut Context<Self>) {
-        let rev = self.company.kept().map_or(self.queue_rev, |own| own.rev);
+        let rev = self.kept().map_or(self.queue_rev, |own| own.rev);
         let now = (rev, self.bookmark());
         if now == self.saved {
             return;
