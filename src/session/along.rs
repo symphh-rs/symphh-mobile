@@ -42,6 +42,9 @@ const FAST_ASLEEP: Duration = Duration::from_secs(60);
 const WITH_ME: f32 = 2.5;
 /// A song this close to its end is as good as over.
 const NEARLY_OVER: f32 = 3.;
+/// Somebody this few seconds into the same song then has it on once more. So
+/// long it takes at most to hear of it.
+const JUST_BEGUN: f32 = 10.;
 
 #[derive(Default)]
 pub(super) struct Company {
@@ -227,6 +230,16 @@ fn sound(loading: bool, on_deck: bool, playing: bool, waiting: bool) -> Sound {
 /// Whether a song that they go on from is as good as over here too.
 fn nearly_over(at: f32, length: f32) -> bool {
     length > 0. && at + NEARLY_OVER >= length
+}
+
+/// Whether they have gone on from a song: to another, or to the same one again
+/// where they have it on repeat.
+fn is_their_next(step: &Step) -> bool {
+    match step {
+        Step::Start => true,
+        Step::Seek(to) => to.as_secs_f32() < JUST_BEGUN,
+        _ => false,
+    }
 }
 
 /// A name cut to so many letters, for where there is little room.
@@ -527,12 +540,16 @@ impl Session {
         let over = self.playing && nearly_over(self.position(), self.length());
         let fade = self.pause_fade();
         let Some(following) = &mut self.company.following else { return };
-        match following.along.step(&here, now) {
+        let step = following.along.step(&here, now);
+        // They were a moment ahead, and this may have been the last song that
+        // was to be heard here.
+        if over && is_their_next(&step) && self.sleep.count_song() {
+            self.song_over_along(true, cx);
+            return;
+        }
+        match step {
             Step::Keep => {}
             Step::Show => self.show_theirs(cx),
-            // They were a moment ahead, and this may have been the last song
-            // that was to be heard here.
-            Step::Start if over && self.sleep.count_song() => self.song_over_along(true, cx),
             Step::Start => {
                 self.put_theirs();
                 self.start_theirs(cx);
@@ -602,7 +619,7 @@ pub(super) mod tests {
     // Not `super::*`: GPUI has a `test` attribute of its own.
     use super::{
         Asking, Company, Context, Duration, Entry, Following, Here, Instant, Kept, Listener, Session, Sound, SourceConfig, SourceKind,
-        Step, Track, nearly_over, one_each, shortened, sound,
+        Step, Track, is_their_next, nearly_over, one_each, shortened, sound,
     };
     use symphh_engine::library::Library;
 
@@ -844,6 +861,22 @@ pub(super) mod tests {
         assert!(went_on(&mut sleep, 199.));
         assert_eq!(sleep, Sleep::Never);
         assert!(!nearly_over(500., 0.), "nobody knows how long it is");
+    }
+
+    #[test]
+    fn the_sleep_timer_counts_a_song_they_have_on_repeat() {
+        let start = Instant::now();
+        let sam = |at: f32, seen: Instant| Listener { at: Duration::from_secs_f32(at), seen, ..on("home", "sam", "web", false) };
+        let mut following = Following::with(sam(195., start), kept(&[], 0), start);
+        let here = |at: f32| Here { song: Some(song("s1").key()), at: Duration::from_secs_f32(at), sound: Sound::Playing };
+        assert!(!is_their_next(&following.along.step(&here(195.), start)));
+        // It begins again there while its last seconds are on here.
+        following.hear(&[sam(0.6, start + secs(4))]);
+        let step = following.along.step(&here(199.), start + secs(4));
+        assert_eq!(step, Step::Seek(Duration::from_secs_f32(0.6)));
+        assert!(is_their_next(&step));
+        assert!(!is_their_next(&Step::Seek(secs(120))), "they only went to another place in it");
+        assert!(!is_their_next(&Step::Pause));
     }
 
     /// One's own queue of four, the second of them on, with one behind it

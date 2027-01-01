@@ -583,9 +583,7 @@ impl Session {
             && let Some((audio, song)) = self.ready_audio(to)
         {
             self.stir();
-            self.blend_to(to, audio, song, blend, cx);
-            // It was asked for all the same.
-            self.on_its_own = false;
+            self.blend_to(to, audio, song, blend, false, cx);
             return;
         }
         self.go_to(to);
@@ -758,10 +756,23 @@ impl Session {
     }
 
     /// Cross over to the song at `to` while the one before it fades out.
-    fn blend_to(&mut self, to: usize, audio: anyhow::Result<Audio>, song: Option<Song>, seconds: f32, cx: &mut Context<Self>) {
-        self.song_ended();
+    /// `on_its_own`: that one has played to its end, and was not skipped.
+    fn blend_to(
+        &mut self,
+        to: usize,
+        audio: anyhow::Result<Audio>,
+        song: Option<Song>,
+        seconds: f32,
+        on_its_own: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if on_its_own {
+            self.song_ended();
+        } else {
+            self.failed = 0;
+        }
         self.go_to(to);
-        self.on_its_own = true;
+        self.on_its_own = on_its_own;
         self.begin_song(cx);
         self.note_heard();
         self.keep_hold(song);
@@ -1353,7 +1364,7 @@ impl Session {
                 && left <= over
                 && let Some((audio, song)) = self.open_next(next)
             {
-                self.blend_to(next, Ok(audio), song, over, cx);
+                self.blend_to(next, Ok(audio), song, over, true, cx);
                 self.sleep.count_song();
             }
         } else if (playback.gapless || joined)
@@ -1658,7 +1669,11 @@ mod tests {
     use symphh_engine::library::Track;
     use symphh_engine::player::Audio;
 
-    use super::{in_order, open_once, overlap};
+    use symphh_engine::scrobble::Listening;
+
+    use super::{Duration, in_order, open_once, overlap};
+    use crate::session::queue::tests::local_songs;
+    use crate::session::tests::with_session;
 
     /// A song that is 3 dB too loud, on an album that is 6.
     fn song(album: &str, number: u32) -> Track {
@@ -1712,6 +1727,34 @@ mod tests {
             assert!(opened.is_none());
         }
         assert_eq!(tries, 1);
+    }
+
+    #[test]
+    fn a_song_skipped_with_a_crossfade_is_not_played_to_its_end() {
+        with_session("skip-blend", |session, cx| {
+            local_songs(session, 4);
+            (session.settings.playback.crossfade, session.settings.playback.crossfade_on_skip) = (6., true);
+            (session.playing, session.elapsed) = (true, 5.);
+            session.listening = session.current().map(|song| Listening::begin(song, Duration::from_secs(5), 0));
+            session.next(cx);
+            assert_eq!(session.history_rev, 0, "it was heard for five seconds");
+            // There is no file of the next one, which is said. That one was
+            // asked for, and the one after it was not.
+            assert!(session.notice.as_ref().is_some_and(|notice| notice.text.contains("“1” could not be played")));
+            assert_eq!((session.at, session.playing), (1, false));
+        });
+    }
+
+    #[test]
+    fn a_song_that_runs_out_counts_and_one_that_is_missing_is_passed_over() {
+        with_session("blend", |session, cx| {
+            local_songs(session, 3);
+            session.playing = true;
+            session.listening = session.current().map(|song| Listening::begin(song, Duration::from_secs(20), 0));
+            session.blend_to(1, Err(anyhow::anyhow!("no such file")), None, 6., true, cx);
+            assert_eq!(session.history_rev, 1);
+            assert_eq!((session.at, session.failed), (2, 2), "one missing song does not end the music");
+        });
     }
 
     #[test]
