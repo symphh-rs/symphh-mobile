@@ -289,7 +289,7 @@ impl Session {
     }
 
     pub fn move_queued(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
-        if !self.unline() {
+        if !self.may_change(cx) {
             return;
         }
         if let Some(now) = order::moved(&mut self.queue, self.at, self.asked, from, to) {
@@ -304,7 +304,7 @@ impl Session {
             return;
         }
         // It may be the very one that is lined up.
-        if self.lined_up_at() != Some(place) && !self.unline() {
+        if self.lined_up_at() != Some(place) && !self.may_change(cx) {
             return;
         }
         self.bring_next(place);
@@ -326,12 +326,22 @@ impl Session {
 
     /// Take a song out of the queue. The playing one stays.
     pub fn remove_queued(&mut self, place: usize, cx: &mut Context<Self>) {
-        if place >= self.queue.len() || place == self.at || !self.unline() {
+        if place >= self.queue.len() || place == self.at || !self.may_change(cx) {
             return;
         }
         self.queue.remove(place);
         (self.at, self.asked) = order::removed(self.at, self.asked, place);
         self.queue_changed(cx);
+    }
+
+    /// Whether the person can change the order of the queue now. They are told
+    /// if not: it is only for the last seconds of a song.
+    fn may_change(&mut self, cx: &mut Context<Self>) -> bool {
+        let may = self.unline();
+        if !may {
+            self.say("The next song is about to start. Change the queue once it plays.", cx);
+        }
+        may
     }
 
     fn queue_changed(&mut self, cx: &mut Context<Self>) {
