@@ -225,6 +225,12 @@ impl Session {
         }
     }
 
+    /// Whether a tap on a song puts it in the queue, rather than playing it.
+    pub fn tap_queues(&self, place: usize) -> bool {
+        let another = self.library.tracks.get(place).is_some_and(|track| !self.is_current(track));
+        another && self.own.tap_plays == TapPlays::Next && !self.queue.is_empty()
+    }
+
     /// Mix songs once and play them in that order. The shuffle mode is left
     /// off: it would pick another song each time, whatever the queue shows.
     pub fn play_mixed(&mut self, places: Vec<usize>, cx: &mut Context<Self>) {

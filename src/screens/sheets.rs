@@ -19,7 +19,7 @@ use crate::look::material::{Material as _, Palette};
 use crate::look::parts::{self, SIDE};
 use crate::look::scrollbar::{self, Scrolls};
 use crate::look::typing;
-use crate::session::Session;
+use crate::session::{Lost, Session};
 
 pub struct SheetView {
     hub: Hub,
@@ -101,6 +101,13 @@ impl SheetView {
         }
     }
 
+    /// Put songs in the queue. The sheet goes, or a question takes its place.
+    fn enqueue(&mut self, places: Vec<usize>, next: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.finish(cx) {
+            self.hub.enqueue(places, next, window, cx);
+        }
+    }
+
     // ---- A song ---------------------------------------------------------
 
     fn draw_song(&self, track: &Track, queued: Option<usize>, p: Palette, cx: &mut Context<Self>) -> Div {
@@ -128,8 +135,8 @@ impl SheetView {
                 })),
             ),
             None => rows.extend(place.map(|place| {
-                action("play-next", Lucide::ListStart, "Play next", p).on_click(cx.listener(move |this, _, _, cx| {
-                    this.act(cx, |session, cx| session.enqueue(vec![place], true, cx));
+                action("play-next", Lucide::ListStart, "Play next", p).on_click(cx.listener(move |this, _, window, cx| {
+                    this.enqueue(vec![place], true, window, cx);
                 }))
             })),
         }
@@ -140,8 +147,8 @@ impl SheetView {
                     .on_click(cx.listener(move |this, _, _, cx| this.act(cx, |session, cx| session.remove_queued(at, cx)))),
             ),
             None => rows.extend(place.map(|place| {
-                action("queue", Lucide::ListEnd, "Add to queue", p).on_click(cx.listener(move |this, _, _, cx| {
-                    this.act(cx, |session, cx| session.enqueue(vec![place], false, cx));
+                action("queue", Lucide::ListEnd, "Add to queue", p).on_click(cx.listener(move |this, _, window, cx| {
+                    this.enqueue(vec![place], false, window, cx);
                 }))
             })),
         }
@@ -190,23 +197,40 @@ impl SheetView {
 
     fn draw_songs(&self, title: SharedString, under: SharedString, keys: &Rc<Vec<TrackKey>>, p: Palette, cx: &mut Context<Self>) -> Div {
         let picture = collage(&self.covers, &title, px(56.), px(11.));
-        let row = |id: &'static str, icon, label, does: fn(&mut Session, Vec<usize>, &mut Context<Session>)| {
+        let row = |id: &'static str, icon, label, does: fn(&mut Self, Vec<usize>, &mut Window, &mut Context<Self>)| {
             let keys = keys.clone();
-            action(id, icon, label, p).on_click(cx.listener(move |this, _, _, cx| {
-                this.act(cx, |session, cx| {
-                    let places = session.held(&keys);
-                    if !places.is_empty() {
-                        does(session, places, cx);
-                    }
-                });
+            action(id, icon, label, p).on_click(cx.listener(move |this, _, window, cx| {
+                let places = this.hub.session.read(cx).held(&keys);
+                if places.is_empty() {
+                    this.finish(cx);
+                } else {
+                    does(this, places, window, cx);
+                }
             }))
         };
         let rows = [
-            row("play-next", Lucide::ListStart, "Play next", |session, places, cx| session.enqueue(places, true, cx)),
-            row("queue", Lucide::ListEnd, "Add to queue", |session, places, cx| session.enqueue(places, false, cx)),
-            row("shuffle", Lucide::Shuffle, "Shuffle", |session, places, cx| session.play_mixed(places, cx)),
+            row("play-next", Lucide::ListStart, "Play next", |this, places, window, cx| this.enqueue(places, true, window, cx)),
+            row("queue", Lucide::ListEnd, "Add to queue", |this, places, window, cx| this.enqueue(places, false, window, cx)),
+            row("shuffle", Lucide::Shuffle, "Shuffle", |this, places, _, cx| this.act(cx, |session, cx| session.play_mixed(places, cx))),
         ];
         v_flex().child(head(Some(picture), title, under, p)).child(rule(p)).children(rows)
+    }
+
+    /// Somebody who listens along would be lost by these songs.
+    fn draw_loses(&self, lost: &Lost, songs: &Rc<Vec<TrackKey>>, next: bool, p: Palette, cx: &mut Context<Self>) -> Div {
+        let songs = songs.clone();
+        let no = parts::pill("add-not", None, "Don't add", false, p).on_click(cx.listener(|this, _, _, cx| {
+            this.finish(cx);
+        }));
+        let yes = parts::pill("add-anyway", None, "Add anyway", true, p).on_click(cx.listener(move |this, _, _, cx| {
+            this.act(cx, |session, cx| {
+                let places = session.held(&songs);
+                if !places.is_empty() {
+                    session.enqueue(places, next, cx);
+                }
+            });
+        }));
+        question(lost.title(), lost.text(), no, yes, p)
     }
 
     // ---- Into a playlist ------------------------------------------------
@@ -378,28 +402,13 @@ impl SheetView {
                 "Its songs leave the app. Nothing changes on the server."
             };
             let id = id.to_string();
-            return sheet.child(rule(p)).child(
-                v_flex()
-                    .px(SIDE)
-                    .pt(px(8.))
-                    .child(div().text_size(px(16.)).font_weight(FontWeight::MEDIUM).child("Remove this source?"))
-                    .child(parts::quiet(text, p).mt(px(2.)).line_height(relative(1.5)))
-                    .child(
-                        h_flex()
-                            .mt(px(16.))
-                            .gap(px(10.))
-                            .child(parts::pill("keep", None, "Keep it", false, p).on_click(cx.listener(|this, _, _, cx| {
-                                this.finish(cx);
-                            })))
-                            .child(
-                                parts::pill("remove-now", None, "Remove", true, p).bg(p.error).text_color(p.surface).on_click(
-                                    cx.listener(move |this, _, _, cx| {
-                                        this.act(cx, |session, cx| session.remove_source(&id, cx));
-                                    }),
-                                ),
-                            ),
-                    ),
+            let no = parts::pill("keep", None, "Keep it", false, p).on_click(cx.listener(|this, _, _, cx| {
+                this.finish(cx);
+            }));
+            let yes = parts::pill("remove-now", None, "Remove", true, p).bg(p.error).text_color(p.surface).on_click(
+                cx.listener(move |this, _, _, cx| this.act(cx, |session, cx| session.remove_source(&id, cx))),
             );
+            return sheet.child(rule(p)).child(question("Remove this source?", text, no, yes, p));
         }
 
         let again = source.clone();
@@ -540,6 +549,7 @@ impl Render for SheetView {
             Sheet::Song { track, queued } => self.draw_song(&track, queued, p, cx),
             Sheet::AddTo(track) => self.draw_add_to(&track, p, window, cx),
             Sheet::Songs { title, under, songs } => self.draw_songs(title, under, &songs, p, cx),
+            Sheet::Loses { lost, songs, next } => self.draw_loses(&lost, &songs, next, p, cx),
             Sheet::Source(id) => self.draw_source(&id, p, cx),
             Sheet::Dictionary => self.draw_dictionary(p, cx),
             // These have views of their own.
@@ -564,6 +574,22 @@ fn head(picture: Option<AnyElement>, title: impl Into<SharedString>, under: impl
             .child(div().text_size(px(16.)).font_weight(FontWeight::MEDIUM).line_height(relative(1.3)).line_clamp(2).child(title.into()))
             .child(div().truncate().text_size(px(12.5)).text_color(p.on_surface_variant).child(under.into())),
     )
+}
+
+/// Something that is asked before it is done, with the two answers.
+fn question(
+    title: impl Into<SharedString>,
+    text: impl Into<SharedString>,
+    no: Stateful<Div>,
+    yes: Stateful<Div>,
+    p: Palette,
+) -> Div {
+    v_flex()
+        .px(SIDE)
+        .pt(px(8.))
+        .child(div().text_size(px(16.)).font_weight(FontWeight::MEDIUM).child(title.into()))
+        .child(parts::quiet(text, p).mt(px(2.)).line_height(relative(1.5)))
+        .child(h_flex().mt(px(16.)).gap(px(10.)).child(no).child(yes))
 }
 
 fn rule(p: Palette) -> Div {

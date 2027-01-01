@@ -41,7 +41,7 @@ use crate::look::parts::{self, Lead};
 use crate::look::skip::Skip;
 use crate::look::touch::pulled;
 use crate::phone;
-use crate::session::{MiniButtons, Session, Tab};
+use crate::session::{Lost, MiniButtons, Session, Tab};
 use self::pull::{Pull, Pulled};
 
 /// How long a line of news stays on the screen.
@@ -99,6 +99,9 @@ pub enum Sheet {
     Tune,
     /// Who else listens to what.
     People,
+    /// Somebody who listens along would be lost by songs that are about to go
+    /// into the queue. `next`: right after the playing one.
+    Loses { lost: Lost, songs: Rc<Vec<TrackKey>>, next: bool },
     /// Asks for a name.
     Name { title: SharedString, button: &'static str, on_done: Rc<dyn Fn(String, &mut Window, &mut App)> },
     /// One of a few.
@@ -184,11 +187,33 @@ impl Hub {
 
     /// The song at `n` of a list was tapped.
     pub fn tapped_song(&self, list: &[usize], n: usize, window: &mut Window, cx: &mut App) {
-        let was = self.session.read(cx).song_no;
+        let session = self.session.read(cx);
+        let asked = list.get(n).copied().filter(|&place| session.tap_queues(place) && session.lost_by(&[place]).is_some());
+        if let Some(place) = asked {
+            self.enqueue(vec![place], true, window, cx);
+            return;
+        }
+        let was = session.song_no;
         self.session.update(cx, |session, cx| session.tapped(list, n, cx));
         let session = self.session.read(cx);
         if session.own.opens_by_itself && session.song_no != was {
             self.now_playing(true, window, cx);
+        }
+    }
+
+    /// Put songs of the library in the queue: right after the playing one, or
+    /// at the end. Where somebody who listens along would be lost by them, that
+    /// is asked about first.
+    pub fn enqueue(&self, places: Vec<usize>, next: bool, window: &mut Window, cx: &mut App) {
+        let session = self.session.read(cx);
+        match session.lost_by(&places) {
+            None => self.session.update(cx, |session, cx| session.enqueue(places, next, cx)),
+            Some(lost) => {
+                // Places may be others by the time there is an answer.
+                let songs = places.iter().filter_map(|&place| session.library.tracks.get(place)).map(Track::key);
+                let songs = Rc::new(songs.collect());
+                self.sheet(Sheet::Loses { lost, songs, next }, window, cx);
+            }
         }
     }
 
