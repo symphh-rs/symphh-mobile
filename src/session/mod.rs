@@ -20,7 +20,7 @@ mod shelf;
 mod standing;
 mod words;
 
-pub use along::shortened;
+pub use along::{Lost, shortened};
 pub use away::Sleep;
 pub use own::{AlbumsAs, Curve, MiniButtons, Notices, OpensOn, TapPlays, Tab, Twice};
 
