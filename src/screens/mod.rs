@@ -738,7 +738,10 @@ impl Shell {
         let leaves = self.sheet_leaves;
         let clear = leaves != Leaves::Dark;
         // Of one height whatever it shows, or the picture over it would jump.
-        let tall = if leaves == Leaves::Lyrics { timing_sheet::HIGH } else { size.height * 0.46 } + bottom;
+        let tall = match leaves {
+            Leaves::Lyrics => timing_sheet::high(self.hub.session.read(cx)),
+            _ => size.height * 0.46,
+        } + bottom;
         match leaves {
             Leaves::Dark => {}
             Leaves::Picture => self.hub.over.height.set((tall - size.height * 0.5 * (1. - shown) - px(down)).max(px(0.))),

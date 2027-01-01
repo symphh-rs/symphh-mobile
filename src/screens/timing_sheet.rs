@@ -16,18 +16,27 @@ use crate::look::parts::{self, SIDE};
 use crate::look::slider::{self, Scale};
 use crate::session::{Lyrics, Session, Translation};
 
-/// How high the sheet is over what the phone keeps at the bottom.
-pub const HIGH: Pixels = px(428.);
-
 const DELAY: Scale = Scale::new(-LyricsTiming::DELAY_MOST, LyricsTiming::DELAY_MOST, 0.1);
 const SPEED: Scale = Scale::new(LyricsTiming::SPEED_LEAST, LyricsTiming::SPEED_MOST, 0.01);
 /// How far the button goes back in the song, to hear a line again.
 const AGAIN: f32 = 5.;
 
+/// How high the sheet is over what the phone keeps at the bottom. Where the
+/// times are all there is to set, it leaves more of the lines free.
+pub fn high(session: &Session) -> Pixels {
+    // Not by the row for the machine: that goes once it has translated, and
+    // the lines would jump.
+    px(if session.can_translate() || !places_for(session).is_empty() { 428. } else { 368. })
+}
+
 /// Whether there is anything in the sheet to set for the lyrics as they are.
 pub fn is_of_use(session: &Session) -> bool {
-    let places = places(session.lyrics_choice(), session.lyrics_own, session.settings.auto_fetch);
-    session.lyrics_timed() || session.can_translate_by_machine() || !places.is_empty()
+    session.lyrics_timed() || session.can_translate_by_machine() || !places_for(session).is_empty()
+}
+
+/// Where the playing song's lyrics can be taken from.
+fn places_for(session: &Session) -> Vec<(&'static str, LyricsChoice)> {
+    places(session.lyrics_choice(), session.lyrics_own, session.settings.auto_fetch)
 }
 
 /// Where a song's lyrics can be taken from. `own`: it has some of its own.
@@ -102,8 +111,7 @@ impl TimingSheet {
 
     /// Where the lyrics come from, if there is a choice.
     fn draw_places(&self, session: &Session, p: Palette) -> Option<Div> {
-        let chosen = session.lyrics_choice();
-        let places = places(chosen, session.lyrics_own, session.settings.auto_fetch);
+        let (chosen, places) = (session.lyrics_choice(), places_for(session));
         (!places.is_empty()).then(|| {
             let pills = self.rows.pills("lyrics-from", &places, chosen, false, p, |session, place, cx| session.choose_lyrics(place, cx));
             let about = came_from(chosen, session.lyrics_online).map(Into::into);
