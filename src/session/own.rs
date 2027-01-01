@@ -55,7 +55,7 @@ pub enum Notices {
     Nothing,
 }
 
-/// What the big player shows when it comes up.
+/// What the big player shows when it comes up. Of its pages, all but `Last`.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OpensOn {
@@ -148,6 +148,15 @@ pub struct Own {
     /// The big player comes up when a song in a list is tapped.
     pub opens_by_itself: bool,
     pub opens_on: OpensOn,
+    /// The last page is also the first one after the next start. `last_side`
+    /// is which one that was.
+    pub keeps_side: bool,
+    pub last_side: OpensOn,
+    /// The time that is left stands at the right of the seek bar, in place of
+    /// the song's length.
+    pub time_left: bool,
+    /// Previous and Next wind the song for as long as they are held.
+    pub hold_seeks: bool,
     /// The format and bitrate stand over the cover.
     pub player_quality: bool,
     pub tap_plays: TapPlays,
@@ -261,6 +270,10 @@ impl Default for Own {
             cover_twice: Twice::Like,
             opens_by_itself: false,
             opens_on: OpensOn::Last,
+            keeps_side: false,
+            last_side: OpensOn::Player,
+            time_left: false,
+            hold_seeks: false,
             player_quality: true,
             tap_plays: TapPlays::List,
             compact: false,
@@ -401,7 +414,7 @@ impl Own {
 mod tests {
     use super::super::keep::tests::place;
     use super::super::sorts::{AlbumSort, ArtistSort, TrackSort};
-    use super::{FILE, Notices, Own, Place, Tab};
+    use super::{FILE, Notices, OpensOn, Own, Place, Tab};
 
     fn load(place: &Place) -> Own {
         Own::load(place).0
@@ -471,6 +484,16 @@ mod tests {
         assert_eq!((own.artist_words, own.lyrics_roll, own.lyrics_hold, own.sleep_fade), (true, false, 4, 0));
         let other = Own { artist_words: false, lyrics_roll: true, lyrics_hold: 15, sleep_fade: 300, ..own };
         assert_eq!(serde_json::from_str::<Own>(&serde_json::to_string(&other).unwrap()).unwrap(), other);
+    }
+
+    #[test]
+    fn the_player_is_as_it_was_until_it_is_set_otherwise() {
+        let own: Own = serde_json::from_str("{}").unwrap();
+        assert_eq!((own.time_left, own.hold_seeks, own.keeps_side, own.last_side), (false, false, false, OpensOn::Player));
+        let other = Own { time_left: true, hold_seeks: true, keeps_side: true, last_side: OpensOn::Lyrics, ..own };
+        assert_eq!(serde_json::from_str::<Own>(&serde_json::to_string(&other).unwrap()).unwrap(), other);
+        let (own, _) = Own::as_far_as_it_reads(br#"{"keeps_side": true, "last_side": "credits"}"#);
+        assert_eq!((own.keeps_side, own.last_side), (true, OpensOn::Player), "a page there is no more");
     }
 
     #[test]

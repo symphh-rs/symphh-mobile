@@ -1,6 +1,8 @@
 //! What the four of them share: the seek bar, the buttons under it, and what
 //! stands at the top.
 
+use std::sync::Arc;
+
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -10,7 +12,7 @@ use symphh_engine::library::format_time;
 
 use super::NowPlaying;
 use crate::look::material::Palette;
-use crate::look::touch::{Hold, held};
+use crate::look::touch::{Hold, held, rests};
 use crate::look::{parts, seek};
 use crate::screens::along;
 
@@ -30,6 +32,13 @@ pub(super) enum Buttons {
     Small,
     Middle,
     Big,
+}
+
+/// What stands at the right under the seek bar. Both times change in the same
+/// moment, and together they are the song's length.
+fn at_the_end(at: f32, length: f32, left: bool) -> String {
+    let length = length as u32;
+    if left && length > 0 { format!("−{}", format_time(length.saturating_sub(at as u32))) } else { format_time(length) }
 }
 
 impl Buttons {
@@ -105,21 +114,42 @@ impl NowPlaying {
         cx.notify();
     }
 
-    pub(super) fn draw_times(&self, p: Palette, cx: &App) -> Div {
-        let time = |secs: f32| div().child(format_time(secs as u32));
+    /// The time under the bar. A tap on the one at the right turns it from the
+    /// song's length to what is left of it, or back.
+    pub(super) fn draw_times(&self, p: Palette, cx: &mut Context<Self>) -> Div {
+        let session = self.hub.session.read(cx);
+        let (at, length) = (self.reached(cx).1, session.length());
+        let end = at_the_end(at, length, session.own.time_left);
+        // Over the lower part of what a finger can hold of the seek bar, and
+        // down to the buttons.
+        let turns = div()
+            .id("time-left")
+            .absolute()
+            .top(px(-2.))
+            .right(px(-12.))
+            .w(px(84.))
+            .h(px(38.))
+            .block_mouse_except_scroll()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.hub.session.update(cx, |session, cx| session.change_own(|own| own.time_left = !own.time_left, cx));
+            }));
         h_flex()
+            .relative()
             .flex_none()
             .w_full()
             .h(px(16.))
             .mt(px(2.))
             .justify_between()
             .text_size(px(12.))
+            // All digits are as wide, so that nothing moves while they run.
+            .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
             .text_color(p.on_surface_variant)
-            .child(match self.hub.session.read(cx).is_waiting() && self.scrub.is_none() {
-                true => div().child("Loading…"),
-                false => time(self.reached(cx).1),
+            .child(match session.is_waiting() && self.scrub.is_none() {
+                true => "Loading…".into(),
+                false => format_time(at as u32),
             })
-            .child(time(self.hub.session.read(cx).length()))
+            .child(end)
+            .child(turns)
     }
 
     /// Shuffle, back, play, on, repeat.
@@ -135,6 +165,7 @@ impl NowPlaying {
         // Somebody else chooses the songs: these do nothing meanwhile.
         let led = session.following().is_some();
         let play = if session.they_paused() { along::OFF } else { 1. };
+        let winds = session.own.hold_seeks && !led;
         let side = |id: &'static str, name: Lucide, on: bool| {
             div()
                 .id(id)
@@ -153,6 +184,7 @@ impl NowPlaying {
         let skip = |id: &'static str, name: Lucide| {
             div()
                 .id(id)
+                .relative()
                 .flex_none()
                 .size(px(round).max(parts::TOUCH))
                 .flex()
@@ -173,6 +205,17 @@ impl NowPlaying {
                         .child(parts::icon(name, icon, p.on_surface)),
                 )
         };
+        let held = |back: bool| {
+            let [previous, next] = &self.skip_grasps;
+            let (starts, ends) = (self.hub.session.clone(), self.hub.session.clone());
+            winds.then(|| {
+                rests(
+                    if back { previous } else { next },
+                    move |cx| starts.update(cx, |session, cx| session.wind(back, cx)),
+                    move |cx| ends.update(cx, |session, cx| session.unwind(cx)),
+                )
+            })
+        };
         h_flex()
             .flex_none()
             .w_full()
@@ -181,7 +224,7 @@ impl NowPlaying {
             .child(side("shuffle", Lucide::Shuffle, shuffle).ml(px(-6.)).on_click(cx.listener(|this, _, _, cx| {
                 this.hub.session.update(cx, |session, cx| session.toggle_shuffle(cx));
             })))
-            .child(skip("previous", Lucide::SkipBack).on_click(cx.listener(|this, _, _, cx| {
+            .child(skip("previous", Lucide::SkipBack).children(held(true)).on_click(cx.listener(|this, _, _, cx| {
                 this.hub.session.update(cx, |session, cx| session.previous(cx));
             })))
             .child(
@@ -203,7 +246,7 @@ impl NowPlaying {
                     }))
                     .child(parts::icon(state, sign, p.on_primary)),
             )
-            .child(skip("next", Lucide::SkipForward).on_click(cx.listener(|this, _, _, cx| {
+            .child(skip("next", Lucide::SkipForward).children(held(false)).on_click(cx.listener(|this, _, _, cx| {
                 this.hub.session.update(cx, |session, cx| session.next(cx));
             })))
             .child(
@@ -224,5 +267,24 @@ impl NowPlaying {
             .pt(px(8.))
             .child(self.draw_seek(p, cx))
             .child(self.draw_buttons(Buttons::Small, p, cx).mt(px(14.)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::at_the_end;
+
+    #[test]
+    fn the_time_left_runs_down_to_nothing() {
+        assert_eq!([0., 0.9, 1.].map(|at| at_the_end(at, 205., true)), ["−3:25", "−3:25", "−3:24"]);
+        assert_eq!([204.9, 205., 206.3].map(|at| at_the_end(at, 205., true)), ["−0:01", "−0:00", "−0:00"]);
+        assert_eq!([4., 5.].map(|at| at_the_end(at, 3605., true)), ["−1:00:01", "−1:00:00"]);
+        assert_eq!(at_the_end(7., 3605., true), "−59:58");
+    }
+
+    #[test]
+    fn the_length_stands_still() {
+        assert_eq!([0., 100.].map(|at| at_the_end(at, 205., false)), ["3:25", "3:25"]);
+        assert_eq!(at_the_end(30., 0., true), "0:00", "of a song whose length is not known nothing is left");
     }
 }

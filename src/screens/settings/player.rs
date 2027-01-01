@@ -1,5 +1,7 @@
 //! The small player, the big one, its seek bar, and what a tap on a song does.
 
+use gpui_kit::IntoElement as _;
+
 use super::Card;
 use crate::look::material::Palette;
 use crate::screens::setting::Rows;
@@ -65,6 +67,23 @@ pub fn cards(rows: &Rows, session: &Session, p: Palette) -> Vec<Card> {
                     session.change_own(|own| own.opens_on = opens, cx)
                 }),
             )
+            .line_if(own.opens_on == OpensOn::Last, "Opens on the last page after a restart remember keep", || {
+                rows.switch("keeps-side", "Keep the last page", Some("Also after a restart"), own.keeps_side, p, |session, on, cx| {
+                    session.change_own(|own| own.keeps_side = on, cx)
+                })
+                .into_any_element()
+            })
+            .line(
+                "Hold Previous or Next to wind fast forward rewind seek long press",
+                rows.switch(
+                    "hold-seeks",
+                    "Hold Previous or Next to wind",
+                    Some("In steps of 5 seconds, ever quicker"),
+                    own.hold_seeks,
+                    p,
+                    |session, on, cx| session.change_own(|own| own.hold_seeks = on, cx),
+                ),
+            )
             .line(
                 "Format and bitrate over the cover quality",
                 rows.switch("player-quality", "Format and bitrate", Some("Over the cover"), own.player_quality, p, |session, on, cx| {
@@ -82,6 +101,12 @@ pub fn cards(rows: &Rows, session: &Session, p: Palette) -> Vec<Card> {
                 "Flowing colours animate progress",
                 rows.switch("flowing", "Flowing colours", None, settings.animate_progress, p, |session, on, cx| {
                     session.change_settings(|settings| settings.animate_progress = on, cx)
+                }),
+            )
+            .line(
+                "Time left remaining in place of length duration",
+                rows.switch("time-left", "Time left", Some("Or tap the length in the player"), own.time_left, p, |session, on, cx| {
+                    session.change_own(|own| own.time_left = on, cx)
                 }),
             ),
         Card::named("Lists").line(
