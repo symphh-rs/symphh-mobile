@@ -62,6 +62,8 @@ pub struct Taken {
     after: Option<EntryId>,
     /// How many of them, the first ones, were asked for with Play next.
     asked: usize,
+    /// What the queue went on with in their place, where it does so at its end.
+    instead: Vec<EntryId>,
 }
 
 /// Where the playing song is, how many behind it were asked for, and the one
@@ -75,12 +77,19 @@ impl Taken {
             after: places.start.checked_sub(1).map(|before| queue[before].id),
             asked: places.clone().filter(|place| *place > at && *place <= at + asked).count(),
             songs: queue.drain(places).collect(),
+            instead: Vec::new(),
         }
     }
 
     /// Put them back behind the song they were behind, whatever has changed
     /// since. Gives back where the others are then.
-    fn put_back(self, queue: &mut Vec<Entry>, (at, asked, lined_up): Places) -> Places {
+    fn put_back(self, queue: &mut Vec<Entry>, (mut at, mut asked, mut lined_up): Places) -> Places {
+        // Those that came in their place go, but for what is on or was asked for.
+        let stay: Vec<EntryId> = queue.iter().skip(at).take(asked + 1).map(|entry| entry.id).collect();
+        let goes = |entry: &Entry| self.instead.contains(&entry.id) && !stay.contains(&entry.id);
+        if let Some(now) = order::thinned(queue, at, asked, lined_up, goes) {
+            (at, asked, lined_up) = (now.at, now.asked, now.lined_up);
+        }
         let many = self.songs.len();
         let before = self.after.and_then(|after| queue.iter().position(|entry| entry.id == after));
         let mut place = before.map_or(self.place.min(queue.len()), |before| before + 1);
@@ -175,12 +184,14 @@ impl Session {
         self.say_taken(format!("{} {were} removed", plural(many, "song")), taken, cx);
     }
 
-    fn say_taken(&mut self, said: String, taken: Taken, cx: &mut Context<Self>) {
+    fn say_taken(&mut self, said: String, mut taken: Taken, cx: &mut Context<Self>) {
         self.say(said, cx);
+        let left = self.queue.len();
+        self.queue_changed(cx);
+        taken.instead = ids(&self.queue[left..]);
         if let Some(notice) = &mut self.notice {
             notice.undo = Some(Undo::Songs(taken));
         }
-        self.queue_changed(cx);
     }
 
     /// Put songs back that were taken out: into one's own queue, also while
@@ -337,6 +348,32 @@ pub(super) mod tests {
             assert_eq!((titles(&session.queue), session.at), (vec!["0", "1", "2", "3"], 2));
             session.undo(cx);
             assert_eq!(session.queue.len(), 4, "once");
+        });
+    }
+
+    /// With the setting that has a queue go on, others come at once.
+    #[test]
+    fn what_came_in_place_of_cleared_songs_goes_when_they_come_back() {
+        with_session("queue-goes-on", |session, cx| {
+            local_songs(session, 4);
+            session.own.goes_on = true;
+            session.library = Library::build((0..3).map(|n| Track::clone(&song(format!("other {n}")))).collect());
+            session.at = 1;
+            session.clear_rest(cx);
+            assert_eq!(session.queue.len(), 5);
+            session.undo(cx);
+            assert_eq!((titles(&session.queue), session.at, session.next_up), (vec!["0", "1", "2", "3"], 1, Some(2)));
+            // One that was asked for meanwhile stays, and so does one that is on.
+            session.clear_rest(cx);
+            session.play_queued_next(3, cx);
+            let asked = session.queue[2].title.clone();
+            session.undo(cx);
+            assert_eq!((titles(&session.queue), session.asked), (vec!["0", "1", &asked, "2", "3"], 1));
+            session.clear_rest(cx);
+            session.at = 2;
+            let now = on(session);
+            session.undo(cx);
+            assert_eq!((titles(&session.queue)[..6].to_vec(), on(session)), (vec!["0", "1", &asked, "2", "3", &now], now.clone()));
         });
     }
 
