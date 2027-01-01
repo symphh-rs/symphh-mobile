@@ -54,6 +54,12 @@ fn stays(before: Translation, found: Option<&sources::translate::Translation>) -
     before == Translation::FromLyrics && !found.is_some_and(|found| found.lines.iter().any(Option::is_some))
 }
 
+/// Whether these can go by with a song of this length: none has a time. Where
+/// nobody knows the length, they stay where they are put.
+fn rolls(lines: &[LyricLine], length: f32) -> bool {
+    length > 0. && lines.iter().all(|line| line.at.is_none())
+}
+
 /// Which text an answer about lyrics is for. By the time it comes another song
 /// may be on, or the song's lyrics may be wanted from elsewhere: only what was
 /// asked for last counts.
@@ -108,7 +114,7 @@ impl Session {
 
     /// Whether they have none, and move through the page all the same.
     pub fn lyrics_roll(&self) -> bool {
-        self.own.lyrics_roll && matches!(&self.lyrics, Lyrics::Ready(lines) if lines.iter().all(|line| line.at.is_none()))
+        self.own.lyrics_roll && matches!(&self.lyrics, Lyrics::Ready(lines) if rolls(lines, self.length()))
     }
 
     /// Move the lyrics on the screen to `timing`, and keep it for them: for
@@ -549,6 +555,14 @@ mod tests {
         assert!([false, true].into_iter().all(|online| !collections.lyric_timing(&key("a"), online).is_set()));
         assert_eq!(picked(&collections.lyrics, &key("b")), LyricsChoice::Online, "the other song keeps its own");
         assert!([false, true].into_iter().all(|online| collections.lyric_timing(&key("b"), online) == moved));
+    }
+
+    #[test]
+    fn lyrics_roll_only_without_times_and_in_a_song_of_known_length() {
+        let lines = |times: [Option<f32>; 2]| times.map(|at| LyricLine { at, text: "la".into() });
+        assert!(rolls(&lines([None, None]), 200.));
+        assert!(!rolls(&lines([None, Some(3.)]), 200.));
+        assert!(!rolls(&lines([None, None]), 0.), "or whoever scrolls would be taken back to the top");
     }
 
     #[test]
