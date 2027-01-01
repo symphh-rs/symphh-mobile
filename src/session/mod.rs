@@ -297,7 +297,8 @@ impl Session {
         let (own, own_unread) = own::Own::load(&place);
         let playback = &settings.playback;
         let volume = own.volume as f32 / 100.;
-        let deck = Deck::start(playback.effects.clone(), playback.speed, playback.keep_pitch, volume, own.cuts());
+        let (speed, keep_pitch, key) = (playback.speed, playback.keep_pitch, playback.semitones);
+        let deck = Deck::start(playback.effects.clone(), speed, keep_pitch, key, volume, own.cuts());
         parts::set_rows(own.compact, own.row_covers);
         phone::set_scale(settings.interface_scale());
         let mut this = Self {

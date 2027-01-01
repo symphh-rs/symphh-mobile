@@ -132,6 +132,35 @@ pub fn slider(
     p: Palette,
     on: impl Fn(f32, bool, &mut Window, &mut App) + 'static,
 ) -> Div {
+    headed(label, parts::quiet(said, p).flex_none(), bar(id, grips, scale, value, p, on))
+}
+
+/// The same with a usual value, which a tap on what it is set to brings back.
+pub fn slider_to_usual(
+    id: &'static str,
+    label: impl Into<SharedString>,
+    said: impl Into<SharedString>,
+    grips: &Grips,
+    scale: Scale,
+    (value, usual): (f32, f32),
+    p: Palette,
+    on: impl Fn(f32, bool, &mut Window, &mut App) + 'static,
+) -> Div {
+    let on = Rc::new(on);
+    let back = on.clone();
+    // Higher than its words are, for a finger.
+    let said = parts::quiet(said, p)
+        .id((id, 1usize))
+        .flex_none()
+        .pl(px(24.))
+        .py(px(10.))
+        .my(px(-10.))
+        .active(|said| said.opacity(0.6))
+        .on_click(move |_, window, cx| back(usual, true, window, cx));
+    headed(label, said, bar(id, grips, scale, value, p, move |value, lifted, window, cx| on(value, lifted, window, cx)))
+}
+
+fn headed(label: impl Into<SharedString>, said: impl IntoElement, bar: Stateful<Div>) -> Div {
     v_flex()
         .py(px(4.))
         .child(
@@ -139,9 +168,9 @@ pub fn slider(
                 .justify_between()
                 .gap_3()
                 .child(div().min_w_0().child(label.into()))
-                .child(parts::quiet(said, p).flex_none()),
+                .child(said),
         )
-        .child(bar(id, grips, scale, value, p, on))
+        .child(bar)
 }
 
 #[cfg(test)]

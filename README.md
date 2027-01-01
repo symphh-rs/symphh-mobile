@@ -30,8 +30,9 @@ What is in it:
   [AutoEq](https://autoeq.app) has for thousands of headphones, by name or from
   a file;
 - crossfade, volume levelling, bass and treble, stereo width, crossfeed for
-  headphones, speed with or without a change of pitch, and a page that shows
-  what happens to the sound on its way to your ears;
+  headphones, speed with or without a change of pitch, another key at the same
+  speed, and a page that shows what happens to the sound on its way to your
+  ears;
 - settings, with a search, for what swipes and double taps do, how lists and
   lyrics look, which tabs there are and what Home shows, saved to a file if you
   like;

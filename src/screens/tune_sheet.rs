@@ -43,6 +43,7 @@ impl Render for TuneSheet {
             .child(sound::draw_bass(rows, session, p))
             .child(sound::draw_treble(rows, session, p))
             .child(sound::draw_speed(rows, session, p))
+            .child(sound::draw_key(rows, session, p))
             .child(fades::draw_crossfade(rows, session, p))
             .child(rows.switch("tune-eq", "Equaliser", None, effects.eq_on, p, |session, on, cx| {
                 session.change_settings(|settings| settings.playback.effects.eq_on = on, cx)

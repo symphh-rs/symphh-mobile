@@ -44,6 +44,8 @@ enum Order {
     Effects(Effects),
     /// The speed, and whether the pitch is kept at it.
     Speed(f32, bool),
+    /// How many semitones from their own key songs play.
+    Key(f32),
     Volume(f32),
     /// The levelling of the playing song and, if there is one, of the song
     /// lined up behind it, in decibels.
@@ -72,6 +74,8 @@ pub struct Said {
     pub waiting: bool,
     /// All that came of the song has been played, and no more will come.
     pub broken: bool,
+    /// Whether the output's sound can be stretched, which another key needs.
+    stretches: bool,
     position: Duration,
     read: Instant,
     moving: bool,
@@ -89,6 +93,7 @@ impl Said {
             rate: None,
             waiting: false,
             broken: false,
+            stretches: true,
             position: Duration::ZERO,
             read: Instant::now(),
             moving: false,
@@ -130,7 +135,7 @@ pub struct Deck {
 
 impl Deck {
     /// Start the thread. The phone's output is opened with the first song.
-    pub fn start(effects: Effects, speed: f32, keep_pitch: bool, volume: f32, cuts: (f32, f32)) -> Self {
+    pub fn start(effects: Effects, speed: f32, keep_pitch: bool, key: f32, volume: f32, cuts: (f32, f32)) -> Self {
         let (orders, waiting) = channel();
         let said = Arc::new(Mutex::new(Said::nothing()));
         let (troubles, watched, samples) =
@@ -142,6 +147,8 @@ impl Deck {
             effects,
             speed,
             keep_pitch,
+            key,
+            stretches: true,
             volume,
             cuts,
             level: 1.,
@@ -223,6 +230,16 @@ impl Deck {
 
     pub fn set_speed(&mut self, speed: f32, keep_pitch: bool) {
         self.order(Order::Speed(speed, keep_pitch));
+    }
+
+    pub fn set_key(&mut self, semitones: f32) {
+        self.order(Order::Key(semitones));
+    }
+
+    /// Whether another key is heard on the output there is. Taken to be so
+    /// until there is one.
+    pub fn can_change_key(&self) -> bool {
+        self.said.lock().map_or(true, |said| said.stretches)
     }
 
     /// 0.0 to 1.0.
@@ -327,6 +344,9 @@ struct Runner {
     effects: Effects,
     speed: f32,
     keep_pitch: bool,
+    key: f32,
+    /// What the output there is can do, see `Said`.
+    stretches: bool,
     volume: f32,
     /// See `Deck::set_cuts`.
     cuts: (f32, f32),
@@ -424,9 +444,12 @@ impl Runner {
                 Ok(player) => {
                     player.set_effects(&self.effects);
                     player.set_speed(self.speed, self.keep_pitch);
+                    player.set_key(self.key);
                     player.set_volume(self.volume * self.level);
                     player.set_cuts(self.cuts.0, self.cuts.1);
-                    let output = player.snapshot().output;
+                    let snapshot = player.snapshot();
+                    self.stretches = snapshot.can_keep_pitch;
+                    let output = snapshot.output;
                     log::info!(
                         "output open: {} / {}, {} Hz, {} channels",
                         output.host,
@@ -472,7 +495,9 @@ impl Runner {
         let Some(player) = &self.player else { return true };
         match player.reopen_output() {
             Ok(()) => {
-                log::info!("the output was opened again: {}", player.snapshot().output.device);
+                let snapshot = player.snapshot();
+                log::info!("the output was opened again: {}", snapshot.output.device);
+                self.stretches = snapshot.can_keep_pitch;
                 self.stopped = false;
                 true
             }
@@ -619,6 +644,12 @@ impl Runner {
                 self.speed = speed;
                 self.keep_pitch = keep_pitch;
             }
+            Order::Key(semitones) => {
+                if let Some(player) = &self.player {
+                    player.set_key(semitones);
+                }
+                self.key = semitones;
+            }
             Order::Volume(volume) => {
                 if let Some(player) = &self.player {
                     player.set_volume(volume * self.level);
@@ -646,7 +677,7 @@ impl Runner {
         let Some(player) = &self.player else {
             self.step_level();
             if let Ok(mut said) = self.said.lock() {
-                *said = Said { done: self.done, ..Said::nothing() };
+                *said = Said { done: self.done, stretches: self.stretches, ..Said::nothing() };
             }
             return;
         };
@@ -670,6 +701,7 @@ impl Runner {
             rate: player.song_rate(),
             waiting,
             broken: player.broken_off(),
+            stretches: self.stretches,
             position: player.position(),
             read: Instant::now(),
             moving: !self.paused && !finished && !lost && !waiting,
@@ -745,7 +777,7 @@ mod tests {
 
     #[test]
     fn nothing_is_said_until_an_order_is_carried_out() {
-        let mut deck = Deck::start(Effects::default(), 1., true, 1., (0., 0.));
+        let mut deck = Deck::start(Effects::default(), 1., true, 0., 1., (0., 0.));
         // Nothing was asked for, so what is known is right.
         assert!(deck.said().is_some_and(|said| said.finished && !said.open));
         deck.stop();

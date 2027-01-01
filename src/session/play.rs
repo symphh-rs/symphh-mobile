@@ -189,6 +189,11 @@ impl Session {
         self.deck.watch(on);
     }
 
+    /// Whether another key is heard on the output there is.
+    pub fn can_change_key(&self) -> bool {
+        self.deck.can_change_key()
+    }
+
     /// Have what is done to the sound written down, for `sound_path`.
     pub fn inspect_sound(&self, on: bool) {
         self.deck.inspect(on);
@@ -960,6 +965,9 @@ impl Session {
             self.deck.set_speed(self.speed(), now.keep_pitch);
             self.publish();
         }
+        if now.semitones != before.semitones {
+            self.deck.set_key(now.semitones);
+        }
         let level = |playback: &Playback| {
             (playback.levelling, playback.album_in_order_only, playback.levelling_preamp, playback.unlevelled_gain)
         };
@@ -1373,7 +1381,8 @@ impl Session {
         log::error!("the sound is stuck; it is started anew");
         let playback = &self.settings.playback;
         let volume = self.own.volume as f32 / 100.;
-        self.deck = Deck::start(playback.effects.clone(), self.speed(), playback.keep_pitch, volume, self.own.cuts());
+        let (speed, keep_pitch, key) = (self.speed(), playback.keep_pitch, playback.semitones);
+        self.deck = Deck::start(playback.effects.clone(), speed, keep_pitch, key, volume, self.own.cuts());
         self.rest_along();
         self.on_deck = false;
         self.lined_up = None;

@@ -8,6 +8,8 @@ use symphh_engine::channels::Crossfeed;
 use symphh_engine::config::Levelling;
 use symphh_engine::player::WIDEST;
 use symphh_engine::resample::Quality;
+use symphh_engine::stretch::KEY_MOST;
+use symphh_engine::words;
 
 use super::{Card, Group, equaliser};
 use crate::look::material::Palette;
@@ -19,6 +21,7 @@ use crate::session::Session;
 const VOLUME: Scale = Scale::new(0., 100., 1.);
 const LEVEL: Scale = Scale::new(-12., 12., 0.5);
 const SPEED: Scale = Scale::new(0.5, 2., 0.05);
+const KEY: Scale = Scale::new(-KEY_MOST, KEY_MOST, 0.5);
 /// In percent, whose steps are whole: at 100 the songs are to stay as they are.
 const WIDTH: Scale = Scale::new(0., WIDEST * 100., 5.);
 
@@ -61,6 +64,15 @@ pub fn draw_pitch(rows: &Rows, session: &Session, p: Palette) -> Stateful<Div> {
     rows.switch("keep-pitch", "Keep the pitch", Some(about), session.settings.playback.keep_pitch, p, |session, on, cx| {
         session.change_settings(|settings| settings.playback.keep_pitch = on, cx)
     })
+}
+
+/// Without a word about it where there is no need, as in the player's sheet.
+pub fn draw_key(rows: &Rows, session: &Session, p: Palette) -> Div {
+    let key = session.settings.playback.semitones;
+    rows.amount_to_usual("key", "Key", words::semitones(key), KEY, (key, 0.), p, |session, key, cx| {
+        session.try_settings(|settings| settings.playback.semitones = key, cx)
+    })
+    .children((!session.can_change_key()).then(|| spread("Songs stay in their own key on the output that is in use", p).pt_0()))
 }
 
 fn draw_width(rows: &Rows, width: f32, p: Palette) -> Div {
@@ -147,6 +159,12 @@ pub fn cards(rows: &Rows, session: &Session, p: Palette) -> Vec<Card> {
             .line("Bass low tone deep", draw_bass(rows, session, p))
             .line("Treble high tone bright", draw_treble(rows, session, p))
             .line("Speed tempo faster slower", draw_speed(rows, session, p))
+            .line(
+                "Key semitones pitch transpose higher lower sing karaoke",
+                draw_key(rows, session, p).when(session.can_change_key(), |row| {
+                    row.child(spread("Higher or lower at the same speed. Anything but normal is a little quieter, by 3 dB.", p).pt_0())
+                }),
+            )
             .line("Keep the pitch speed tempo key nightcore slowed", draw_pitch(rows, session, p))
             .line(
                 "Mono one ear both",
@@ -218,7 +236,9 @@ fn times(speed: f32) -> String {
 mod tests {
     use symphh_engine::player::EQ_RANGE;
 
-    use super::{LEVEL, SPEED, WIDTH, decibels, times};
+    use symphh_engine::words::semitones;
+
+    use super::{KEY, LEVEL, SPEED, WIDTH, decibels, times};
 
     #[test]
     fn amounts_are_said_shortly() {
@@ -230,6 +250,15 @@ mod tests {
     fn the_usual_speed_can_be_set_again() {
         assert_eq!(times(SPEED.value(SPEED.part(1.))), "1.0×");
         assert!((SPEED.value(SPEED.part(1.)) - 1.).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_key_goes_half_an_octave_either_way() {
+        assert_eq!([0., 1.].map(|part| semitones(KEY.value(part))), ["−6 semitones", "+6 semitones"]);
+        assert_eq!(semitones(KEY.value(KEY.part(-2.5))), "−2.5 semitones");
+        // At 0 nothing is done to the songs, and a finger finds it.
+        let nearest = (0..=340).filter(|x| KEY.value(*x as f32 / 340.) == 0.);
+        assert!(nearest.count() > 10);
     }
 
     /// Bass and treble run through a filter at anything but 0.

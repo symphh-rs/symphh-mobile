@@ -148,15 +148,36 @@ impl Rows {
         p: Palette,
         tries: impl Fn(&mut Session, f32, &mut Context<Session>) + 'static,
     ) -> Div {
+        slider::slider(id, label, said, &self.grips, scale, value, p, self.slid(tries))
+    }
+
+    /// The same where a tap on what it is set to brings the `usual` back.
+    pub fn amount_to_usual(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        said: impl Into<SharedString>,
+        scale: Scale,
+        (value, usual): (f32, f32),
+        p: Palette,
+        tries: impl Fn(&mut Session, f32, &mut Context<Session>) + 'static,
+    ) -> Div {
+        slider::slider_to_usual(id, label, said, &self.grips, scale, (value, usual), p, self.slid(tries))
+    }
+
+    fn slid(
+        &self,
+        tries: impl Fn(&mut Session, f32, &mut Context<Session>) + 'static,
+    ) -> impl Fn(f32, bool, &mut Window, &mut App) + 'static {
         let session = self.hub.session.clone();
-        slider::slider(id, label, said, &self.grips, scale, value, p, move |value, lifted, _, cx| {
+        move |value, lifted, _, cx| {
             session.update(cx, |session, cx| {
                 tries(session, value, cx);
                 if lifted {
                     session.write_settings(cx);
                 }
             });
-        })
+        }
     }
 }
 
