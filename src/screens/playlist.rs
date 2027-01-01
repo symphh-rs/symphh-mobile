@@ -74,7 +74,8 @@ impl Playlist {
         match n {
             0 => self.draw_head(cx.m3(), cx).into_any_element(),
             n if n <= self.songs.len() => {
-                div().w_full().child(self.hub.song(("song", n), &self.songs, n - 1, None, cx)).into_any_element()
+                let own = self.page.own_playlist();
+                div().w_full().child(self.hub.song_listed(("song", n), &self.songs, n - 1, None, own, cx)).into_any_element()
             }
             _ => div().h(lists::END).into_any_element(),
         }
@@ -108,10 +109,7 @@ impl Playlist {
 fn keys_of<'a>(session: &'a Session, page: &Page) -> Option<&'a [TrackKey]> {
     match page {
         Page::Liked => Some(&session.collections.liked),
-        Page::Playlist(id) => {
-            let list = session.collections.playlists.iter().find(|list| list.id == *id)?;
-            Some(&list.tracks)
-        }
+        Page::Playlist(id) => Some(&session.playlist(id)?.tracks),
         Page::ServerPlaylist { source, id } => session.playlists.get(source)?.songs.get(id).map(Vec::as_slice),
         _ => None,
     }
@@ -121,7 +119,7 @@ fn keys_of<'a>(session: &'a Session, page: &Page) -> Option<&'a [TrackKey]> {
 fn name_of(session: &Session, page: &Page) -> Option<String> {
     match page {
         Page::Liked => Some("Liked songs".into()),
-        Page::Playlist(id) => session.collections.playlists.iter().find(|list| list.id == *id).map(|list| list.name.clone()),
+        Page::Playlist(id) => session.playlist(id).map(|list| list.name.clone()),
         Page::ServerPlaylist { source, id } => {
             let kept = session.playlists.get(source).filter(|_| session.is_on(source))?;
             kept.lists.iter().find(|list| list.id == *id).map(|list| list.name.clone())
@@ -151,11 +149,10 @@ impl Render for Playlist {
         self.refresh(cx);
         let p = cx.m3();
         let name = name_of(self.hub.session.read(cx), &self.page);
-        let more = name.clone().filter(|_| !self.songs.is_empty()).map(|name| {
-            let (hub, songs) = (self.hub.clone(), self.songs.clone());
-            lists::more_button(p, move |window, cx| {
-                lists::songs_menu(&hub, name.clone(), plural(songs.len(), "song"), &songs, window, cx);
-            })
+        let does_something = !self.songs.is_empty() || self.page.own_playlist().is_some();
+        let more = name.clone().filter(|_| does_something).map(|name| {
+            let (hub, page, songs) = (self.hub.clone(), self.page.clone(), self.songs.clone());
+            lists::more_button(p, move |window, cx| lists::playlist_menu(&hub, &page, name.clone(), &songs, window, cx))
         });
         let body = match name {
             Some(_) => lists::draw(&self.scroll, &self.hub, Self::line, window, cx),
@@ -173,6 +170,13 @@ impl Render for Playlist {
 mod tests {
     use super::nothing_text;
     use crate::screens::Page;
+
+    #[test]
+    fn only_your_own_playlists_can_be_changed() {
+        assert_eq!(Page::Playlist("1".into()).own_playlist(), Some("1"));
+        assert_eq!(Page::ServerPlaylist { source: "s".into(), id: "1".into() }.own_playlist(), None);
+        assert_eq!(Page::Liked.own_playlist(), None);
+    }
 
     #[test]
     fn a_page_without_songs_says_why() {

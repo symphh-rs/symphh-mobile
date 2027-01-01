@@ -16,12 +16,14 @@ mod forms;
 mod keep;
 pub mod own;
 mod play;
+mod playlists;
 mod shelf;
 mod words;
 
 pub use abouts::About;
 pub use away::Sleep;
 pub use own::{AlbumsAs, Curve, MiniButtons, Notices, OpensOn, TapPlays, Tab, Twice};
+use playlists::Deleted;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -137,6 +139,8 @@ pub struct Found {
 pub struct Notice {
     pub text: SharedString,
     pub since: Instant,
+    /// What the button beside it brings back.
+    pub undo: Option<Deleted>,
 }
 
 pub struct Session {
@@ -418,7 +422,7 @@ impl Session {
     pub fn say(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         let text = text.into();
         log::info!("shown: {text}");
-        self.notice = Some(Notice { text, since: Instant::now() });
+        self.notice = Some(Notice { text, since: Instant::now(), undo: None });
         cx.notify();
     }
 

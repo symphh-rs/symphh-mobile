@@ -1,5 +1,6 @@
 //! What comes up from the bottom. The shell draws the panel; this fills it.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -27,7 +28,7 @@ pub struct SheetView {
     /// Something was done and the sheet is on its way out. A second tap in
     /// that moment would do it twice.
     done: bool,
-    /// Remove was tapped, and is asked about once more.
+    /// Remove or Delete was tapped, and is asked about once more.
     sure: bool,
     /// The dictionary with the tick.
     picked: Dictionary,
@@ -49,7 +50,7 @@ struct Listed {
     name: SharedString,
     count: usize,
     covers: Vec<PathBuf>,
-    /// The song is in it.
+    /// The song is in it, or all of the several.
     holds: bool,
 }
 
@@ -70,14 +71,17 @@ impl SheetView {
     }
 
     fn list_playlists(&mut self, cx: &App) {
-        let Sheet::AddTo(track) = &self.sheet else { return };
-        let (key, session) = (track.key(), self.hub.session.read(cx));
-        let listed = session.collections.playlists.iter().map(|playlist| Listed {
-            id: playlist.id.clone(),
-            name: playlist.name.clone().into(),
-            count: playlist.tracks.len(),
-            covers: first_covers(&session.library, &playlist.tracks),
-            holds: playlist.tracks.contains(&key),
+        let Sheet::AddTo { songs, .. } = &self.sheet else { return };
+        let session = self.hub.session.read(cx);
+        let listed = session.collections.playlists.iter().map(|playlist| {
+            let held: HashSet<&TrackKey> = playlist.tracks.iter().collect();
+            Listed {
+                id: playlist.id.clone(),
+                name: playlist.name.clone().into(),
+                count: playlist.tracks.len(),
+                covers: first_covers(&session.library, &playlist.tracks),
+                holds: songs.iter().all(|key| held.contains(key)),
+            }
         });
         self.lists = listed.collect();
     }
@@ -104,9 +108,54 @@ impl SheetView {
         }
     }
 
+    /// Have another sheet take this one's place.
+    fn go_on(&mut self, sheet: Sheet, window: &mut Window, cx: &mut Context<Self>) {
+        if !std::mem::replace(&mut self.done, true) {
+            self.hub.sheet(sheet, window, cx);
+        }
+    }
+
+    /// The row that leads to your playlists, to put these songs in one.
+    fn add_to(&self, what: SharedString, songs: Rc<Vec<TrackKey>>, p: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
+        action("add-to", Lucide::ListPlus, "Add to playlist", p).on_click(cx.listener(move |this, _, window, cx| {
+            this.go_on(Sheet::AddTo { what: what.clone(), songs: songs.clone() }, window, cx)
+        }))
+    }
+
+    /// Asks whether it is really to be done.
+    fn draw_sure(
+        &self,
+        question: impl Into<SharedString>,
+        text: impl Into<SharedString>,
+        does: &'static str,
+        p: Palette,
+        cx: &mut Context<Self>,
+        on_sure: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> Div {
+        v_flex()
+            .px(SIDE)
+            .pt(px(8.))
+            .child(div().text_size(px(16.)).font_weight(FontWeight::MEDIUM).line_height(relative(1.35)).line_clamp(3).child(question.into()))
+            .child(parts::quiet(text, p).mt(px(2.)).line_height(relative(1.5)))
+            .child(
+                h_flex()
+                    .mt(px(16.))
+                    .gap(px(10.))
+                    .child(parts::pill("keep", None, "Keep it", false, p).on_click(cx.listener(|this, _, _, cx| {
+                        this.finish(cx);
+                    })))
+                    .child(
+                        parts::pill("sure", None, does, true, p)
+                            .bg(p.error)
+                            .text_color(p.surface)
+                            .on_click(cx.listener(move |this, _, _, cx| on_sure(this, cx))),
+                    ),
+            )
+    }
+
     // ---- A song ---------------------------------------------------------
 
-    fn draw_song(&self, track: &Track, queued: Option<usize>, p: Palette, cx: &mut Context<Self>) -> Div {
+    fn draw_song(&self, track: &Track, queued: Option<usize>, listed: Option<String>, p: Palette, cx: &mut Context<Self>) -> Div {
         let session = self.hub.session.read(cx);
         let (key, library) = (track.key(), &session.library);
         // It may be gone from the library, or from its place in the queue.
@@ -121,6 +170,9 @@ impl SheetView {
         let album = album.map(|album| Page::Album { artist: album.artist.clone(), title: album.title.clone() });
         let artist = shown.and_then(|place| artist_of(library, place)).map(Page::Artist);
         let picture = parts::cover(cover, &track.album, px(56.), px(11.));
+        // Not once it was taken out: the same tap would put it in again.
+        let listed = listed.filter(|id| session.playlist(id).is_some_and(|list| list.tracks.contains(&key)));
+        let is_on = session.is_current(track);
 
         let mut rows: Vec<Stateful<Div>> = Vec::new();
         match queued {
@@ -149,18 +201,20 @@ impl SheetView {
             })),
         }
         let (heart, like) = if liked { (Lucide::HeartOff, "Unlike") } else { (Lucide::Heart, "Like") };
+        let liking = key.clone();
         rows.push(action("like", heart, like, p).on_click(cx.listener(move |this, _, _, cx| {
-            let key = key.clone();
+            let key = liking.clone();
             this.act(cx, |session, cx| session.toggle_like(key, cx));
         })));
         if place.is_some() {
-            let track = Box::new(track.clone());
-            rows.push(action("add-to", Lucide::ListPlus, "Add to playlist", p).on_click(cx.listener(move |this, _, window, cx| {
-                if !std::mem::replace(&mut this.done, true) {
-                    this.hub.sheet(Sheet::AddTo(track.clone()), window, cx);
-                }
-            })));
+            let what = format!("{} / {}", track.title, track.artist);
+            rows.push(self.add_to(what.into(), Rc::new(vec![key.clone()]), p, cx));
         }
+        rows.extend(listed.map(|id| {
+            action("unlist", Lucide::X, "Remove from playlist", p).on_click(cx.listener(move |this, _, _, cx| {
+                this.act(cx, |session, cx| session.toggle_in_playlist(&id, &key, cx));
+            }))
+        }));
         rows.extend(album.map(|page| {
             action("album", Lucide::Disc3, "Go to album", p)
                 .on_click(cx.listener(move |this, _, window, cx| this.open(page.clone(), window, cx)))
@@ -170,13 +224,9 @@ impl SheetView {
                 .on_click(cx.listener(move |this, _, window, cx| this.open(page.clone(), window, cx)))
         }));
         // Of the song that is on: how it plays, and when the music is to stop.
-        if session.is_current(track) {
+        if is_on {
             let row = |id: &'static str, icon: Lucide, label: &'static str, sheet: Sheet| {
-                action(id, icon, label, p).on_click(cx.listener(move |this, _, window, cx| {
-                    if !std::mem::replace(&mut this.done, true) {
-                        this.hub.sheet(sheet.clone(), window, cx);
-                    }
-                }))
+                action(id, icon, label, p).on_click(cx.listener(move |this, _, window, cx| this.go_on(sheet.clone(), window, cx)))
             };
             rows.push(row("tune", Lucide::SlidersHorizontal, "Sound and playback", Sheet::Tune));
             rows.push(row("path", Lucide::AudioWaveform, "Sound path", Sheet::Path));
@@ -191,8 +241,26 @@ impl SheetView {
 
     // ---- Several songs --------------------------------------------------
 
-    fn draw_songs(&self, title: SharedString, under: SharedString, keys: &Rc<Vec<TrackKey>>, p: Palette, cx: &mut Context<Self>) -> Div {
+    fn draw_songs(
+        &self,
+        title: SharedString,
+        under: SharedString,
+        keys: &Rc<Vec<TrackKey>>,
+        own: Option<String>,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let picture = collage(&self.covers, &title, px(56.), px(11.));
+        let sheet = v_flex().child(head(Some(picture), title.clone(), under.clone(), p)).child(rule(p));
+        if let Some(id) = own.clone().filter(|_| self.sure) {
+            let count = self.hub.session.read(cx).playlist(&id).map_or(0, |list| list.tracks.len());
+            return sheet.child(self.draw_sure(format!("Delete “{title}”?"), what_goes(count), "Delete", p, cx, move |this, cx| {
+                if this.finish(cx) {
+                    this.hub.session.update(cx, |session, cx| session.delete_playlist(&id, cx));
+                    this.hub.forget(&Page::Playlist(id.clone()), cx);
+                }
+            }));
+        }
         let row = |id: &'static str, icon, label, does: fn(&mut Session, Vec<usize>, &mut Context<Session>)| {
             let keys = keys.clone();
             action(id, icon, label, p).on_click(cx.listener(move |this, _, _, cx| {
@@ -209,7 +277,27 @@ impl SheetView {
             row("queue", Lucide::ListEnd, "Add to queue", |session, places, cx| session.enqueue(places, false, cx)),
             row("shuffle", Lucide::Shuffle, "Shuffle", |session, places, cx| session.play_mixed(places, cx)),
         ];
-        v_flex().child(head(Some(picture), title, under, p)).child(rule(p)).children(rows)
+        let of = SharedString::from(format!("{title} / {}", songs(keys.len())));
+        let add = self.add_to(of, keys.clone(), p, cx);
+        sheet
+            .when(!keys.is_empty(), |sheet| sheet.children(rows).child(add))
+            .when_some(own, |sheet, id| {
+                let session = self.hub.session.clone();
+                let rename = Sheet::Name {
+                    title: "Rename playlist".into(),
+                    now: title,
+                    button: "Rename",
+                    on_done: Rc::new(move |name, _, cx| session.update(cx, |session, cx| session.rename_playlist(&id, &name, cx))),
+                };
+                sheet
+                    .child(action("rename", Lucide::Pencil, "Rename", p).on_click(cx.listener(move |this, _, window, cx| {
+                        this.go_on(rename.clone(), window, cx)
+                    })))
+                    .child(action_in("delete", Lucide::Trash, "Delete", p.error, p.error, p).on_click(cx.listener(|this, _, _, cx| {
+                        this.sure = true;
+                        cx.notify();
+                    })))
+            })
     }
 
     // ---- Into a playlist ------------------------------------------------
@@ -226,6 +314,9 @@ impl SheetView {
                 _ => {}
             }
         });
+        if let Sheet::Name { now, .. } = &self.sheet {
+            name.update(cx, |name, cx| name.set_value(now.clone(), window, cx));
+        }
         typing::focus(&name, window, cx);
         self.name = Some((name, entered));
         cx.notify();
@@ -247,11 +338,7 @@ impl SheetView {
         }
         window.blur(cx);
         match self.sheet.clone() {
-            Sheet::AddTo(track) => self.act(cx, |session, cx| {
-                // First, so that it gives way to what is said when it goes wrong.
-                session.say(format!("Added to {name}"), cx);
-                session.new_playlist(&name, Some(track.key()), cx);
-            }),
+            Sheet::AddTo { songs, .. } => self.act(cx, |session, cx| session.new_playlist(&name, &songs, cx)),
             Sheet::Name { on_done, .. } => {
                 if self.finish(cx) {
                     on_done(name, window, cx);
@@ -313,20 +400,25 @@ impl SheetView {
             )
     }
 
-    fn draw_add_to(&self, track: &Track, p: Palette, window: &Window, cx: &mut Context<Self>) -> Div {
-        let key = track.key();
+    /// One song goes in and out of each with a tap. Several go into one, and
+    /// what came of it is said then.
+    fn draw_add_to(&self, what: SharedString, keys: &Rc<Vec<TrackKey>>, p: Palette, window: &Window, cx: &mut Context<Self>) -> Div {
+        let several = keys.len() > 1;
         let rows = self.lists.iter().enumerate().map(|(n, list)| {
-            let (key, id) = (key.clone(), list.id.clone());
+            let (keys, id) = (keys.clone(), list.id.clone());
             parts::row(("playlist", n), false, p)
                 .flex_none()
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.hub.session.update(cx, |session, cx| session.toggle_in_playlist(&id, &key, cx));
-                    this.list_playlists(cx);
-                    cx.notify();
+                .on_click(cx.listener(move |this, _, _, cx| match keys.as_slice() {
+                    [key] => {
+                        this.hub.session.update(cx, |session, cx| session.toggle_in_playlist(&id, key, cx));
+                        this.list_playlists(cx);
+                        cx.notify();
+                    }
+                    several => this.act(cx, |session, cx| session.add_to_playlist(&id, several, cx)),
                 }))
                 .child(collage(&list.covers, &list.name, px(46.), px(9.)))
                 .child(parts::two_lines(list.name.clone(), songs(list.count), p.on_surface, p))
-                .child(tick(list.holds, p).mr(px(2.)))
+                .when(!several || list.holds, |row| row.child(tick(list.holds, p).mr(px(2.))))
         });
         let rows: Vec<_> = rows.collect();
         let typing = self.name.is_some();
@@ -341,13 +433,14 @@ impl SheetView {
                     .px(SIDE)
                     .pb(px(10.))
                     .child(parts::headline("Add to playlist", 23.))
-                    .child(parts::quiet(format!("{} / {}", track.title, track.artist), p).mt(px(2.)).truncate()),
+                    .child(parts::quiet(what, p).mt(px(2.)).truncate()),
             )
             .child(self.draw_new_playlist(p, window, cx))
             .child(self.draw_scrolled(room, rows))
             .when(!typing, |sheet| {
+                let done = if several { "Cancel" } else { "Done" };
                 sheet.child(
-                    h_flex().px(SIDE).pt(px(14.)).child(parts::pill("done", None, "Done", true, p).on_click(cx.listener(
+                    h_flex().px(SIDE).pt(px(14.)).child(parts::pill("done", None, done, !several, p).on_click(cx.listener(
                         |this, _, _, cx| {
                             this.finish(cx);
                         },
@@ -402,28 +495,9 @@ impl SheetView {
                 "Its songs leave the app. Nothing changes on the server."
             };
             let id = id.to_string();
-            return sheet.child(rule(p)).child(
-                v_flex()
-                    .px(SIDE)
-                    .pt(px(8.))
-                    .child(div().text_size(px(16.)).font_weight(FontWeight::MEDIUM).child("Remove this source?"))
-                    .child(parts::quiet(text, p).mt(px(2.)).line_height(relative(1.5)))
-                    .child(
-                        h_flex()
-                            .mt(px(16.))
-                            .gap(px(10.))
-                            .child(parts::pill("keep", None, "Keep it", false, p).on_click(cx.listener(|this, _, _, cx| {
-                                this.finish(cx);
-                            })))
-                            .child(
-                                parts::pill("remove-now", None, "Remove", true, p).bg(p.error).text_color(p.surface).on_click(
-                                    cx.listener(move |this, _, _, cx| {
-                                        this.act(cx, |session, cx| session.remove_source(&id, cx));
-                                    }),
-                                ),
-                            ),
-                    ),
-            );
+            return sheet.child(rule(p)).child(self.draw_sure("Remove this source?", text, "Remove", p, cx, move |this, cx| {
+                this.act(cx, |session, cx| session.remove_source(&id, cx));
+            }));
         }
 
         let again = source.clone();
@@ -561,9 +635,9 @@ impl Render for SheetView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.m3();
         match self.sheet.clone() {
-            Sheet::Song { track, queued } => self.draw_song(&track, queued, p, cx),
-            Sheet::AddTo(track) => self.draw_add_to(&track, p, window, cx),
-            Sheet::Songs { title, under, songs } => self.draw_songs(title, under, &songs, p, cx),
+            Sheet::Song { track, queued, listed } => self.draw_song(&track, queued, listed, p, cx),
+            Sheet::AddTo { what, songs } => self.draw_add_to(what, &songs, p, window, cx),
+            Sheet::Songs { title, under, songs, own } => self.draw_songs(title, under, &songs, own, p, cx),
             Sheet::About { name, about } => draw_about(name, about, p),
             Sheet::Source(id) => self.draw_source(&id, p, cx),
             Sheet::Dictionary => self.draw_dictionary(p, cx),
@@ -579,6 +653,15 @@ impl Render for SheetView {
             }
             Sheet::Pick { title, options, chosen, on_pick } => self.draw_pick(title, &options, chosen, on_pick, p, cx),
         }
+    }
+}
+
+/// What a playlist takes with it when it is deleted.
+fn what_goes(count: usize) -> String {
+    match count {
+        0 => "There is nothing in it.".into(),
+        1 => "It has 1 song, and the song itself stays.".into(),
+        _ => format!("It has {}, and the songs themselves stay.", songs(count)),
     }
 }
 

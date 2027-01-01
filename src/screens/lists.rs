@@ -416,7 +416,7 @@ pub fn song(
         })
         .map(|row| {
             parts::long_press(row, move |window, cx| {
-                menu.sheet(Sheet::Song { track: pressed.clone(), queued: None }, window, cx);
+                menu.sheet(Sheet::Song { track: pressed.clone(), queued: None, listed: None }, window, cx);
             })
         })
         .into_any_element()
@@ -425,15 +425,24 @@ pub fn song(
 // ---- Menus --------------------------------------------------------------
 
 /// Bring up what can be done with these songs together.
-pub fn songs_menu(hub: &Hub, title: String, under: String, songs: &[usize], window: &mut Window, cx: &mut App) {
+fn songs_menu(hub: &Hub, title: String, under: String, songs: &[usize], own: Option<String>, window: &mut Window, cx: &mut App) {
     let library = &hub.session.read(cx).library;
     let songs = songs.iter().filter_map(|&song| library.tracks.get(song)).map(Track::key).collect();
-    hub.sheet(Sheet::Songs { title: title.into(), under: under.into(), songs: Rc::new(songs) }, window, cx);
+    hub.sheet(Sheet::Songs { title: title.into(), under: under.into(), songs: Rc::new(songs), own }, window, cx);
+}
+
+/// The same for the playlist of a page. One of your own has something to do
+/// also where no songs are in it.
+pub fn playlist_menu(hub: &Hub, page: &Page, name: String, songs: &[usize], window: &mut Window, cx: &mut App) {
+    let own = page.own_playlist().map(String::from);
+    if !songs.is_empty() || own.is_some() {
+        songs_menu(hub, name, plural(songs.len(), "song"), songs, own, window, cx);
+    }
 }
 
 pub fn album_menu(hub: &Hub, place: usize, window: &mut Window, cx: &mut App) {
     let Some(album) = hub.session.read(cx).library.albums.get(place).cloned() else { return };
-    songs_menu(hub, album.title, album.artist, &album.tracks, window, cx);
+    songs_menu(hub, album.title, album.artist, &album.tracks, None, window, cx);
 }
 
 pub fn artist_menu(hub: &Hub, place: usize, window: &mut Window, cx: &mut App) {
@@ -441,7 +450,7 @@ pub fn artist_menu(hub: &Hub, place: usize, window: &mut Window, cx: &mut App) {
     let Some(artist) = library.artists.get(place) else { return };
     let songs = symphh_engine::artist::songs(library, &symphh_engine::artist::albums_newest_first(library, artist));
     let under = facts([plural(artist.albums.len(), "album"), plural(songs.len(), "track")]);
-    songs_menu(hub, artist.name.clone(), under, &songs, window, cx);
+    songs_menu(hub, artist.name.clone(), under, &songs, None, window, cx);
 }
 
 // ---- The head of a page -------------------------------------------------

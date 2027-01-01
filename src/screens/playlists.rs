@@ -226,9 +226,7 @@ impl Playlists {
             .map(|row| {
                 parts::long_press(row, move |window, cx| {
                     let songs = menu.session.read(cx).liked();
-                    if !songs.is_empty() {
-                        lists::songs_menu(&menu, "Liked songs".into(), plural(songs.len(), "song"), &songs, window, cx);
-                    }
+                    lists::playlist_menu(&menu, &Page::Liked, "Liked songs".into(), &songs, window, cx);
                 })
             })
             .child(lists::sign(Lucide::Heart, size, radius, p.primary, p.on_primary))
@@ -240,15 +238,13 @@ impl Playlists {
     fn draw_entry(&self, n: usize, entry: &Entry, p: Palette, cx: &App) -> AnyElement {
         let library = &self.hub.session.read(cx).library;
         let (open, page) = (self.hub.clone(), entry.page.clone());
-        let (menu, name, songs) = (self.hub.clone(), entry.name.clone(), entry.held.clone());
+        let (menu, of, name, songs) = (self.hub.clone(), entry.page.clone(), entry.name.clone(), entry.held.clone());
         let row = parts::row(("playlist", n), false, p)
             .on_click(move |_, window, cx| open.open(page.clone(), window, cx))
             .map(|row| {
                 parts::long_press(row, move |window, cx| {
                     // Of a server's that was never opened no songs are known.
-                    if !songs.is_empty() {
-                        lists::songs_menu(&menu, name.clone(), plural(songs.len(), "song"), &songs, window, cx);
-                    }
+                    lists::playlist_menu(&menu, &of, name.clone(), &songs, window, cx);
                 })
             })
             .child(lists::collage(library, &entry.faces, PICTURE.0, PICTURE.1, p))

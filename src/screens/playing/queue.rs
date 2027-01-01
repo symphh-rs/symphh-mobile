@@ -450,7 +450,7 @@ impl NowPlaying {
             });
         });
         let row = parts::long_press(row, move |window, cx| {
-            menu.sheet(Sheet::Song { track: pressed.clone(), queued: Some(place) }, window, cx);
+            menu.sheet(Sheet::Song { track: pressed.clone(), queued: Some(place), listed: None }, window, cx);
         });
         // What comes to light behind a row that is pulled away.
         let bin = (x < 0. && !is_on).then(|| {

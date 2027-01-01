@@ -45,6 +45,8 @@ use self::pull::{Pull, Pulled};
 
 /// How long a line of news stays on the screen.
 const NOTICE: Duration = Duration::from_secs(5);
+/// And one with something to tap.
+const UNDO: Duration = Duration::from_secs(10);
 
 const TABS: [(Tab, &str, Lucide); 4] = [
     (Tab::Home, "Home", Lucide::House),
@@ -74,6 +76,14 @@ pub enum Page {
     Profiles,
 }
 
+impl Page {
+    /// The id of the playlist it shows, where that is one of your own. A
+    /// server's can't be changed here.
+    fn own_playlist(&self) -> Option<&str> {
+        if let Self::Playlist(id) = self { Some(id) } else { None }
+    }
+}
+
 /// What to do with the number that was typed.
 type OnNumber = Rc<dyn Fn(u32, &mut Window, &mut App)>;
 
@@ -81,12 +91,14 @@ type OnNumber = Rc<dyn Fn(u32, &mut Window, &mut App)>;
 #[derive(Clone)]
 pub enum Sheet {
     /// What can be done with a song. `queued` is its place in the queue, for
-    /// one that was pressed there.
-    Song { track: Box<Track>, queued: Option<usize> },
-    /// Your playlists, to put a song in.
-    AddTo(Box<Track>),
-    /// What can be done with an album, an artist or a playlist.
-    Songs { title: SharedString, under: SharedString, songs: Rc<Vec<TrackKey>> },
+    /// one that was pressed there, and `listed` the id of your playlist whose
+    /// page it was pressed on.
+    Song { track: Box<Track>, queued: Option<usize>, listed: Option<String> },
+    /// Your playlists, to put a song in, or several.
+    AddTo { what: SharedString, songs: Rc<Vec<TrackKey>> },
+    /// What can be done with an album, an artist or a playlist. `own` is the
+    /// id of one of your playlists, which can be changed.
+    Songs { title: SharedString, under: SharedString, songs: Rc<Vec<TrackKey>>, own: Option<String> },
     /// All that is known about an artist.
     About { name: SharedString, about: About },
     /// What can be done with a source, by its id.
@@ -101,8 +113,8 @@ pub enum Sheet {
     Path,
     /// How the music plays: speed, volume and the like.
     Tune,
-    /// Asks for a name.
-    Name { title: SharedString, button: &'static str, on_done: Rc<dyn Fn(String, &mut Window, &mut App)> },
+    /// Asks for a name. `now` is the one there is, or nothing.
+    Name { title: SharedString, now: SharedString, button: &'static str, on_done: Rc<dyn Fn(String, &mut Window, &mut App)> },
     /// Asks for a whole number from 1 up to `most`, which `label` tells.
     Number { title: SharedString, label: &'static str, most: u32, on_done: OnNumber },
     /// One of a few.
@@ -172,6 +184,11 @@ impl Hub {
         self.shell.update(cx, |shell, cx| shell.close_sheet(cx)).ok();
     }
 
+    /// Close a page wherever it is open: what it shows is gone.
+    pub fn forget(&self, page: &Page, cx: &mut App) {
+        self.shell.update(cx, |shell, cx| shell.forget(page, cx)).ok();
+    }
+
     /// Bring the player up over everything, or put it away.
     pub fn now_playing(&self, open: bool, window: &mut Window, cx: &mut App) {
         self.shell.update(cx, |shell, cx| shell.show_playing(open, window, cx)).ok();
@@ -199,18 +216,31 @@ impl Hub {
     /// A row for the song at `n` of `list`, which holds places in the
     /// library: a tap plays the list from there, a long press opens its menu.
     pub fn song(&self, id: impl Into<ElementId>, list: &Rc<Vec<usize>>, n: usize, lead: Option<Lead>, cx: &App) -> AnyElement {
+        self.song_listed(id, list, n, lead, None, cx)
+    }
+
+    /// `song`, on the page of your playlist with the id `listed`.
+    pub fn song_listed(
+        &self,
+        id: impl Into<ElementId>,
+        list: &Rc<Vec<usize>>,
+        n: usize,
+        lead: Option<Lead>,
+        listed: Option<&str>,
+        cx: &App,
+    ) -> AnyElement {
         let session = self.session.read(cx);
         let Some((place, track)) = list.get(n).and_then(|&place| Some((place, session.library.tracks.get(place)?))) else {
             return div().h(parts::row_height()).into_any_element();
         };
         let lead = lead.unwrap_or_else(|| Lead::Cover(session.library.cover_of(place).cloned()));
         let (hub, list, menu) = (self.clone(), list.clone(), self.clone());
-        let pressed = Box::new(track.clone());
+        let (pressed, listed) = (Box::new(track.clone()), listed.map(String::from));
         parts::song_row(id, track, lead, track.artist.clone(), session.is_current(track), cx.m3())
             .on_click(move |_, window, cx| hub.tapped_song(&list, n, window, cx))
             .map(|row| {
                 parts::long_press(row, move |window, cx| {
-                    menu.sheet(Sheet::Song { track: pressed.clone(), queued: None }, window, cx);
+                    menu.sheet(Sheet::Song { track: pressed.clone(), queued: None, listed: listed.clone() }, window, cx);
                 })
             })
             .into_any_element()
@@ -380,7 +410,10 @@ impl Shell {
 
     /// Take a line of news away again after a while.
     fn note_notice(&mut self, session: &Entity<Session>, window: &mut Window, cx: &mut Context<Self>) {
-        let since = session.read(cx).notice.as_ref().map(|notice| notice.since);
+        let (since, stays) = match &session.read(cx).notice {
+            Some(notice) => (Some(notice.since), if notice.undo.is_some() { UNDO } else { NOTICE }),
+            None => (None, NOTICE),
+        };
         if since == self.noticed {
             return;
         }
@@ -388,7 +421,7 @@ impl Shell {
         let Some(since) = since else { return };
         let session = session.clone();
         cx.spawn_in(window, async move |_, cx| {
-            cx.background_executor().timer(NOTICE).await;
+            cx.background_executor().timer(stays).await;
             session.update(cx, |session, cx| {
                 if session.notice.as_ref().is_some_and(|notice| notice.since == since) {
                     session.dismiss_notice(cx);
@@ -453,6 +486,14 @@ impl Shell {
             self.opened().pop();
             self.page = Slide::resting(1.);
         }
+        cx.notify();
+    }
+
+    fn forget(&mut self, page: &Page, cx: &mut Context<Self>) {
+        for pages in &mut self.pages {
+            pages.retain(|opened| opened.page != *page);
+        }
+        self.page = Slide::resting(1.);
         cx.notify();
     }
 
@@ -822,10 +863,30 @@ impl Shell {
 
     fn draw_notice(&self, above: Pixels, p: Palette, cx: &mut Context<Self>) -> Option<Div> {
         let notice = self.hub.session.read(cx).notice.clone()?;
+        let undo = notice.undo.map(|_| {
+            // Its colour is for what is as light or dark as this is.
+            div()
+                .id("undo")
+                .flex_none()
+                .my(px(-12.))
+                .mr(px(-8.))
+                .px_3()
+                .py_3()
+                .rounded(px(10.))
+                .text_color(p.primary_container)
+                .font_weight(FontWeight::SEMIBOLD)
+                .active(|button| button.opacity(0.6))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.hub.session.update(cx, |session, cx| session.undo(cx));
+                }))
+                .child("Undo")
+        });
         Some(
             div().absolute().left(px(12.)).right(px(12.)).bottom(above).child(
-                div()
+                h_flex()
                     .id("notice")
+                    .gap_3()
                     .w_full()
                     .px_4()
                     .py_3()
@@ -838,7 +899,8 @@ impl Shell {
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.hub.session.update(cx, |session, cx| session.dismiss_notice(cx));
                     }))
-                    .child(notice.text),
+                    .child(div().flex_1().min_w_0().child(notice.text))
+                    .children(undo),
             ),
         )
     }

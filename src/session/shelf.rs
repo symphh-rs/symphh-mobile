@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use gpui_kit::Context;
-use symphh_engine::config::{self, Playlist, SourceConfig, SourceKind};
+use symphh_engine::config::{self, SourceConfig, SourceKind};
 use symphh_engine::library::{Library, SourceArtist, Track, TrackKey};
 use symphh_engine::secrets;
 use symphh_engine::sources::{self, ServerKind};
@@ -578,28 +578,6 @@ impl Session {
     /// The liked songs, newest like first.
     pub fn liked(&self) -> Vec<usize> {
         self.collections.liked.iter().rev().filter_map(|key| self.library.by_key.get(key).copied()).collect()
-    }
-
-    /// Make a playlist, with a song in it if one is given.
-    pub fn new_playlist(&mut self, name: &str, first: Option<TrackKey>, cx: &mut Context<Self>) {
-        let name = name.trim();
-        if name.is_empty() {
-            return;
-        }
-        let playlist = Playlist { id: config::new_id(), name: name.into(), tracks: first.into_iter().collect() };
-        self.collections.playlists.push(playlist);
-        self.save_collections(cx);
-    }
-
-    /// Put a song in one of your playlists, or take it out if it is in it.
-    pub fn toggle_in_playlist(&mut self, id: &str, key: &TrackKey, cx: &mut Context<Self>) {
-        let Some(playlist) = self.collections.playlists.iter_mut().find(|playlist| playlist.id == id) else { return };
-        if playlist.tracks.contains(key) {
-            playlist.tracks.retain(|held| held != key);
-        } else {
-            playlist.tracks.push(key.clone());
-        }
-        self.save_collections(cx);
     }
 
     /// Whether a source can be asked for playlists.

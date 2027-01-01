@@ -668,7 +668,7 @@ impl NowPlaying {
         let hub = self.hub.clone();
         parts::icon_button("menu", Lucide::EllipsisVertical, p.on_surface_variant, p).on_click(move |_, window, cx| {
             if let Some(track) = hub.session.read(cx).current().cloned() {
-                hub.sheet(Sheet::Song { track: Box::new(track), queued: None }, window, cx);
+                hub.sheet(Sheet::Song { track: Box::new(track), queued: None, listed: None }, window, cx);
             }
         })
     }

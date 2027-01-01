@@ -310,6 +310,7 @@ fn save_as(session: &Entity<Session>) -> Sheet {
     let session = session.clone();
     Sheet::Name {
         title: "Save this curve".into(),
+        now: "".into(),
         button: "Save",
         on_done: Rc::new(move |name, _, cx| session.update(cx, |session, cx| session.save_curve(name.into(), cx))),
     }

@@ -12,7 +12,8 @@ What is in it:
 
 - one library across all your sources: Navidrome and other Subsonic servers,
   Jellyfin, and music you copy onto the phone;
-- songs, albums, artists, playlists and a search over everything;
+- songs, albums, artists, playlists you can fill, rename and delete, and a
+  search over everything;
 - lyrics that follow the song, with furigana and a reading in Latin letters
   over and under Japanese, and a translation; for each song its own or the ones
   found online;
@@ -34,8 +35,6 @@ What is in it:
   like;
 - a sleep timer that can fade the music out, an equaliser for each pair of
   headphones, and another quality on mobile data.
-
-What the desktop app has and this has not yet: renaming and deleting playlists.
 
 It is written in Rust with [GPUI](https://github.com/zed-industries/gpui), on
 [sympHH's engine](https://github.com/symphh-rs/symphh-engine). On an iPhone it
