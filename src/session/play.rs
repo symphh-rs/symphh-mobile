@@ -69,6 +69,13 @@ fn open_once(failed: &mut bool, open: impl FnOnce() -> Option<(anyhow::Result<Au
     }
 }
 
+/// For how many seconds the song that follows sounds over the end of one of
+/// this length. Not on songs too short to carry two fades, and not where it
+/// would not open (`failed`): the one that plays is then heard to its end.
+fn overlap(length: f32, crossfade: f32, joined: bool, failed: bool) -> f32 {
+    if !joined && !failed && length > crossfade * 2.5 { crossfade } else { 0. }
+}
+
 /// The copy to ask a server for in place of a song's own file. `failed`: a
 /// copy of this song was no use earlier in this run.
 fn copy_to_ask(wanted: Option<Conversion>, track: &Track, server: bool, failed: bool) -> Option<Conversion> {
@@ -140,9 +147,7 @@ impl Session {
     /// over it.
     pub(super) fn passed_over(&self) -> f32 {
         let crossfade = self.settings.playback.crossfade;
-        // Not on songs too short to carry two fades.
-        let blends = self.length() > crossfade * 2.5 && self.next_up.is_some_and(|next| !self.is_joined(next));
-        if blends { crossfade } else { 0. }
+        self.next_up.map_or(0., |next| overlap(self.length(), crossfade, self.is_joined(next), self.next_failed))
     }
 
     /// What the playing song is, on one line: "FLAC / 989 kbps / 44.1 kHz".
@@ -508,9 +513,13 @@ impl Session {
         let Some(to) = self.follower(false) else { return };
         let playback = &self.settings.playback;
         let blend = playback.crossfade;
-        if playback.crossfade_on_skip && blend > 0. && self.playing && self.is_ready(to) {
+        if playback.crossfade_on_skip
+            && blend > 0.
+            && self.playing
+            && let Some((audio, song)) = self.ready_audio(to)
+        {
             self.stir();
-            self.blend_to(to, blend, cx);
+            self.blend_to(to, audio, song, blend, cx);
             // It was asked for all the same.
             self.on_its_own = false;
             return;
@@ -658,8 +667,7 @@ impl Session {
     }
 
     /// Cross over to the song at `to` while the one before it fades out.
-    fn blend_to(&mut self, to: usize, seconds: f32, cx: &mut Context<Self>) {
-        let Some((audio, song)) = self.ready_audio(to) else { return };
+    fn blend_to(&mut self, to: usize, audio: anyhow::Result<Audio>, song: Option<Song>, seconds: f32, cx: &mut Context<Self>) {
         self.song_ended();
         self.go_to(to);
         self.on_its_own = true;
@@ -920,6 +928,14 @@ impl Session {
             }
             (audio, song) => Some((audio, Some(song))),
         }
+    }
+
+    /// The same for the one that is to follow, see `open_once`.
+    fn open_next(&mut self, next: usize) -> Option<(Audio, Option<Song>)> {
+        let mut failed = self.next_failed;
+        let opened = open_once(&mut failed, || self.ready_audio(next));
+        self.next_failed = failed;
+        opened
     }
 
     /// Settle what plays after this song and have it here in time. Called when
@@ -1212,24 +1228,24 @@ impl Session {
         let playback = &self.settings.playback;
         let left = (secs - self.elapsed) / playback.speed.max(0.25);
         let joined = self.is_joined(next);
-        let crossfade = if joined { 0. } else { playback.crossfade };
-        if crossfade > 0. {
-            // Not on songs too short to carry two fades.
-            if left <= crossfade && secs > crossfade * 2.5 && self.is_ready(next) {
-                let song_no = self.song_no;
-                self.blend_to(next, crossfade, cx);
-                if self.song_no != song_no {
-                    self.sleep.count_song();
-                }
+        if playback.crossfade > 0. && !joined {
+            let over = overlap(secs, playback.crossfade, joined, self.next_failed);
+            // It has to open first: from then on this one is on its way out.
+            if over > 0.
+                && left <= over
+                && let Some((audio, song)) = self.open_next(next)
+            {
+                self.blend_to(next, Ok(audio), song, over, cx);
+                self.sleep.count_song();
             }
-        } else if (playback.gapless || joined) && self.lined_up.is_none() && left <= 4. && self.is_ready(next) {
+        } else if (playback.gapless || joined)
+            && self.lined_up.is_none()
+            && left <= 4.
+            && let Some((audio, song)) = self.open_next(next)
+        {
             let gain = self.queue.get(next).map_or(0., |track| self.gain_of(track));
-            let mut failed = self.next_failed;
-            if let Some((audio, song)) = open_once(&mut failed, || self.ready_audio(next)) {
-                self.deck.line_up(audio, gain);
-                self.lined_up = Some(song);
-            }
-            self.next_failed = failed;
+            self.deck.line_up(audio, gain);
+            self.lined_up = Some(song);
         }
     }
 
@@ -1470,7 +1486,7 @@ impl Session {
 mod tests {
     use symphh_engine::player::Audio;
 
-    use super::open_once;
+    use super::{open_once, overlap};
 
     #[test]
     fn a_next_song_that_will_not_open_is_tried_once() {
@@ -1484,6 +1500,14 @@ mod tests {
             assert!(opened.is_none());
         }
         assert_eq!(tries, 1);
+    }
+
+    #[test]
+    fn a_song_is_heard_to_its_end_where_the_next_will_not_open() {
+        assert_eq!(overlap(200., 6., false, false), 6.);
+        assert_eq!(overlap(200., 6., false, true), 0., "or it ends early, with nothing to sound over its end");
+        assert_eq!(overlap(200., 6., true, false), 0., "the two are joined on their album");
+        assert_eq!([15., 15.5].map(|secs| overlap(secs, 6., false, false)), [0., 6.], "too short for two fades");
     }
 
     #[test]
