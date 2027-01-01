@@ -436,8 +436,21 @@ fn songs_menu(hub: &Hub, title: String, under: String, songs: &[usize], own: Opt
 pub fn playlist_menu(hub: &Hub, page: &Page, name: String, songs: &[usize], window: &mut Window, cx: &mut App) {
     let own = page.own_playlist().map(String::from);
     if !songs.is_empty() || own.is_some() {
-        songs_menu(hub, name, plural(songs.len(), "song"), songs, own, window, cx);
+        let kept = own.as_ref().and_then(|id| Some(hub.session.read(cx).playlist(id)?.tracks.len()));
+        let under = counted(kept.unwrap_or(songs.len()), songs.len());
+        songs_menu(hub, name, under, songs, own, window, cx);
     }
+}
+
+/// How many songs a playlist keeps, which is what goes when it is deleted, and
+/// how many of them can be found now where that is not all.
+fn counted(kept: usize, here: usize) -> String {
+    let rest = match here {
+        0 if kept > 0 => "none here now".into(),
+        _ if here < kept => format!("{here} here now"),
+        _ => String::new(),
+    };
+    facts([plural(kept, "song"), rest])
 }
 
 pub fn album_menu(hub: &Hub, place: usize, window: &mut Window, cx: &mut App) {
@@ -565,9 +578,16 @@ pub fn sign(name: Lucide, size: Pixels, radius: Pixels, back: Hsla, front: Hsla)
 
 #[cfg(test)]
 mod tests {
-    use super::{facts, faces, in_sight, length, new_list, resize};
+    use super::{counted, facts, faces, in_sight, length, new_list, resize};
     use gpui_kit::{ListOffset, px};
     use symphh_engine::library::{Library, Locator, Track};
+
+    #[test]
+    fn a_playlist_says_how_many_songs_it_keeps() {
+        assert_eq!([counted(0, 0), counted(1, 1), counted(12, 12)], ["0 songs", "1 song", "12 songs"]);
+        assert_eq!(counted(12, 3), "12 songs / 3 here now", "the others are from a source that is off");
+        assert_eq!(counted(1, 0), "1 song / none here now");
+    }
 
     #[test]
     fn a_list_stays_where_it_is_when_its_lines_change() {
