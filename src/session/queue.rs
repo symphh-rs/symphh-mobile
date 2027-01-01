@@ -104,9 +104,11 @@ impl Taken {
         }
         let moved = |other: usize| if other >= place { other + many } else { other };
         let now = if queue.is_empty() { 0 } else { moved(at) };
-        let first_ones = place > at && place <= at + asked + 1;
+        // A song lined up right behind it is one of the first ones.
+        let first_ones = asked.max(usize::from(lined_up == Some(at + 1)));
+        let joins = self.asked > 0 && place > at && place <= at + first_ones + 1;
         queue.splice(place..place, self.songs);
-        (now, if first_ones { asked + self.asked } else { asked }, lined_up.map(moved))
+        (now, if joins { first_ones + self.asked } else { asked }, lined_up.map(moved))
     }
 }
 
@@ -328,6 +330,16 @@ pub(super) mod tests {
         assert_eq!(titles(&queue), ["0", "1", "x", "2", "3", "4", "5"]);
         let (mut queue, taken) = without(2..3, 1, 0);
         assert_eq!(taken.put_back(&mut queue, (1, 0, Some(4))), (1, 0, Some(5)));
+        // So it is one of those that are heard first, in front of those that
+        // come back and were asked for.
+        let (mut queue, taken) = without(2..3, 1, 1);
+        assert_eq!(taken.put_back(&mut queue, (1, 0, Some(2))), (1, 2, Some(2)));
+        assert_eq!(titles(&queue), ["0", "1", "3", "2", "4", "5"]);
+        // Two were asked for, and the second comes back once others were on in
+        // between. The first was let go by then, and is not counted for it.
+        let (mut queue, taken) = without(3..4, 1, 2);
+        assert_eq!(taken.put_back(&mut queue, (1, 0, None)), (1, 0, None));
+        assert_eq!(ids(&queue), ids(&all));
         // The song that was before it is gone, or there is none at all.
         let (mut queue, taken) = without(4..5, 1, 0);
         queue.remove(3);
@@ -510,6 +522,22 @@ pub(super) mod tests {
             assert_eq!(on(session), "9");
             session.previous(cx);
             assert_eq!(on(session), "0");
+        });
+    }
+
+    #[test]
+    fn a_heard_song_asked_for_at_the_end_is_the_last_one() {
+        with_session("queue-asked-last", |session, cx| {
+            local_songs(session, 6);
+            session.toggle_shuffle(cx);
+            session.shuffle_once(true, cx);
+            (0..5).for_each(|_| session.next(cx));
+            assert_eq!(session.follower(true), None, "all were on");
+            let place = (session.at + 2) % 6;
+            let asked = session.queue[place].title.clone();
+            session.play_queued_next(place, cx);
+            session.next(cx);
+            assert_eq!((on(session), session.follower(true)), (asked, None));
         });
     }
 

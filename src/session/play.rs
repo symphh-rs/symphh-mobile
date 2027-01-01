@@ -352,6 +352,11 @@ impl Session {
 
     /// The song at `place` in the queue is the one that is on from here.
     fn go_to(&mut self, place: usize) {
+        if (self.at + 1..=self.at + self.asked).contains(&place)
+            && let Some(song) = self.queue.get(place)
+        {
+            self.heard.asked_for(song.id);
+        }
         self.asked = order::still_asked(self.at, self.asked, place);
         self.at = place;
     }

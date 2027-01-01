@@ -19,6 +19,8 @@ pub struct Heard {
     ahead: usize,
     /// Those that are not picked again before the others were.
     round: HashSet<EntryId>,
+    /// A song that Play next brings on. It has its turn and begins no round.
+    asked: Option<EntryId>,
 }
 
 impl Heard {
@@ -28,6 +30,11 @@ impl Heard {
         self.ahead = 0;
         self.way.extend(on.filter(|on| self.way.last() != Some(on)));
         self.round = on.into_iter().collect();
+    }
+
+    /// This one was asked for with Play next, and is about to be on.
+    pub fn asked_for(&mut self, song: EntryId) {
+        self.asked = Some(song);
     }
 
     /// The music has ended: what comes after that is from all songs again.
@@ -82,13 +89,14 @@ impl Heard {
     /// This song of the queue is on from now. Not before: the next one is
     /// chosen early, and another may be on by then.
     pub fn note(&mut self, song: EntryId, queue: &[EntryId]) {
+        let asked = self.asked.take() == Some(song);
         let on = self.behind().checked_sub(1).map(|at| self.way[at]);
         if on != Some(song) {
             let along = on.and_then(|on| self.forward(on, queue)).filter(|(at, _)| self.way[*at] == song);
             if let Some((at, _)) = along {
                 self.ahead = self.way.len() - at - 1;
             } else {
-                if queue.iter().all(|other| self.round.contains(other)) {
+                if !asked && queue.iter().all(|other| self.round.contains(other)) {
                     self.round.clear();
                 }
                 self.way.truncate(self.behind());
@@ -264,6 +272,29 @@ mod tests {
         assert_eq!(tapped.rest().len(), 9);
         plays.heard.round_over();
         plays.put_on(plays.at);
+        assert_eq!(plays.rest().len(), 9);
+    }
+
+    #[test]
+    fn a_song_asked_for_at_the_end_of_a_round_begins_no_other() {
+        for asked in [vec![3], vec![3, 5]] {
+            let mut plays = Plays::of(10, true);
+            plays.rest();
+            for song in asked {
+                plays.heard.asked_for(song);
+                plays.put_on(song as usize);
+            }
+            assert!(plays.rest().is_empty(), "all were on, and the music ends");
+            // It goes round where that is set, with all of them again.
+            plays.round = true;
+            let round: Vec<EntryId> = (0..10).map(|_| plays.next().unwrap()).collect();
+            assert_eq!(sorted(round), (0..10).collect::<Vec<_>>());
+        }
+        // Another is tapped before its turn: that begins anew.
+        let mut plays = Plays::of(10, true);
+        plays.rest();
+        plays.heard.asked_for(3);
+        plays.put_on((plays.at + 1) % 10);
         assert_eq!(plays.rest().len(), 9);
     }
 
