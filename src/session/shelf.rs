@@ -193,10 +193,75 @@ impl Session {
         self.read.remove(id);
         self.read_at.remove(id);
         self.aside.remove(id);
+        self.libraries.remove(id);
+        self.chosen.remove(id);
         self.artist_pictures.remove(id);
         self.playlists.remove(id);
         self.drop_hidden_songs(cx);
         self.rebuild(cx);
+    }
+
+    // ---- The libraries of a server -------------------------------------
+
+    /// Ask a server which libraries it has. What is known of them, or why they
+    /// could not be had, is in `libraries` afterwards.
+    pub fn fetch_libraries(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(source) = self.source(id).filter(|source| source.has_libraries()).cloned() else { return };
+        let asked = format!("{id}\n\nlibraries");
+        if !self.fetching.insert(asked.clone()) {
+            return;
+        }
+        // Asked once more after a failure, it is on its way again.
+        if matches!(self.libraries.get(id), Some(Err(_))) {
+            self.libraries.remove(id);
+        }
+        cx.notify();
+        let task = cx.background_executor().spawn({
+            let source = source.clone();
+            async move { sources::libraries(&source) }
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                this.fetching.remove(&asked);
+                if this.source(&source.id).is_some() {
+                    this.libraries.insert(source.id, result.map_err(|err| super::plainly(&format!("{err:#}"))));
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Whether this is the only library of a server whose songs are shown.
+    pub fn is_last_library(&self, id: &str, library: &str) -> bool {
+        let (Some(source), Some(Ok(all))) = (self.source(id), self.libraries.get(id)) else { return false };
+        // One that was hidden may be gone from the server since.
+        let mut shown = all.iter().filter(|one| !source.hidden_libraries.contains(&one.id));
+        shown.next().is_some_and(|one| one.id == library) && shown.next().is_none()
+    }
+
+    /// Show the songs of one of a server's libraries, or leave them out. They
+    /// do not say which library they are of, so the server is read again. One
+    /// library stays: without any, the whole server is to be switched off.
+    pub fn show_library(&mut self, id: &str, library: &str, on: bool, cx: &mut Context<Self>) {
+        let Some(place) = self.sources.iter().position(|source| source.id == id) else { return };
+        if !on && self.is_last_library(id, library) {
+            return;
+        }
+        let hidden = &mut self.sources[place].hidden_libraries;
+        let was = hidden.clone();
+        hidden.retain(|other| other != library);
+        if !on {
+            hidden.push(library.into());
+        }
+        if !self.save_sources(cx) {
+            self.sources[place].hidden_libraries = was;
+            return;
+        }
+        self.chosen.insert(id.into());
+        self.sync(self.sources[place].clone(), cx);
     }
 
     // ---- Reading what is in them ---------------------------------------
@@ -254,8 +319,9 @@ impl Session {
     /// What came of reading a source. Where it could not be read, what is
     /// known of it from before stays.
     fn was_read(&mut self, source: SourceConfig, result: anyhow::Result<Vec<Track>>, cx: &mut Context<Self>) {
-        // It may have been removed meanwhile.
-        if self.source(&source.id).is_none() {
+        // It may have been removed meanwhile. Where other libraries of it were
+        // chosen, it is being read once more.
+        if self.source(&source.id).is_none_or(|now| now.hidden_libraries != source.hidden_libraries) {
             return;
         }
         cx.notify();
@@ -272,7 +338,13 @@ impl Session {
                 if local && again && self.synced.get(&source.id).is_some_and(|before| same(before, &tracks)) {
                     return;
                 }
-                self.synced.insert(source.id.clone(), tracks);
+                let before = self.synced.insert(source.id.clone(), tracks);
+                if source.hidden_libraries.is_empty() {
+                    self.aside.remove(&source.id);
+                }
+                if self.chosen.remove(&source.id) {
+                    self.leave_out(&source.id, before.unwrap_or_default(), cx);
+                }
                 self.rebuild(cx);
                 self.remember(&source.id, cx);
                 self.fetch_playlists(source.clone(), cx);
@@ -283,6 +355,22 @@ impl Session {
                 log::warn!("reading {}: {err:#}", source.label());
                 self.status.insert(source.id.clone(), Status::Failed(super::plainly(&format!("{err:#}"))));
             }
+        }
+    }
+
+    /// Other libraries of a server were chosen, and it was read. Those of its
+    /// songs `before` that are not in it now are of one that is left out. They
+    /// go from the queue, and stay known where a playlist of the server has
+    /// them: that still plays them.
+    fn leave_out(&mut self, id: &str, before: Vec<Track>, cx: &mut Context<Self>) {
+        let now: HashSet<TrackKey> = self.synced.get(id).into_iter().flatten().map(Track::key).collect();
+        let mut gone: HashMap<TrackKey, Track> = before.into_iter().map(|track| (track.key(), track)).collect();
+        gone.retain(|key, _| !now.contains(key));
+        self.drop_left_out(&gone.keys().cloned().collect(), cx);
+        let listed = self.playlists.get(id).into_iter().flat_map(|playlists| playlists.songs.values()).flatten();
+        let listed: Vec<Track> = listed.filter_map(|key| gone.remove(key)).collect();
+        if !listed.is_empty() {
+            self.aside.entry(id.into()).or_default().extend(listed);
         }
     }
 
@@ -649,7 +737,7 @@ impl Session {
                         // where they are of a library that is left out.
                         let new = unknown_tracks(&this.library.by_key, &tracks);
                         if !new.is_empty() {
-                            let apart = !source.hidden_libraries.is_empty();
+                            let apart = this.source(&source.id).is_some_and(|now| !now.hidden_libraries.is_empty());
                             let shelf = if apart { &mut this.aside } else { &mut this.synced };
                             shelf.entry(source.id.clone()).or_default().extend(new);
                             this.rebuild(cx);
@@ -719,10 +807,13 @@ fn unknown_tracks(known: &HashMap<TrackKey, usize>, entries: &[Track]) -> Vec<Tr
 mod tests {
     // Not `super::*`: GPUI has a `test` attribute of its own.
     use super::{Library, Track, unknown_tracks};
-    use symphh_engine::config::{SourceConfig, SourceKind};
+    use gpui_kit::Context;
+    use symphh_engine::config::{self, SourceConfig, SourceKind};
     use symphh_engine::library::{Found, Locator};
     use symphh_engine::shelf_store;
+    use symphh_engine::sources::subsonic::ServerLibrary;
 
+    use crate::session::along::tests::{along_with_sam, server};
     use crate::session::tests::with_session;
     use crate::session::{Session, Status, keep};
 
@@ -849,6 +940,113 @@ mod tests {
             session.recall_library(cx);
             assert!(session.library.tracks.is_empty());
             assert!(!file.exists() && file.with_extension("json.broken").exists(), "the next one takes its place");
+        });
+    }
+
+    /// A server with two libraries, that was read: two songs of the first, and
+    /// two of the second.
+    fn two_libraries(session: &mut Session, cx: &mut Context<Session>) -> Vec<Track> {
+        let songs: Vec<Track> = ["a1", "a2", "b1", "b2"].map(|title| track(title, "Aru", "Harbour")).to_vec();
+        session.sources.push(server("s"));
+        session.libraries.insert("s".into(), Ok(vec![library("1"), library("2")]));
+        session.was_read(server("s"), Ok(songs.clone()), cx);
+        songs
+    }
+
+    fn library(id: &str) -> ServerLibrary {
+        ServerLibrary { id: id.into(), name: format!("Library {id}") }
+    }
+
+    fn shown(session: &Session) -> Vec<&str> {
+        session.library.tracks[..session.library.shown_tracks].iter().map(|track| track.title.as_str()).collect()
+    }
+
+    #[test]
+    fn a_librarys_songs_go_and_come_back() {
+        with_session("libraries", |session, cx| {
+            let songs = two_libraries(session, cx);
+            let keys: Vec<_> = songs.iter().map(Track::key).collect();
+            session.collections.liked = vec![keys[3].clone()];
+            session.playlists.entry("s".into()).or_default().songs.insert("p".into(), vec![keys[0].clone(), keys[2].clone()]);
+            session.queue = [0, 2, 3, 1, 3].map(|song: usize| songs[song].clone().into()).to_vec();
+            (session.at, session.asked) = (1, 2);
+
+            session.show_library("s", "2", false, cx);
+            assert_eq!(session.sources[0].hidden_libraries, ["2"]);
+            assert_eq!(config::load_sources().unwrap(), session.sources, "it is kept");
+            assert!(session.is_syncing("s"));
+            // It was being read before, and that answer has all in it.
+            session.was_read(server("s"), Ok(songs[1..].to_vec()), cx);
+            assert_eq!(shown(session), ["a1", "a2", "b1", "b2"]);
+            assert!(session.is_syncing("s"), "the one that counts is on its way");
+
+            session.was_read(session.sources[0].clone(), Ok(songs[..2].to_vec()), cx);
+            assert_eq!(shown(session), ["a1", "a2"]);
+            let queued: Vec<&str> = session.queue.iter().map(|song| song.title.as_str()).collect();
+            assert_eq!((queued, session.at, session.asked), (vec!["a1", "b1", "a2"], 1, 1), "the one that is on stays");
+            assert_eq!(session.server_playlist("s", "p").map(|songs| songs.len()), Some(2), "its playlist still plays it");
+            assert!(session.liked().is_empty() && session.collections.liked.len() == 1, "the like is kept");
+            let folder = keep::library(&session.place);
+            let written = (0..500).find_map(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                shelf_store::load(&folder, "s").filter(|shelf| shelf.tracks.len() == 2)
+            });
+            assert!(written.is_some(), "what is kept of it follows");
+
+            session.show_library("s", "2", true, cx);
+            session.was_read(server("s"), Ok(songs.clone()), cx);
+            assert_eq!(shown(session), ["a1", "a2", "b1", "b2"]);
+            assert_eq!((session.liked().len(), session.queue.len(), session.aside.len()), (1, 3, 0));
+        });
+    }
+
+    #[test]
+    fn a_choice_of_libraries_stays_when_the_server_is_out_of_reach() {
+        with_session("libraries-offline", |session, cx| {
+            two_libraries(session, cx);
+            session.show_library("s", "1", false, cx);
+            session.was_read(session.sources[0].clone(), Err(anyhow::anyhow!("Could not reach it")), cx);
+            assert_eq!((shown(session).len(), &session.sources[0].hidden_libraries), (4, &vec!["1".to_string()]));
+            // It still counts with the next answer.
+            session.queue = session.library.tracks.iter().cloned().map(Into::into).collect();
+            session.was_read(session.sources[0].clone(), Ok(vec![track("b1", "Aru", "Harbour")]), cx);
+            assert_eq!((shown(session), session.queue.len()), (vec!["b1"], 2));
+            // Without other libraries chosen, songs gone from a server stay in the queue.
+            session.was_read(session.sources[0].clone(), Ok(Vec::new()), cx);
+            assert_eq!((shown(session).len(), session.queue.len()), (0, 2));
+        });
+    }
+
+    #[test]
+    fn one_library_of_a_server_stays_on() {
+        with_session("libraries-last", |session, cx| {
+            two_libraries(session, cx);
+            // One that was hidden and is no more on the server does not count.
+            session.sources[0].hidden_libraries = vec!["old".into()];
+            assert!(!session.is_last_library("s", "1"));
+            session.show_library("s", "1", false, cx);
+            assert!(session.is_last_library("s", "2") && !session.is_last_library("s", "1"));
+            session.show_library("s", "2", false, cx);
+            assert_eq!(session.sources[0].hidden_libraries, ["old", "1"]);
+            session.show_library("s", "1", true, cx);
+            session.show_library("s", "2", false, cx);
+            assert_eq!(session.sources[0].hidden_libraries, ["old", "2"]);
+        });
+    }
+
+    #[test]
+    fn songs_of_a_hidden_library_leave_ones_own_queue_while_somebody_else_chooses() {
+        with_session("libraries-along", |session, cx| {
+            let songs = two_libraries(session, cx);
+            along_with_sam(session, cx);
+            let own = session.company.kept_mut().expect("it is kept");
+            own.queue = songs.iter().cloned().map(Into::into).collect();
+            (own.at, own.asked) = (3, 0);
+            session.show_library("s", "2", false, cx);
+            session.was_read(session.sources[0].clone(), Ok(songs[..2].to_vec()), cx);
+            let (own, at) = session.own_queue();
+            assert_eq!((own.len(), at, own[at].title.as_str()), (3, 2, "b2"));
+            assert_eq!(session.queue.len(), 1, "theirs is as it was");
         });
     }
 

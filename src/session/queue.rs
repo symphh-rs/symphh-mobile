@@ -1,6 +1,7 @@
 //! What is in the queue, and arranging it: what is taken out can be put back.
 
 use std::borrow::Borrow;
+use std::collections::HashSet;
 use std::ops::{Deref, DerefMut, Range};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -213,6 +214,26 @@ impl Session {
         let places = (self.at, self.asked, self.lined_up_at());
         (self.at, self.asked, self.next_up) = taken.put_back(&mut self.queue, places);
         self.queue_changed(cx);
+    }
+
+    /// Take the songs of a library that is left out now from one's own queue.
+    /// The one that is on plays to its end, and one that is lined up is heard.
+    pub(super) fn drop_left_out(&mut self, gone: &HashSet<TrackKey>, cx: &mut Context<Self>) {
+        let goes = |song: &Entry, on: Option<EntryId>| Some(song.id) != on && gone.contains(&song.key());
+        if let Some(own) = self.company.kept_mut() {
+            let on = own.queue.get(own.at).map(|song| song.id);
+            if let Some(now) = order::thinned(&mut own.queue, own.at, own.asked, None, |song| goes(song, on)) {
+                (own.at, own.asked) = (now.at, now.asked);
+                self.queue_rev += 1;
+                own.rev = self.queue_rev;
+            }
+            return;
+        }
+        let (on, lined_up) = (self.current_id(), self.lined_up_at());
+        if let Some(now) = order::thinned(&mut self.queue, self.at, self.asked, lined_up, |song| goes(song, on)) {
+            (self.at, self.asked, self.next_up) = (now.at, now.asked, now.lined_up);
+            self.queue_changed(cx);
+        }
     }
 
     /// The queue is another one now: what was taken out of the one before is

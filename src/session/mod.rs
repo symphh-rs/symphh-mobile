@@ -46,7 +46,7 @@ use symphh_engine::history::History;
 use symphh_engine::library::{Library, LyricLine, LyricsTiming, SourceArtist, Track, TrackKey};
 use symphh_engine::romanize::Ruby;
 use symphh_engine::scrobble::{Listening, Reporter};
-use symphh_engine::sources::subsonic::PlaylistInfo;
+use symphh_engine::sources::subsonic::{PlaylistInfo, ServerLibrary};
 use symphh_engine::sources::{self, Conversion, Waiting};
 
 use crate::deck::Deck;
@@ -159,6 +159,12 @@ pub struct Session {
     read: HashSet<String>,
     /// When each was last read, in seconds since 1970, also in an earlier run.
     read_at: HashMap<String, i64>,
+    /// The libraries of each server that was asked for them, or why it could
+    /// not say.
+    pub libraries: HashMap<String, Result<Vec<ServerLibrary>, String>>,
+    /// Servers of which other libraries were chosen, until they were read
+    /// again. What is known of them is as it was before.
+    chosen: HashSet<String>,
     /// Songs only a server's playlist has brought in, of libraries left out.
     aside: HashMap<String, Vec<Track>>,
     artist_pictures: HashMap<String, Vec<SourceArtist>>,
@@ -326,6 +332,8 @@ impl Session {
             synced: HashMap::new(),
             read: HashSet::new(),
             read_at: HashMap::new(),
+            libraries: HashMap::new(),
+            chosen: HashSet::new(),
             aside: HashMap::new(),
             artist_pictures: HashMap::new(),
             abouts: abouts::Abouts::default(),

@@ -10,8 +10,8 @@ iPhone yet: only a small test app before it has, on one iPhone 11.
 
 What is in it:
 
-- one library across all your sources: Navidrome and other Subsonic servers,
-  Jellyfin, and music you copy onto the phone;
+- one library across all your sources: Navidrome and other Subsonic servers, with
+  all of their libraries or only some, Jellyfin, and music you copy onto the phone;
 - songs, albums and artists in the order you like, playlists you can fill,
   rename and delete, and a search over everything;
 - lyrics that follow the song, with furigana and a reading in Latin letters

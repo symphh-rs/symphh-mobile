@@ -9,7 +9,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use symphh_engine::config::SourceKind;
+use symphh_engine::config::{SourceConfig, SourceKind};
 use symphh_engine::dictionary::Dictionary;
 use symphh_engine::library::{Library, Track, TrackKey};
 
@@ -30,6 +30,9 @@ pub struct SheetView {
     done: bool,
     /// Remove or Delete was tapped, and is asked about once more.
     sure: bool,
+    /// The last library of a server was to be switched off, and it is asked
+    /// whether the whole server is meant.
+    last: bool,
     /// The dictionary with the tick.
     picked: Dictionary,
     /// Your playlists, for a sheet that shows them.
@@ -62,8 +65,12 @@ impl SheetView {
             _ => Vec::new(),
         };
         let picked = session.settings.japanese_dictionary.unwrap_or(Dictionary::Ipadic);
-        let mut this = Self { hub, sheet, done: false, sure: false, picked, lists: Vec::new(), lists_scroll: ScrollHandle::new(), covers, name: None, wrong: false };
+        let mut this = Self { hub, sheet, done: false, sure: false, last: false, picked, lists: Vec::new(), lists_scroll: ScrollHandle::new(), covers, name: None, wrong: false };
         this.list_playlists(cx);
+        if let Sheet::Source(id) = &this.sheet {
+            // Each time, as they can change.
+            this.hub.session.update(cx, |session, cx| session.fetch_libraries(id, cx));
+        }
         if matches!(this.sheet, Sheet::Name { .. } | Sheet::Number { .. }) {
             this.ask_name(window, cx);
         }
@@ -536,7 +543,16 @@ impl SheetView {
             }));
         }
 
+        if self.last {
+            let text = "At least one library stays on. Switched off, the server keeps its place here and none of its songs show.";
+            let id = id.to_string();
+            return sheet.child(rule(p)).child(self.draw_sure("Switch off the whole server?", text, "Switch off", p, cx, move |this, cx| {
+                this.act(cx, |session, cx| session.enable_source(&id, false, cx));
+            }));
+        }
+
         let again = source.clone();
+        let libraries = (source.enabled && source.has_libraries()).then(|| self.draw_libraries(&source, p, cx));
         sheet
             .children(failed.map(|why| {
                 let known = known.map(|count| format!(" The {} known from before are shown.", songs(count))).unwrap_or_default();
@@ -561,6 +577,65 @@ impl SheetView {
                 this.sure = true;
                 cx.notify();
             })))
+            .children(libraries)
+    }
+
+    /// Which of a server's libraries are shown, with a switch for each.
+    fn draw_libraries(&self, source: &SourceConfig, p: Palette, cx: &mut Context<Self>) -> Div {
+        let quiet = |text: String| parts::quiet(text, p).px(SIDE).line_height(relative(1.45));
+        let session = self.hub.session.read(cx);
+        // What was switched shows once the server has answered.
+        let reads = session.is_syncing(&source.id).then(|| parts::quiet("reading…", p));
+        let heading = div().flex_1().text_size(px(15.)).font_weight(FontWeight::MEDIUM).child("Libraries");
+        let list = v_flex().child(rule(p)).child(h_flex().px(SIDE).pt(px(6.)).pb(px(2.)).child(heading).children(reads));
+        let libraries = match session.libraries.get(&source.id) {
+            None => return list.child(quiet("Loading…".into())),
+            Some(Err(why)) => {
+                let id = source.id.clone();
+                return list.child(quiet(why.clone()).text_color(p.error)).child(
+                    action("libraries-again", Lucide::RefreshCw, "Try again", p).on_click(cx.listener(move |this, _, _, cx| {
+                        this.hub.session.update(cx, |session, cx| session.fetch_libraries(&id, cx));
+                    })),
+                );
+            }
+            Some(Ok(libraries)) => libraries.clone(),
+        };
+        match libraries.as_slice() {
+            [] => return list.child(quiet("This server does not list any.".into())),
+            // With nothing to choose from there is nothing to switch.
+            [one] if !source.hidden_libraries.contains(&one.id) => {
+                return list.child(quiet(format!("This server has one, “{}”.", one.name)));
+            }
+            _ => {}
+        }
+        let rows = libraries.into_iter().enumerate().map(|(n, library)| {
+            let on = !source.hidden_libraries.contains(&library.id);
+            let id = source.id.clone();
+            h_flex()
+                .id(("library", n))
+                .min_h(px(46.))
+                .px(SIDE)
+                .gap_3()
+                .text_size(px(15.))
+                .active(move |row| row.bg(p.pressed()))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let session = this.hub.session.clone();
+                    if on && session.read(cx).is_last_library(&id, &library.id) {
+                        this.last = true;
+                        cx.notify();
+                    } else {
+                        session.update(cx, |session, cx| session.show_library(&id, &library.id, !on, cx));
+                    }
+                }))
+                .child(div().flex_1().min_w_0().truncate().child(library.name.clone()))
+                .child(parts::toggle(on, p))
+        });
+        let rows: Vec<_> = rows.collect();
+        list.child(
+            quiet("The songs of one that is off stay out of your library, search and shuffle. The server's playlists still play them.".into())
+                .pb(px(4.)),
+        )
+        .children(rows)
     }
 
     // ---- A dictionary ---------------------------------------------------
