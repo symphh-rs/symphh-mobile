@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result};
 use serde::{Deserialize, Serialize};
+use symphh_engine::config;
 use symphh_engine::library::{SourceArtist, Track, TrackKey};
 use symphh_engine::sources::subsonic::PlaylistInfo;
 
@@ -159,11 +160,17 @@ pub(super) fn write(path: &Path, text: &str) -> Result<()> {
 }
 
 /// Move a file that could not be read out of the way, so that it is still
-/// there when a new one is written.
-pub fn set_aside(path: &Path) {
-    let aside = path.with_extension("json.unreadable");
-    if let Err(err) = std::fs::rename(path, &aside) {
-        log::warn!("{} could not be set aside: {err}", path.display());
+/// there when a new one is written. Returns where it is now.
+pub fn set_aside(path: &Path) -> Option<PathBuf> {
+    match config::set_aside(path) {
+        Ok(aside) => {
+            log::warn!("{} is kept as {}", path.display(), aside.display());
+            Some(aside)
+        }
+        Err(err) => {
+            log::warn!("{} could not be set aside: {err}", path.display());
+            None
+        }
     }
 }
 
@@ -213,11 +220,11 @@ fn json_in(folder: &Path) -> Vec<PathBuf> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use symphh_engine::library::Locator;
 
-    fn place(name: &str) -> Place {
+    pub fn place(name: &str) -> Place {
         let base = std::env::temp_dir().join(format!("symphh-mobile-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(base.join("config")).unwrap();
@@ -261,6 +268,20 @@ mod tests {
     fn a_folder_whose_name_only_begins_the_same_is_left_alone() {
         assert_eq!(rehomed(r#""/a/b1/x""#, "/a/b", "/a/c"), None);
         assert_eq!(rehomed(r#""/a/b/x""#, "/a/b", "/a/c").as_deref(), Some(r#""/a/c/x""#));
+    }
+
+    #[test]
+    fn a_second_file_set_aside_leaves_the_first() {
+        let place = place("aside");
+        let file = place.config.join("phone.json");
+        let aside = ["first", "second"].map(|text| {
+            std::fs::write(&file, text).unwrap();
+            set_aside(&file).unwrap()
+        });
+        assert!(!file.exists());
+        assert_eq!(aside.map(|aside| std::fs::read_to_string(aside).unwrap()), ["first", "second"]);
+        assert_eq!(set_aside(&file), None, "there is none to set aside");
+        let _ = std::fs::remove_dir_all(place.home);
     }
 
     #[test]

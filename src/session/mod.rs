@@ -22,7 +22,7 @@ pub use away::Sleep;
 pub use own::{AlbumsAs, Curve, MiniButtons, Notices, OpensOn, TapPlays, Tab, Twice};
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -279,17 +279,13 @@ impl Session {
         // each update. Before anything kept is read.
         keep::follow_home(&place);
         let settings = first_settings(&place);
-        let (sources, mut notice) = match config::load_sources() {
-            Ok(sources) => (sources, None),
-            Err(err) => {
-                keep::set_aside(&place.config.join("sources.json"));
-                (Vec::new(), Some(format!("Your sources could not be read: {err:#}")))
-            }
-        };
+        let mut wrong = Vec::new();
+        let sources = config::load_sources().unwrap_or_else(|err| {
+            wrong.push(not_loaded("sources", &err));
+            Vec::new()
+        });
         let collections = config::load_collections().unwrap_or_else(|err| {
-            // Saving over a file that could not be read would lose it.
-            keep::set_aside(&place.config.join("collections.json"));
-            notice = Some(format!("Your likes and playlists could not be read: {err:#}"));
+            wrong.push(not_loaded("likes and playlists", &err));
             Collections::default()
         });
         let own = own::Own::load(&place);
@@ -381,8 +377,8 @@ impl Session {
             scheme_cover: None,
             settings,
         };
-        if let Some(text) = notice {
-            this.say(text, cx);
+        if !wrong.is_empty() {
+            this.say(wrong.join(" "), cx);
         }
         this.restore_queue(cx);
         this.recall_library(cx);
@@ -638,8 +634,6 @@ impl Session {
     }
 }
 
-/// The settings kept, or a phone's own to begin with: songs from servers are
-/// kept on it after playing, since the network comes and goes.
 /// An error as the person is told it. The engine ends some with what the
 /// network library said ("io: Connection refused (os error 111)"), which is
 /// for the log.
@@ -654,23 +648,72 @@ pub(crate) fn plainly(error: &str) -> String {
     }
 }
 
+/// What to tell of a file that the engine could not load. One that is damaged
+/// is moved out of the way, or nothing could be saved any more. One that could
+/// not be read may well be whole: it stays, and nothing is saved over it.
+fn not_loaded(what: &str, err: &anyhow::Error) -> String {
+    let aside = err.downcast_ref::<config::Broken>().and_then(|broken| keep::set_aside(&broken.path));
+    match aside.as_deref().and_then(Path::file_name) {
+        Some(name) => format!("Your {what} could not be read. The file is kept as {}.", name.to_string_lossy()),
+        None => format!("Your {what} could not be read, and changes to them are not saved: {err:#}"),
+    }
+}
+
+/// The settings kept, or a phone's own to begin with: songs from servers are
+/// kept on it after playing, since the network comes and goes.
 fn first_settings(place: &Place) -> Settings {
-    let file = place.config.join("settings.json");
-    if let Ok(text) = std::fs::read_to_string(&file) {
-        // The engine takes one it cannot read for none, and the next change
-        // would be written over it.
-        if serde_json::from_str::<Settings>(&text).is_ok() {
-            return config::load_settings();
-        }
-        log::warn!("the settings could not be read, and are as at first");
-        keep::set_aside(&file);
+    // Asked in any case: one it cannot read, the engine saves nothing over.
+    let kept = config::load_settings();
+    // And one it can make nothing of, it has moved out of the way.
+    if std::fs::read(place.config.join("settings.json")).is_ok() {
+        return kept;
     }
     Settings { song_cache: true, song_cache_mb: 2048, ..Settings::default() }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::plainly;
+    use symphh_engine::config::{self, ThemeChoice};
+
+    use super::keep::tests::place;
+    use super::{first_settings, not_loaded, plainly};
+
+    /// In one test, as the engine is given its folders only once.
+    #[test]
+    fn no_file_is_lost_for_being_odd() {
+        let place = place("odd-files");
+        config::set_dirs(config::Dirs { config: place.config.clone(), data: place.data.clone(), cache: place.cache.clone() });
+        let file = |name: &str| place.config.join(name);
+
+        let first = first_settings(&place);
+        assert_eq!((first.song_cache, first.song_cache_mb), (true, 2048), "a phone's own, with no file yet");
+
+        // One value that only a later version knows costs itself alone.
+        let odd = r#"{"theme": "dark", "visualizer": "hologram", "song_cache": false, "song_cache_mb": 700}"#;
+        std::fs::write(file("settings.json"), odd).unwrap();
+        let kept = first_settings(&place);
+        assert_eq!((kept.theme, kept.song_cache, kept.song_cache_mb), (ThemeChoice::Dark, false, 700));
+        assert_eq!(std::fs::read_to_string(file("settings.json.broken")).unwrap(), odd);
+
+        // Half a file holds no settings. It goes beside the one from before.
+        std::fs::write(file("settings.json"), r#"{"theme": "da"#).unwrap();
+        assert_eq!(first_settings(&place).song_cache_mb, 2048);
+        assert!(!file("settings.json").exists());
+        assert_eq!(std::fs::read_to_string(file("settings.json.broken")).unwrap(), odd);
+        assert_eq!(std::fs::read_to_string(file("settings.json.broken-2")).unwrap(), r#"{"theme": "da"#);
+
+        std::fs::write(file("sources.json"), "[{").unwrap();
+        let told = not_loaded("sources", &config::load_sources().unwrap_err());
+        assert_eq!(told, "Your sources could not be read. The file is kept as sources.json.broken.");
+        config::save_sources(&[]).expect("the damaged one is out of the way");
+
+        // One that is there and cannot be read is left alone.
+        std::fs::create_dir(file("collections.json")).unwrap();
+        let told = not_loaded("likes and playlists", &config::load_collections().unwrap_err());
+        assert!(told.starts_with("Your likes and playlists could not be read, and changes to them are not saved: "), "{told}");
+        assert!(file("collections.json").exists() && !file("collections.json.broken").exists());
+        let _ = std::fs::remove_dir_all(place.home);
+    }
 
     #[test]
     fn what_the_network_library_said_is_left_out() {
