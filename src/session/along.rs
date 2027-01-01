@@ -15,7 +15,7 @@ use symphh_engine::config::{SourceConfig, SourceKind};
 use symphh_engine::library::{Track, TrackKey};
 use symphh_engine::sources::{Listener, Watch};
 
-use super::Session;
+use super::{Entry, Session};
 use crate::order;
 
 /// How often a server is asked who listens: now and then, for the button on
@@ -82,7 +82,7 @@ struct Following {
 
 /// One's own queue while somebody else chooses the songs.
 pub(super) struct Kept {
-    pub(super) queue: Vec<Track>,
+    pub(super) queue: Vec<Entry>,
     pub(super) at: usize,
     /// How many songs right behind that one were asked for with Play next.
     pub(super) asked: usize,
@@ -101,7 +101,7 @@ impl Kept {
             let put = order::put_next(self.at, self.asked, None, added.len());
             (place, self.asked) = (put.place.min(place), put.asked);
         }
-        self.queue.splice(place..place, added);
+        self.queue.splice(place..place, added.into_iter().map(Entry::from));
     }
 }
 
@@ -409,7 +409,7 @@ impl Session {
 
     /// One's own queue and the place in it, also while somebody else chooses
     /// the songs.
-    pub fn own_queue(&self) -> (&[Track], usize) {
+    pub fn own_queue(&self) -> (&[Entry], usize) {
         self.company.kept().map_or((&self.queue, self.at), |kept| (&kept.queue, kept.at))
     }
 
@@ -482,7 +482,7 @@ impl Session {
     /// Their song is the whole queue.
     fn put_theirs(&mut self) {
         let Some(theirs) = self.following().map(|theirs| theirs.track.clone()) else { return };
-        self.queue = vec![theirs];
+        self.queue = vec![theirs.into()];
         self.at = 0;
         self.queue_rev += 1;
         self.resume_at = None;
@@ -601,7 +601,7 @@ impl Session {
 pub(super) mod tests {
     // Not `super::*`: GPUI has a `test` attribute of its own.
     use super::{
-        Asking, Company, Context, Duration, Following, Here, Instant, Kept, Listener, Session, Sound, SourceConfig, SourceKind,
+        Asking, Company, Context, Duration, Entry, Following, Here, Instant, Kept, Listener, Session, Sound, SourceConfig, SourceKind,
         Step, Track, nearly_over, one_each, shortened, sound,
     };
     use symphh_engine::library::Library;
@@ -634,14 +634,18 @@ pub(super) mod tests {
     }
 
     fn kept(songs: &[&str], at: usize) -> Kept {
-        Kept { queue: songs.iter().map(|id| song(id)).collect(), at, asked: 0, elapsed: 0., rev: 0 }
+        Kept { queue: songs.iter().map(|id| song(id).into()).collect(), at, asked: 0, elapsed: 0., rev: 0 }
     }
 
     fn names(kept: &Kept) -> Vec<&str> {
         kept.queue.iter().map(|track| track.title.as_str()).collect()
     }
 
-    fn server(id: &str) -> SourceConfig {
+    pub fn sam_paused() -> Listener {
+        on("home", "sam", "web", true)
+    }
+
+    pub fn server(id: &str) -> SourceConfig {
         SourceConfig {
             id: id.into(),
             kind: SourceKind::Subsonic { url: "http://music.test".into(), username: "me".into() },
@@ -847,14 +851,14 @@ pub(super) mod tests {
     /// no sound.
     pub fn along_with_sam(session: &mut Session, cx: &mut Context<Session>) {
         session.sources.push(server("home"));
-        session.queue = ["a", "b", "c", "d"].map(song).to_vec();
+        session.queue = ["a", "b", "c", "d"].map(|id| song(id).into()).to_vec();
         (session.at, session.asked, session.elapsed, session.shuffle) = (1, 1, 42., true);
         session.queue_rev += 1;
         session.listen_along(on("home", "sam", "web", true), cx);
         assert!(session.company.leads() && session.they_paused());
     }
 
-    fn titles(queue: &[Track]) -> Vec<&str> {
+    fn titles(queue: &[Entry]) -> Vec<&str> {
         queue.iter().map(|track| track.title.as_str()).collect()
     }
 
@@ -886,7 +890,7 @@ pub(super) mod tests {
         with_session("along-menu", |session, cx| {
             along_with_sam(session, cx);
             // As if there were more than their song: a menu that was open before.
-            session.queue.extend([song("t"), song("u")]);
+            session.queue.extend([song("t"), song("u")].map(Entry::from));
             let rev = session.queue_rev;
             session.play_queued_next(2, cx);
             session.move_queued(1, 2, cx);

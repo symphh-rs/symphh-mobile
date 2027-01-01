@@ -1,5 +1,6 @@
 //! The queue, and the sound of it.
 
+use std::borrow::Borrow;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -16,8 +17,9 @@ use symphh_engine::sources::{self, Codec, Conversion, Fetched, Song, Waiting};
 
 use super::keep::Bookmark;
 use super::own::Own;
-use super::{Lyrics, Session, Sleep, TapPlays, Translation, standing};
+use super::{Entry, Lyrics, Session, Sleep, TapPlays, Translation, standing};
 use crate::deck::Deck;
+use crate::heard::Heard;
 use crate::look::material;
 use crate::look::skip::To;
 use crate::mixes::{self, Mix};
@@ -95,8 +97,8 @@ fn is_next_on_album(song: &Track, next: &Track) -> bool {
 
 /// Whether the song at `place` is heard as a part of its album: the one before
 /// it in the queue, or the one behind it, is the one that is there on the album.
-fn in_order(queue: &[Track], place: usize, shuffle: bool) -> bool {
-    let joins = |first: usize| queue.get(first..first + 2).is_some_and(|two| is_next_on_album(&two[0], &two[1]));
+fn in_order(queue: &[impl Borrow<Track>], place: usize, shuffle: bool) -> bool {
+    let joins = |first: usize| queue.get(first..first + 2).is_some_and(|two| is_next_on_album(two[0].borrow(), two[1].borrow()));
     !shuffle && (joins(place) || place.checked_sub(1).is_some_and(joins))
 }
 
@@ -112,7 +114,7 @@ fn conversion(format: StreamingFormat, kbps: u32) -> Option<Conversion> {
 
 impl Session {
     pub fn current(&self) -> Option<&Track> {
-        self.queue.get(self.at)
+        self.queue.get(self.at).map(|song| &**song)
     }
 
     pub fn is_current(&self, track: &Track) -> bool {
@@ -257,7 +259,8 @@ impl Session {
         self.end_along();
         self.at = start.min(queue.len() - 1);
         self.asked = 0;
-        self.queue = queue;
+        self.queue = queue.into_iter().map(Entry::from).collect();
+        self.heard = Heard::default();
         self.queue_rev += 1;
         self.start_current(None, cx);
     }
@@ -337,12 +340,12 @@ impl Session {
             (place, self.asked) = (put.place.min(place), put.asked);
             self.next_up = put.lined_up;
         }
-        self.queue.splice(place..place, added);
+        self.queue.splice(place..place, added.into_iter().map(Entry::from));
         self.queue_changed(cx);
     }
 
     /// The place of the song handed to the player to follow the playing one.
-    fn lined_up_at(&self) -> Option<usize> {
+    pub(super) fn lined_up_at(&self) -> Option<usize> {
         self.next_up.filter(|_| self.lined_up.is_some())
     }
 
@@ -397,19 +400,9 @@ impl Session {
         }
     }
 
-    /// Take a song out of the queue. The playing one stays.
-    pub fn remove_queued(&mut self, place: usize, cx: &mut Context<Self>) {
-        if self.company.leads() || place >= self.queue.len() || place == self.at || !self.may_change(cx) {
-            return;
-        }
-        self.queue.remove(place);
-        (self.at, self.asked) = order::removed(self.at, self.asked, place);
-        self.queue_changed(cx);
-    }
-
     /// Whether the person can change the order of the queue now. They are told
     /// if not: it is only for the last seconds of a song.
-    fn may_change(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(super) fn may_change(&mut self, cx: &mut Context<Self>) -> bool {
         let may = self.unline();
         if !may {
             self.say("The next song is about to start. Change the queue once it plays.", cx);
@@ -417,7 +410,7 @@ impl Session {
         may
     }
 
-    fn queue_changed(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn queue_changed(&mut self, cx: &mut Context<Self>) {
         self.queue_rev += 1;
         self.plan_next(cx);
         cx.notify();
@@ -428,7 +421,7 @@ impl Session {
     /// only cut off together with the playing one: which is then put on again
     /// where it is. False when that cannot be, as with a song that has not all
     /// arrived; then the queue has to stay as it is for those seconds.
-    fn unline(&mut self) -> bool {
+    pub(super) fn unline(&mut self) -> bool {
         if self.lined_up.is_none() {
             return true;
         }
@@ -474,6 +467,7 @@ impl Session {
             return;
         }
         self.shuffle = !self.shuffle;
+        self.heard_anew();
         self.in_order = in_order(&self.queue, self.at, self.shuffle);
         self.next_in_order = self.next_up.is_some_and(|next| in_order(&self.queue, next, self.shuffle));
         self.level_anew();
@@ -602,7 +596,8 @@ impl Session {
             return;
         }
         let elapsed = if self.own.previous_restarts { self.position() as u32 } else { 0 };
-        self.go_to(order::before(self.queue.len(), self.at, elapsed));
+        let to = self.goes_back(elapsed);
+        self.go_to(to);
         self.start_current(None, cx);
     }
 
@@ -618,7 +613,8 @@ impl Session {
             To::Next => self.next(cx),
             To::Previous if self.queue.is_empty() || self.company.leads() => {}
             To::Previous => {
-                self.go_to(order::before(self.queue.len(), self.at, 0));
+                let to = self.goes_back(0);
+                self.go_to(to);
                 self.start_current(None, cx);
             }
         }
@@ -740,6 +736,7 @@ impl Session {
         self.interrupted = false;
         self.hearing.stopped = false;
         self.begin_song(cx);
+        self.note_heard();
         self.elapsed = self.company.place().or(from).unwrap_or(0.);
         let Some(track) = self.current().cloned() else { return };
         match self.ready_audio(self.at) {
@@ -765,6 +762,7 @@ impl Session {
         self.go_to(to);
         self.on_its_own = true;
         self.begin_song(cx);
+        self.note_heard();
         self.keep_hold(song);
         self.launch(audio, seconds, None, cx);
     }
@@ -908,13 +906,6 @@ impl Session {
     }
 
     // ---- What comes next -----------------------------------------------
-
-    /// Where the queue goes from here. `on_its_own`: the song ran out.
-    fn follower(&mut self, on_its_own: bool) -> Option<usize> {
-        let (len, at, asked, shuffle, repeat) = (self.queue.len(), self.at, self.asked, self.shuffle, self.repeat());
-        let dice = &mut self.dice;
-        order::follows(len, at, asked, shuffle, repeat, on_its_own, |below| dice.below(below))
-    }
 
     fn is_server(&self, track: &Track) -> bool {
         self.source(&track.source_id).is_some_and(|source| !matches!(source.kind, SourceKind::Local { .. }))
@@ -1123,12 +1114,13 @@ impl Session {
     /// ones that are not in it if there are any. False where there are none.
     fn add_others(&mut self) -> bool {
         const MANY: usize = 25;
-        let queued: HashSet<TrackKey> = self.queue.iter().map(Track::key).collect();
+        let queued: HashSet<TrackKey> = self.queue.iter().map(|song| song.key()).collect();
         let shown = self.library.tracks.iter().take(self.library.shown_tracks);
         let (known, new): (Vec<&Track>, Vec<&Track>) = shown.partition(|track| queued.contains(&track.key()));
         let from = if new.is_empty() { known } else { new };
         let dice = &mut self.dice;
-        let mut added: Vec<Track> = order::mixed(from, |below| dice.below(below)).into_iter().take(MANY).cloned().collect();
+        let mixed = order::mixed(from, |below| dice.below(below)).into_iter().take(MANY);
+        let mut added: Vec<Entry> = mixed.cloned().map(Entry::from).collect();
         if added.is_empty() {
             return false;
         }
@@ -1304,6 +1296,7 @@ impl Session {
                 self.song_ended();
                 self.go_to(next);
                 self.begin_song(cx);
+                self.note_heard();
                 // As it was lined up: that is how it sounds.
                 self.in_order = self.next_in_order;
                 self.playing = true;
@@ -1417,6 +1410,7 @@ impl Session {
                     // There are no more songs for it to count.
                     self.stay_awake(cx);
                 }
+                self.heard.round_over();
                 self.stop();
                 self.publish();
                 cx.notify();
@@ -1433,7 +1427,7 @@ impl Session {
             return;
         }
         let mut queue = std::mem::take(&mut self.queue);
-        let gone = |track: &Track| !self.is_on(&track.source_id);
+        let gone = |track: &Entry| !self.is_on(&track.source_id);
         let thinned = order::thinned(&mut queue, self.at, self.asked, self.lined_up_at(), gone);
         self.queue = queue;
         let Some(thinned) = thinned else { return };
@@ -1600,11 +1594,12 @@ impl Session {
         let asked = was.as_ref().filter(|_| place.is_some()).map_or(0, |was| was.asked_in(&kept, on));
         self.at = place.map_or(0, |place| kept[..place].iter().filter(|track| on(track)).count());
         self.asked = asked;
-        self.queue = kept.into_iter().filter(|track| self.is_on(&track.source_id)).collect();
+        self.queue = kept.into_iter().filter(|track| self.is_on(&track.source_id)).map(Entry::from).collect();
         self.elapsed = was.as_ref().filter(|_| place.is_some()).map_or(0., |was| was.elapsed as f32);
         self.resume_at = (self.elapsed > 0.).then_some(self.elapsed);
         self.shuffle = was.is_some_and(|was| was.shuffle);
         self.queue_rev += 1;
+        self.note_heard();
         self.saved = (self.queue_rev, self.bookmark());
         let settings = &self.settings;
         material::set_source(settings.palette, settings.color_style, settings.theme, None, cx);
@@ -1631,7 +1626,7 @@ impl Session {
             return;
         }
         if now.0 != self.saved.0 {
-            let kept = config::Session { queue: self.own_queue().0.to_vec(), ..Default::default() };
+            let kept = config::Session { queue: self.own_queue().0.iter().map(|song| Track::clone(song)).collect(), ..Default::default() };
             // Two at once would write to one file, and the later has to win.
             static NEWEST: Mutex<u64> = Mutex::new(0);
             cx.background_executor()
@@ -1690,7 +1685,7 @@ mod tests {
         assert_eq!(gains(&mixed, false, &only), [-3., -3., -6., -6., -3.], "the last of a few goes with the one before");
         assert_eq!(gains(&[song("X", 2), song("X", 1)], false, &only), [-3., -3.], "the other way round");
         assert_eq!(gains(&album[..1], false, &only), [-3.]);
-        assert!(!in_order(&[], 0, false));
+        assert!(!in_order(&album[..0], 0, false));
     }
 
     #[test]

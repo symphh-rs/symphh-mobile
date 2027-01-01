@@ -507,7 +507,8 @@ impl Session {
 
     fn covers_in_use(&self) -> HashSet<PathBuf> {
         let library = &self.library;
-        let songs = self.synced.values().chain(self.aside.values()).flatten().chain(&self.queue).chain(self.own_queue().0);
+        let songs = self.synced.values().chain(self.aside.values()).flatten();
+        let songs = songs.chain(self.queue.iter().chain(self.own_queue().0).map(|song| &**song));
         let songs = songs.filter_map(|track| track.cover.as_ref());
         let albums = library.albums.iter().flat_map(|album| &album.cover_candidates);
         let artists = library.artists.iter().flat_map(|artist| artist.members.iter().flatten().chain(&artist.picture));

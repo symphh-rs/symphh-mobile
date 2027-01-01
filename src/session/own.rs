@@ -237,6 +237,8 @@ pub struct Own {
     pub jump_secs: u32,
     /// The queue goes on with other songs of the library when it ends.
     pub goes_on: bool,
+    /// Shuffle picks no song again before all the others were on.
+    pub shuffle_once: bool,
     /// How many songs of the queue its page shows before it is asked for all.
     pub queue_shows: usize,
     /// Music begins as soon as the app is started.
@@ -317,6 +319,7 @@ impl Default for Own {
             previous_restarts: true,
             jump_secs: 10,
             goes_on: false,
+            shuffle_once: false,
             queue_shows: 20,
             plays_on_start: false,
             call_resumes: true,
@@ -542,6 +545,14 @@ mod tests {
         // As it was set before there were faded skips.
         let jumps: Own = serde_json::from_str(r#"{"fade_secs": 0.3, "fade_seek": true}"#).unwrap();
         assert_eq!(jumps.cuts(), (0., 0.3));
+    }
+
+    #[test]
+    fn shuffle_picks_by_chance_alone_until_it_is_set_otherwise() {
+        let own: Own = serde_json::from_str(r#"{"goes_on": true}"#).unwrap();
+        assert!(!own.shuffle_once);
+        let once = Own { shuffle_once: true, ..own };
+        assert_eq!(serde_json::from_str::<Own>(&serde_json::to_string(&once).unwrap()).unwrap(), once);
     }
 
     #[test]

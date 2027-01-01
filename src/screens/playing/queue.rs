@@ -407,7 +407,7 @@ impl NowPlaying {
             return frame.flex().items_end().px(SIDE).pb(px(8.)).child(heading).into_any_element();
         }
         let (own, at) = session.own_queue();
-        let track = if n == 0 { session.current() } else { own.get(at + n - 2) };
+        let track = if n == 0 { session.current() } else { own.get(at + n - 2).map(|song| &**song) };
         let Some(track) = track else { return frame.into_any_element() };
         let words = parts::two_lines(track.title.clone(), track.artist.clone(), if n == 0 { p.primary } else { p.on_surface }, p);
         let cover = parts::cover(track.cover.as_ref(), &track.album, px(46.), px(9.));
@@ -522,7 +522,7 @@ impl NowPlaying {
             }
         }
         let x = self.queue.swiped.as_ref().filter(|swiped| swiped.row == n).map_or(0., |swiped| swiped.x);
-        let (hub, menu, pressed) = (self.hub.clone(), self.hub.clone(), Box::new(track.clone()));
+        let (hub, menu, pressed) = (self.hub.clone(), self.hub.clone(), Box::new(Track::clone(track)));
         let row = song(("song", place), track, is_on, p).on_click(move |_, _, cx| {
             hub.session.update(cx, |session, cx| {
                 // Tapped while it is on: it goes on or stops, not over.
@@ -570,7 +570,7 @@ impl NowPlaying {
                         gap: from as f32,
                         grip: (y + self.queue.scrolled()) % f32::from(parts::row_height()),
                         finger: y,
-                        track: Box::new(session.queue.get(shown.from + from)?.clone()),
+                        track: Box::new(Track::clone(session.queue.get(shown.from + from)?)),
                         rest: None,
                     })
                 });

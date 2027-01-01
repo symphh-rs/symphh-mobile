@@ -18,6 +18,7 @@ mod keep;
 pub mod own;
 mod play;
 mod playlists;
+mod queue;
 mod shelf;
 pub mod sorts;
 mod standing;
@@ -29,6 +30,7 @@ pub use along::shortened;
 pub use away::Sleep;
 pub use own::{AlbumsAs, Curve, MiniButtons, Notices, OpensOn, Own, TapPlays, Tab, Twice};
 use playlists::Deleted;
+pub use queue::Entry;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -48,6 +50,7 @@ use symphh_engine::sources::subsonic::PlaylistInfo;
 use symphh_engine::sources::{self, Conversion, Waiting};
 
 use crate::deck::Deck;
+use crate::heard::Heard;
 use crate::look::material::{self, Rgb};
 use crate::look::parts;
 use crate::look::scene::Style;
@@ -166,7 +169,7 @@ pub struct Session {
     pub history_rev: u64,
 
     // The queue and the sound.
-    pub queue: Vec<Track>,
+    pub queue: Vec<Entry>,
     /// Goes up whenever the queue's songs or their order change.
     pub queue_rev: u64,
     /// The place in the queue of the song that is on.
@@ -174,6 +177,8 @@ pub struct Session {
     /// How many songs right behind it were asked for with Play next. Those
     /// come before any that chance picks.
     asked: usize,
+    /// What shuffle had on. Left as it is while somebody else chooses.
+    heard: Heard,
     /// Goes up with every song that is put on.
     pub song_no: u64,
     pub playing: bool,
@@ -330,6 +335,7 @@ impl Session {
             queue_rev: 0,
             at: 0,
             asked: 0,
+            heard: Heard::default(),
             song_no: 0,
             playing: false,
             loading: false,

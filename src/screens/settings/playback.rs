@@ -57,6 +57,17 @@ pub fn cards(rows: &Rows, session: &Session, p: Palette) -> Vec<Card> {
                 }),
             )
             .line(
+                "Shuffle plays every song once random repeat twice",
+                rows.switch(
+                    "shuffle-once",
+                    "Shuffle plays every song once",
+                    Some("No song comes again before all others were on"),
+                    own.shuffle_once,
+                    p,
+                    |session, on, cx| session.shuffle_once(on, cx),
+                ),
+            )
+            .line(
                 "Go on when the queue ends autoplay endless random similar",
                 rows.switch(
                     "goes-on",

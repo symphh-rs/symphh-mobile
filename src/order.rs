@@ -194,6 +194,12 @@ impl Dice {
         Self(now.map_or(1, |now| now.as_nanos() as u64) | 1)
     }
 
+    /// The same numbers each time.
+    #[cfg(test)]
+    pub fn seeded(seed: u64) -> Self {
+        Self(seed | 1)
+    }
+
     pub fn below(&mut self, most: usize) -> usize {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
