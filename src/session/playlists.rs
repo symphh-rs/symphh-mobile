@@ -81,6 +81,10 @@ impl Session {
         let Some(deleted) = self.notice.take().and_then(|notice| notice.undo) else { return };
         put_back(&mut self.collections.playlists, deleted);
         self.save_collections(cx);
+        if self.notice.is_none() {
+            // What waited behind that line comes now.
+            self.dismiss_notice(cx);
+        }
     }
 }
 

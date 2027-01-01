@@ -200,13 +200,15 @@ pub fn quiet(text: impl Into<SharedString>, p: Palette) -> Div {
 /// Two lines beside a cover: what it is, and whose. Each is cut off where
 /// there is no more room.
 pub fn two_lines(title: impl Into<SharedString>, under: impl Into<SharedString>, title_colour: Hsla, p: Palette) -> Div {
-    v_flex()
-        .flex_1()
-        .min_w_0()
-        .child(
-            div().truncate().text_size(px(14.5)).font_weight(FontWeight::MEDIUM).text_color(title_colour).child(title.into()),
-        )
+    two_lines_of(title, title_colour)
         .child(div().truncate().text_size(px(12.5)).text_color(p.on_surface_variant).child(under.into()))
+}
+
+/// The first of them, for a second that is more than words.
+pub fn two_lines_of(title: impl Into<SharedString>, title_colour: Hsla) -> Div {
+    v_flex().flex_1().min_w_0().child(
+        div().truncate().text_size(px(14.5)).font_weight(FontWeight::MEDIUM).text_color(title_colour).child(title.into()),
+    )
 }
 
 /// The frame of a row: as wide as the page, with a rounded shape of its own

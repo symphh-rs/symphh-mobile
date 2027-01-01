@@ -9,6 +9,7 @@
 //! The rules are the desktop app's. Where a phone differs, it says so.
 
 mod abouts;
+mod along;
 pub mod away;
 mod backup;
 mod equal;
@@ -19,9 +20,11 @@ mod play;
 mod playlists;
 mod shelf;
 pub mod sorts;
+mod standing;
 mod words;
 
 pub use abouts::About;
+pub use along::shortened;
 pub use away::Sleep;
 pub use own::{AlbumsAs, Curve, MiniButtons, Notices, OpensOn, TapPlays, Tab, Twice};
 use playlists::Deleted;
@@ -138,6 +141,8 @@ pub struct Session {
     /// Both as they were last written down.
     written: (Settings, own::Own),
     pub notice: Option<Notice>,
+    /// News that waits until a line with Undo is gone.
+    news: Option<SharedString>,
 
     // Sources and what is in them.
     pub sources: Vec<SourceConfig>,
@@ -226,6 +231,8 @@ pub struct Session {
     listening: Option<Listening>,
     reporter: Reporter,
     told: Instant,
+    /// The app is being closed, and the song's server knows.
+    closed: bool,
     /// Another app or a call took the sound, and it was playing.
     interrupted: bool,
     hearing: away::Hearing,
@@ -241,6 +248,9 @@ pub struct Session {
     /// How many songs in a row could not be played.
     failed: u32,
     dice: Dice,
+    /// Who else listens, and who of them is listened along with. Then the
+    /// queue is their song, and one's own is in here.
+    company: along::Company,
     /// The queue and the place in it as they were last written down.
     saved: (u64, Option<keep::Bookmark>),
 
@@ -300,6 +310,7 @@ impl Session {
             written: (settings.clone(), own.clone()),
             own,
             notice: None,
+            news: None,
             sources,
             status: HashMap::new(),
             library: Library::default(),
@@ -353,6 +364,7 @@ impl Session {
             listening: None,
             reporter: Reporter::start(),
             told: Instant::now(),
+            closed: false,
             interrupted: false,
             hearing: Default::default(),
             sleep: Sleep::Never,
@@ -362,6 +374,7 @@ impl Session {
             on_its_own: false,
             failed: 0,
             dice: Dice::new(),
+            company: Default::default(),
             saved: (0, None),
             lyrics: Lyrics::Unloaded,
             readings: Vec::new(),
@@ -400,6 +413,15 @@ impl Session {
             this.set_playing(true, cx);
         }
 
+        // The app is closed for good. Whether its screen goes first, and this
+        // with it, is not the same everywhere.
+        cx.on_app_quit(|this, _| {
+            this.close();
+            async {}
+        })
+        .detach();
+        cx.on_release(|this, _| this.close()).detach();
+
         // Ten times a second: from one song to the next, and keeping track.
         cx.spawn(async move |this, cx| {
             loop {
@@ -421,8 +443,21 @@ impl Session {
         cx.notify();
     }
 
+    /// The same for what came about by itself. A line with Undo stays: with it
+    /// would go what it can bring back.
+    fn say_after(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        if self.notice.as_ref().is_some_and(|notice| notice.undo.is_some()) {
+            self.news = Some(text.into());
+        } else {
+            self.say(text, cx);
+        }
+    }
+
     pub fn dismiss_notice(&mut self, cx: &mut Context<Self>) {
         self.notice = None;
+        if let Some(text) = self.news.take() {
+            self.say(text, cx);
+        }
         cx.notify();
     }
 
@@ -582,7 +617,7 @@ impl Session {
             // does so with the next play: at once it would take the sound from
             // whoever has it now.
             Event::InterruptionBegan => {
-                self.interrupted |= self.is_going();
+                self.interrupted |= self.is_going() || self.company.goes_along();
                 self.halt(cx);
                 self.deck.output_stopped();
             }
@@ -619,6 +654,7 @@ impl Session {
     /// The app is on the screen again: music may have been put on the phone,
     /// and a server that was out of reach may be there now.
     pub fn came_back(&mut self, cx: &mut Context<Self>) {
+        self.looked_at_again();
         let again: Vec<SourceConfig> = self
             .sources_on()
             .filter(|source| {
@@ -715,17 +751,45 @@ fn first_settings(place: &Place) -> Settings {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
+    use std::sync::{Mutex, MutexGuard};
+
+    use gpui_kit::{AppContext as _, Context};
     use symphh_engine::config::{self, ThemeChoice};
 
     use super::keep::tests::place;
-    use super::{done_without, first_settings, not_loaded, plainly};
+    use super::{Session, done_without, first_settings, not_loaded, plainly};
+    use crate::place::Place;
 
-    /// In one test, as the engine is given its folders only once.
+    /// Give the engine the folders of this test. It has one set of them for
+    /// the whole program, so they are this test's for as long as it holds on.
+    fn folders(place: &Place) -> MutexGuard<'static, ()> {
+        static ONE: Mutex<()> = Mutex::new(());
+        let held = ONE.lock().unwrap_or_else(|broken| broken.into_inner());
+        config::set_dirs(config::Dirs { config: place.config.clone(), data: place.data.clone(), cache: place.cache.clone() });
+        held
+    }
+
+    /// Do something with a session that has nothing in it yet, with no window
+    /// and in folders of its own. Time stands still for it: it has no ticks.
+    pub fn with_session(name: &str, does: impl FnOnce(&mut Session, &mut Context<Session>) + 'static) {
+        let place = place(name);
+        let _held = folders(&place);
+        let home = place.home.clone();
+        gpui_platform::headless().run(move |cx| {
+            gpui_kit::init(cx);
+            let session = cx.new(|cx| Session::start(place, cx));
+            session.update(cx, does);
+            // Not before it runs, or it would not stop.
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+        let _ = std::fs::remove_dir_all(home);
+    }
+
     #[test]
     fn no_file_is_lost_for_being_odd() {
         let place = place("odd-files");
-        config::set_dirs(config::Dirs { config: place.config.clone(), data: place.data.clone(), cache: place.cache.clone() });
+        let _held = folders(&place);
         let file = |name: &str| place.config.join(name);
 
         let first = first_settings(&place);

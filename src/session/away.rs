@@ -223,7 +223,7 @@ impl Session {
         }
         self.interrupted = false;
         // It may be said twice for one pull.
-        let stopped = self.is_going() || self.hearing.stopped;
+        let stopped = self.is_going() || self.company.goes_along() || self.hearing.stopped;
         self.halt(cx);
         self.deck.output_stopped();
         self.hearing.stopped = stopped;
@@ -401,6 +401,8 @@ mod tests {
 
     use super::{Nightfall, Sleep, Tuned, faded, said_sleep, starts};
     use crate::phone::Ears;
+    use crate::session::along::tests::along_with_sam;
+    use crate::session::tests::with_session;
 
     #[test]
     fn a_cable_starts_only_what_it_stopped() {
@@ -490,6 +492,33 @@ mod tests {
         night.stir(Some(15.), 30);
         assert_eq!([14., 1.].map(|left| night.level(Some(left), 30)), [1., 1.]);
         assert_eq!(night.level(None, 30), 1.);
+    }
+
+    #[test]
+    fn listening_along_the_music_goes_on_down_until_somebody_here_presses_play() {
+        with_session("away-along", |session, cx| {
+            along_with_sam(session, cx);
+            session.sleep_after(1, cx);
+            let left = session.sleep_left().expect("it ends with this song");
+            // In the middle of it, as if the fade had begun a while ago.
+            session.own.sleep_fade = left as u32 * 2;
+            session.nightfall.most = left * 2.;
+            session.go_on(cx);
+            assert!(!session.nightfall.stirred, "a call was over");
+            session.set_playing(true, cx);
+            assert!(session.nightfall.stirred, "somebody is awake");
+        });
+    }
+
+    #[test]
+    fn what_is_left_of_their_song_goes_by_their_speed() {
+        with_session("away-speed", |session, cx| {
+            session.settings.playback.speed = 2.;
+            along_with_sam(session, cx);
+            assert_eq!(session.song_left(), 200., "Sam plays it as it is");
+            session.leave_along(cx);
+            assert_eq!(session.song_left(), 79., "one's own, 42 seconds in and twice as fast");
+        });
     }
 
     #[test]

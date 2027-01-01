@@ -14,7 +14,7 @@ use super::controls::{Buttons, SIDE, lit};
 use crate::look::material::{DISPLAY_FONT, Palette};
 use crate::look::parts;
 use crate::look::touch::pulled;
-use crate::screens::{Page, Sheet};
+use crate::screens::{Page, Sheet, along};
 use crate::session::Twice;
 
 /// The size of the song's name, and of one row of it.
@@ -65,6 +65,7 @@ impl NowPlaying {
 
         let (hub, page) = (self.hub.clone(), Page::Album { artist: track.album_artist.clone(), title: track.album.clone() });
         let local = session.source(&track.source_id).is_none_or(|source| matches!(source.kind, SourceKind::Local { .. }));
+        let theirs = session.following().cloned();
         let source = h_flex()
             .flex_none()
             .max_w(relative(0.45))
@@ -91,7 +92,10 @@ impl NowPlaying {
                     .on_click(move |_, window, cx| hub.open(page.clone(), window, cx))
                     .child(div().min_w_0().truncate().child(track.album.clone())),
             )
-            .child(source);
+            .map(|row| match &theirs {
+                Some(theirs) => row.child(along::pill(&self.hub, theirs, p)),
+                None => row.child(source),
+            });
 
         let (key, liked) = (track.key(), session.is_liked(&track.key()));
         let heart = parts::icon_button("like", Lucide::Heart, lit(liked, p), p)
@@ -103,7 +107,7 @@ impl NowPlaying {
 
         let wide = f32::from(room.width);
         let (shift, strength) = self.skip.place(wide);
-        let pushes = session.own.cover_swipe.then(|| {
+        let pushes = (session.own.cover_swipe && theirs.is_none()).then(|| {
             let view = cx.entity().downgrade();
             pulled(&self.skip.aside, move |by, _, _, _, cx| {
                 view.update(cx, |this, cx| {
@@ -261,11 +265,12 @@ impl NowPlaying {
     /// One tap on the cover does nothing. Two do what the settings say. Where
     /// they jump, each further one jumps again.
     fn cover_tapped(&mut self, right: bool, cx: &mut Context<Self>) {
-        let own = &self.hub.session.read(cx).own;
+        let session = self.hub.session.read(cx);
+        let (own, led) = (&session.own, session.following().is_some());
         let (does, by) = (own.cover_twice, own.jump_secs as i32 * if right { 1 } else { -1 });
         let twice = self.tapped.is_some_and(|before| before.elapsed() < TWICE);
         self.tapped = (!twice || does == Twice::Jump).then(Instant::now);
-        if !twice {
+        if !twice || (does == Twice::Jump && led) {
             return;
         }
         self.hub.session.update(cx, |session, cx| match does {

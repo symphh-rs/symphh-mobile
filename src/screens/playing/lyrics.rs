@@ -596,7 +596,7 @@ impl NowPlaying {
         let looks = Looks {
             size: size_of(session.settings.lyrics_size),
             middle: session.own.lyrics_middle,
-            tap: session.own.lyrics_tap,
+            tap: session.own.lyrics_tap && session.following().is_none(),
             timing: self.hub.over.timing.get(),
         };
         let fades = session.settings.lyrics_fade;

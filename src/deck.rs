@@ -521,7 +521,8 @@ impl Runner {
                 if let Some(at) = at {
                     // It is the one that was on, put on again: where that goes
                     // down first, or this one after its first sound, it stops
-                    // for a moment.
+                    // for a moment. Or it is somebody else's that is on there
+                    // already, and would be late.
                     player.set_cuts(0., 0.);
                     player.play(audio, gain, blend);
                     if let Err(err) = player.seek(at) {

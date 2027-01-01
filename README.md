@@ -18,6 +18,8 @@ What is in it:
   over and under Japanese, and a translation; for each song its own or the ones
   found online;
 - a queue you can rearrange, colours taken from the cover;
+- listening along with somebody else on the same Navidrome server (0.62 or
+  later): their song, at the same place in it;
 - a visualiser over the whole screen, with the desktop app's twelve styles, two
   of the phone's own, and lyrics above or below;
 - playing with the screen off, and the lock screen's controls;

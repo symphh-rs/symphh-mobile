@@ -3,6 +3,7 @@
 
 mod add_server;
 mod album;
+mod along;
 mod artist;
 mod home;
 mod library;
@@ -129,6 +130,8 @@ pub enum Sheet {
     Path,
     /// How the music plays: speed, volume and the like.
     Tune,
+    /// Who else listens to what.
+    People,
     /// Asks for a name. `now` is the one there is, or nothing.
     Name { title: SharedString, now: SharedString, button: &'static str, on_done: Rc<dyn Fn(String, &mut Window, &mut App)> },
     /// Asks for a whole number from 1 up to `most`, which `label` tells.
@@ -417,7 +420,10 @@ impl Shell {
 
     fn lived(&mut self, phase: AppLifecyclePhase, cx: &mut Context<Self>) {
         match phase {
-            AppLifecyclePhase::Background => self.away = true,
+            AppLifecyclePhase::Background => {
+                self.away = true;
+                self.hub.session.update(cx, |session, _| session.went_away());
+            }
             AppLifecyclePhase::Active if std::mem::take(&mut self.away) => {
                 self.hub.session.update(cx, |session, cx| session.came_back(cx));
                 cx.notify();
@@ -544,6 +550,7 @@ impl Shell {
             Sheet::Timing => cx.new(|cx| timing_sheet::TimingSheet::new(hub, cx)).into(),
             Sheet::Path => cx.new(|cx| path_sheet::PathSheet::new(hub, cx)).into(),
             Sheet::Tune => cx.new(|cx| tune_sheet::TuneSheet::new(hub, cx)).into(),
+            Sheet::People => cx.new(|cx| along::PeopleSheet::new(hub, cx)).into(),
             sheet => cx.new(|cx| sheets::SheetView::new(hub, sheet, window, cx)).into(),
         });
         self.sheet_shown.go(1.);
@@ -655,12 +662,25 @@ impl Shell {
         let track = session.current()?;
         let part = if track.secs > 0 { (session.position() / track.secs as f32).clamp(0., 1.) } else { 0. };
         let state = if session.is_going() { Lucide::Pause } else { Lucide::Play };
-        let words = parts::two_lines(track.title.clone(), track.artist.clone(), p.on_surface, p);
+        let theirs = session.following();
+        let led = theirs.is_some();
+        let words = match theirs {
+            Some(theirs) => parts::two_lines_of(track.title.clone(), p.on_surface).child(
+                h_flex()
+                    .gap(px(6.))
+                    .text_size(px(12.5))
+                    .text_color(p.primary)
+                    .child(parts::icon(Lucide::Headphones, 13., p.primary))
+                    .child(div().min_w_0().truncate().child(along::said(theirs))),
+            ),
+            None => parts::two_lines(track.title.clone(), track.artist.clone(), p.on_surface, p),
+        };
+        let play = if session.they_paused() { along::OFF } else { 1. };
         let picture = parts::cover(track.cover.as_ref(), &track.album, px(44.), px(10.));
         let shadow = BoxShadow::new(px(0.), px(4.), black().opacity(0.3)).blur_radius(px(16.));
         let (shift, strength) = self.skip.place(wide);
         let buttons = session.own.mini_buttons;
-        let pushes = session.own.mini_swipe.then(|| {
+        let pushes = (session.own.mini_swipe && !led).then(|| {
             let shell = cx.entity().downgrade();
             pulled(&self.skip.aside, move |by, _, bounds, _, cx| {
                 shell
@@ -673,6 +693,11 @@ impl Shell {
                     .ok();
             })
         });
+        // They still take a tap while they do nothing, or it would open the
+        // player behind them.
+        let skip = |id: &'static str, name: Lucide| {
+            parts::icon_button(id, name, p.on_surface.opacity(if led { along::OFF } else { 1. }), p)
+        };
         let mini = h_flex()
             .id("mini")
             .absolute()
@@ -710,7 +735,7 @@ impl Shell {
             )
             .children(pushes)
             .when(buttons == MiniButtons::All, |mini| {
-                mini.child(parts::icon_button("mini-previous", Lucide::SkipBack, p.on_surface, p).on_click(cx.listener(
+                mini.child(skip("mini-previous", Lucide::SkipBack).on_click(cx.listener(
                     |this, _, _, cx| {
                         cx.stop_propagation();
                         this.hub.session.update(cx, |session, cx| session.previous(cx));
@@ -727,7 +752,8 @@ impl Shell {
                     .justify_center()
                     .rounded_full()
                     .bg(p.primary)
-                    .active(|style| style.opacity(0.8))
+                    .opacity(play)
+                    .active(move |style| style.opacity(0.8 * play))
                     .on_click(cx.listener(|this, _, _, cx| {
                         cx.stop_propagation();
                         this.hub.session.update(cx, |session, cx| session.toggle(cx));
@@ -735,7 +761,7 @@ impl Shell {
                     .child(parts::icon(state, 22., p.on_primary)),
             )
             .when(buttons != MiniButtons::Play, |mini| {
-                mini.child(parts::icon_button("mini-next", Lucide::SkipForward, p.on_surface, p).on_click(cx.listener(
+                mini.child(skip("mini-next", Lucide::SkipForward).on_click(cx.listener(
                     |this, _, _, cx| {
                         cx.stop_propagation();
                         this.hub.session.update(cx, |session, cx| session.next(cx));

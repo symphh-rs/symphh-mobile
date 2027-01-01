@@ -107,6 +107,9 @@ pub struct NowPlaying<'a> {
     pub liked: Option<bool>,
     /// The same for the queue being shuffled.
     pub shuffled: Option<bool>,
+    /// Somebody else chooses the songs: there is no skipping here, and no
+    /// going to another place in the song.
+    pub led: bool,
 }
 
 /// Register with the system. Call once, on the main thread, after the app has

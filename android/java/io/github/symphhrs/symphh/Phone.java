@@ -72,6 +72,8 @@ public final class Phone {
     static final int LIKED = 2;
     static final int CAN_SHUFFLE = 4;
     static final int SHUFFLED = 8;
+    /** Somebody else chooses the songs, so there is no skipping and no seeking. */
+    static final int LED = 16;
 
     static final Handler MAIN = new Handler(Looper.getMainLooper());
 
