@@ -1358,7 +1358,9 @@ impl Session {
         // Songs of sources removed or switched off since cannot be played.
         let on = |track: &Track| self.is_on(&track.source_id);
         let place = place.filter(|&place| on(&kept[place]));
+        let asked = was.as_ref().filter(|_| place.is_some()).map_or(0, |was| was.asked_in(&kept, on));
         self.at = place.map_or(0, |place| kept[..place].iter().filter(|track| on(track)).count());
+        self.asked = asked;
         self.queue = kept.into_iter().filter(|track| self.is_on(&track.source_id)).collect();
         self.elapsed = was.as_ref().filter(|_| place.is_some()).map_or(0., |was| was.elapsed as f32);
         self.resume_at = (self.elapsed > 0.).then_some(self.elapsed);
@@ -1374,7 +1376,7 @@ impl Session {
     fn bookmark(&self) -> Option<Bookmark> {
         // The place in the song every five seconds.
         let elapsed = self.elapsed as u32 / 5 * 5;
-        Some(Bookmark { track: self.current()?.key(), at: self.at, elapsed, shuffle: self.shuffle })
+        Some(Bookmark { track: self.current()?.key(), at: self.at, elapsed, shuffle: self.shuffle, asked: self.asked })
     }
 
     /// Keep the queue and the place in it, if they have changed. The place

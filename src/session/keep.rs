@@ -102,6 +102,9 @@ pub struct Bookmark {
     /// Seconds into it.
     pub elapsed: u32,
     pub shuffle: bool,
+    /// How many songs right behind it were asked for with Play next.
+    #[serde(default)]
+    pub asked: usize,
 }
 
 impl Bookmark {
@@ -121,6 +124,15 @@ impl Bookmark {
             Some(track) if is_it(track) => Some(self.at),
             _ => queue.iter().position(is_it),
         }
+    }
+
+    /// How many songs behind it are still asked for, of those that `stays`
+    /// leaves in the queue. None where the queue was another when it was noted.
+    pub fn asked_in(&self, queue: &[Track], stays: impl Fn(&Track) -> bool) -> usize {
+        if self.place_in(queue) != Some(self.at) {
+            return 0;
+        }
+        queue.iter().skip(self.at + 1).take(self.asked).filter(|track| stays(track)).count()
     }
 }
 
@@ -254,10 +266,27 @@ mod tests {
     #[test]
     fn the_bookmark_finds_its_song() {
         let queue = [track("/m/a.mp3"), track("/m/b.mp3"), track("/m/a.mp3")];
-        let mark = |at, path: &str| Bookmark { track: track(path).key(), at, elapsed: 0, shuffle: false };
+        let mark = |at, path: &str| Bookmark { track: track(path).key(), at, elapsed: 0, shuffle: false, asked: 0 };
         assert_eq!(mark(2, "/m/a.mp3").place_in(&queue), Some(2), "the second of two alike");
         assert_eq!(mark(9, "/m/b.mp3").place_in(&queue), Some(1), "the queue was another when it was noted");
         assert_eq!(mark(0, "/m/c.mp3").place_in(&queue), None);
+    }
+
+    #[test]
+    fn songs_asked_for_are_still_known_at_the_next_start() {
+        let queue = ["a", "b", "c", "d", "e"].map(|song| track(&format!("/m/{song}.mp3")));
+        let mark = Bookmark { track: queue[1].key(), at: 1, elapsed: 0, shuffle: true, asked: 2 };
+        let kept = serde_json::to_string(&mark).unwrap();
+        let again: Bookmark = serde_json::from_str(&kept).unwrap();
+        assert_eq!(again.asked_in(&queue, |_| true), 2);
+        assert_eq!(again.asked_in(&queue, |song| song.key() != queue[2].key()), 1, "one went with its source");
+        assert_eq!(again.asked_in(&queue[..3], |_| true), 1, "never more than there are");
+        assert_eq!(again.asked_in(&queue[1..], |_| true), 0, "the queue is another");
+
+        let before = kept.replace(r#","asked":2"#, "");
+        assert_ne!(before, kept);
+        let before: Bookmark = serde_json::from_str(&before).expect("one from the version before");
+        assert_eq!((before.at, before.shuffle, before.asked), (1, true, 0));
     }
 
     #[test]
