@@ -10,7 +10,7 @@ use symphh_engine::secrets;
 use symphh_engine::sources::{self, ServerKind};
 
 use super::keep::{self, Remembered};
-use super::{AlbumSort, Found, PHONE_MUSIC, ServerPlaylists, Session, Status, TrackSort};
+use super::{Found, PHONE_MUSIC, ServerPlaylists, Session, Status};
 use crate::phone;
 
 /// Whether these are the same songs, with the same in them.
@@ -509,33 +509,6 @@ impl Session {
     }
 
     // ---- What the screens list -----------------------------------------
-
-    pub fn tracks_by(&self, sort: TrackSort) -> Vec<usize> {
-        let library = &self.library;
-        match sort {
-            TrackSort::Added => library.recent_tracks.clone(),
-            // The library itself is ordered by artist, album and number.
-            TrackSort::Artist => (0..library.shown_tracks).collect(),
-            TrackSort::Title => {
-                let mut all: Vec<usize> = (0..library.shown_tracks).collect();
-                all.sort_by_cached_key(|&place| library.tracks[place].title.to_lowercase());
-                all
-            }
-        }
-    }
-
-    pub fn albums_by(&self, sort: AlbumSort) -> Vec<usize> {
-        let library = &self.library;
-        match sort {
-            AlbumSort::Added => library.recent_albums.clone(),
-            AlbumSort::Artist => (0..library.shown_albums).collect(),
-            AlbumSort::Title => {
-                let mut all: Vec<usize> = (0..library.shown_albums).collect();
-                all.sort_by_cached_key(|&place| library.albums[place].title.to_lowercase());
-                all
-            }
-        }
-    }
 
     /// Search every source that is on.
     pub fn search(&self, query: &str) -> Found {

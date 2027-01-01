@@ -12,8 +12,8 @@ What is in it:
 
 - one library across all your sources: Navidrome and other Subsonic servers,
   Jellyfin, and music you copy onto the phone;
-- songs, albums, artists, playlists you can fill, rename and delete, and a
-  search over everything;
+- songs, albums and artists in the order you like, playlists you can fill,
+  rename and delete, and a search over everything;
 - lyrics that follow the song, with furigana and a reading in Latin letters
   over and under Japanese, and a translation; for each song its own or the ones
   found online;

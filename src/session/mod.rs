@@ -18,6 +18,7 @@ pub mod own;
 mod play;
 mod playlists;
 mod shelf;
+pub mod sorts;
 mod words;
 
 pub use abouts::About;
@@ -110,20 +111,6 @@ impl Download {
     pub fn part(&self, dictionary: Dictionary) -> f32 {
         (self.got.load(Ordering::Relaxed) as f32 / dictionary.pin().bytes.max(1) as f32).clamp(0., 1.)
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum TrackSort {
-    Added,
-    Title,
-    Artist,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum AlbumSort {
-    Added,
-    Title,
-    Artist,
 }
 
 /// What a search found, as places in the library.

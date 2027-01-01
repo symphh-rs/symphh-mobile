@@ -87,6 +87,20 @@ impl Page {
 /// What to do with the number that was typed.
 type OnNumber = Rc<dyn Fn(u32, &mut Window, &mut App)>;
 
+/// What to do with the order that was picked, and its direction.
+type OnOrder = Rc<dyn Fn(usize, bool, &mut Window, &mut App)>;
+
+/// What a list can be ordered by, and what it is now.
+#[derive(Clone)]
+pub struct Orders {
+    names: Rc<Vec<&'static str>>,
+    chosen: usize,
+    /// The two directions of the chosen one, and whether it is the second.
+    ways: [&'static str; 2],
+    back: bool,
+    on_pick: OnOrder,
+}
+
 /// A panel that comes up from the bottom.
 #[derive(Clone)]
 pub enum Sheet {
@@ -117,6 +131,8 @@ pub enum Sheet {
     Name { title: SharedString, now: SharedString, button: &'static str, on_done: Rc<dyn Fn(String, &mut Window, &mut App)> },
     /// Asks for a whole number from 1 up to `most`, which `label` tells.
     Number { title: SharedString, label: &'static str, most: u32, on_done: OnNumber },
+    /// The orders a list can be in.
+    Order(Orders),
     /// One of a few.
     Pick {
         title: SharedString,

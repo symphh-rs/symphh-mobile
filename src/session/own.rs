@@ -12,6 +12,7 @@ use symphh_engine::equaliser::Band;
 
 use super::away::Tuned;
 use super::keep;
+use super::sorts::{AlbumSort, ArtistSort, TrackSort};
 use crate::phone::Manners;
 use crate::place::Place;
 
@@ -155,6 +156,14 @@ pub struct Own {
     pub compact: bool,
     pub row_covers: bool,
     pub albums_as: AlbumsAs,
+    /// The orders of the three lists in the library, each of which can be
+    /// turned round.
+    pub track_sort: TrackSort,
+    pub track_sort_back: bool,
+    pub album_sort: AlbumSort,
+    pub album_sort_back: bool,
+    pub artist_sort: ArtistSort,
+    pub artist_sort_back: bool,
     /// What a server writes about an artist stands on their page.
     pub artist_words: bool,
     /// The tab the app opens on, and those that are not shown. Home always
@@ -256,6 +265,12 @@ impl Default for Own {
             compact: false,
             row_covers: true,
             albums_as: AlbumsAs::Two,
+            track_sort: TrackSort::Added,
+            track_sort_back: false,
+            album_sort: AlbumSort::Added,
+            album_sort_back: false,
+            artist_sort: ArtistSort::Name,
+            artist_sort_back: false,
             artist_words: true,
             first_tab: Tab::Home,
             hidden_tabs: Vec::new(),
@@ -370,6 +385,7 @@ impl Own {
 #[cfg(test)]
 mod tests {
     use super::super::keep::tests::place;
+    use super::super::sorts::{AlbumSort, ArtistSort, TrackSort};
     use super::{FILE, Notices, Own, Tab};
 
     #[test]
@@ -419,6 +435,29 @@ mod tests {
         assert_eq!((own.artist_words, own.lyrics_roll, own.lyrics_hold, own.sleep_fade), (true, false, 4, 0));
         let other = Own { artist_words: false, lyrics_roll: true, lyrics_hold: 15, sleep_fade: 300, ..own };
         assert_eq!(serde_json::from_str::<Own>(&serde_json::to_string(&other).unwrap()).unwrap(), other);
+    }
+
+    #[test]
+    fn the_orders_of_the_library_are_kept_as_words() {
+        let place = place("own-orders");
+        let own = Own {
+            track_sort: TrackSort::Played,
+            track_sort_back: true,
+            album_sort: AlbumSort::Songs,
+            artist_sort: ArtistSort::Added,
+            artist_sort_back: true,
+            ..Own::default()
+        };
+        own.save(&place).unwrap();
+        assert_eq!(Own::load(&place), own);
+        let file = place.config.join(FILE);
+        let kept = std::fs::read_to_string(&file).unwrap();
+        assert!(kept.contains(r#""track_sort": "played""#) && kept.contains(r#""album_sort": "songs""#), "{kept}");
+
+        // One of a later version, and one that only albums have.
+        std::fs::write(&file, r#"{"album_sort": "mood", "track_sort": "songs", "artist_sort": "songs"}"#).unwrap();
+        assert_eq!(Own::load(&place), Own { artist_sort: ArtistSort::Songs, ..Own::default() });
+        let _ = std::fs::remove_dir_all(place.home);
     }
 
     #[test]

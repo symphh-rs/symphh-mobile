@@ -15,7 +15,7 @@ use symphh_engine::library::{Library, Track, TrackKey};
 
 use super::add_server::Field;
 use super::sources::{self, songs};
-use super::{Hub, Page, Sheet, settings};
+use super::{Hub, Orders, Page, Sheet, settings};
 use crate::look::material::{Material as _, Palette};
 use crate::look::parts::{self, SIDE};
 use crate::look::scrollbar::{self, Scrolls};
@@ -610,24 +610,40 @@ impl SheetView {
     ) -> Div {
         let rows = options.iter().enumerate().map(|(n, option)| {
             let on_pick = on_pick.clone();
-            h_flex()
-                .id(("option", n))
-                .h(px(50.))
-                .px(px(24.))
-                .gap(px(14.))
-                .text_size(px(15.))
-                .active(move |row| row.bg(p.pressed()))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    // Away first: what is picked may bring up another sheet.
-                    if this.finish(cx) {
-                        on_pick(n, window, cx);
-                    }
-                }))
-                .child(div().flex_1().min_w_0().truncate().child(option.clone()))
-                .when(n == chosen, |row| row.child(tick(true, p)))
+            option_row(n, option.clone(), n == chosen, p).on_click(cx.listener(move |this, _, window, cx| {
+                // Away first: what is picked may bring up another sheet.
+                if this.finish(cx) {
+                    on_pick(n, window, cx);
+                }
+            }))
         });
         let rows: Vec<_> = rows.collect();
         v_flex().child(parts::headline(title, 23.).px(SIDE).pb(px(8.))).children(rows)
+    }
+
+    /// The directions of the order there is, and under them all orders.
+    fn draw_order(&self, Orders { names, chosen, ways, back, on_pick }: Orders, p: Palette, cx: &mut Context<Self>) -> Div {
+        let (this, turn) = (cx.weak_entity(), on_pick.clone());
+        let ways = parts::switcher("ways", &ways, Some(usize::from(back)), p, move |way, window, cx| {
+            let gone = this.update(cx, |this, cx| this.finish(cx));
+            if gone.is_ok_and(|gone| gone) {
+                turn(chosen, way == 1, window, cx);
+            }
+        });
+        let rows = names.iter().enumerate().map(|(n, name)| {
+            let on_pick = on_pick.clone();
+            option_row(n, *name, n == chosen, p).on_click(cx.listener(move |this, _, window, cx| {
+                if this.finish(cx) {
+                    // Another one begins the way it is mostly wanted.
+                    on_pick(n, back && n == chosen, window, cx);
+                }
+            }))
+        });
+        let rows: Vec<_> = rows.collect();
+        v_flex()
+            .child(parts::headline("Order", 23.).px(SIDE))
+            .child(div().px(SIDE).pt(px(12.)).pb(px(8.)).child(ways))
+            .children(rows)
     }
 }
 
@@ -651,6 +667,7 @@ impl Render for SheetView {
                 let field = self.name.as_ref().map(|(number, _)| self.draw_name(number, label, "Set", p, window, cx));
                 v_flex().child(parts::headline(title, 23.).px(SIDE).pb(px(8.))).children(field)
             }
+            Sheet::Order(orders) => self.draw_order(orders, p, cx),
             Sheet::Pick { title, options, chosen, on_pick } => self.draw_pick(title, &options, chosen, on_pick, p, cx),
         }
     }
@@ -713,6 +730,19 @@ fn action_in(id: &'static str, icon: Lucide, label: &'static str, icon_colour: H
         .active(move |row| row.bg(p.pressed()))
         .child(parts::icon(icon, 22., icon_colour))
         .child(label)
+}
+
+/// One of a few to pick from.
+fn option_row(n: usize, name: impl Into<SharedString>, on: bool, p: Palette) -> Stateful<Div> {
+    h_flex()
+        .id(("option", n))
+        .h(px(50.))
+        .px(px(24.))
+        .gap(px(14.))
+        .text_size(px(15.))
+        .active(move |row| row.bg(p.pressed()))
+        .child(div().flex_1().min_w_0().truncate().child(name.into()))
+        .when(on, |row| row.child(tick(true, p)))
 }
 
 fn tick(on: bool, p: Palette) -> Div {
