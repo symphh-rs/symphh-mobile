@@ -8,6 +8,7 @@
 //!
 //! The rules are the desktop app's. Where a phone differs, it says so.
 
+mod along;
 pub mod away;
 mod backup;
 mod equal;
@@ -19,6 +20,7 @@ mod shelf;
 mod standing;
 mod words;
 
+pub use along::shortened;
 pub use away::Sleep;
 pub use own::{AlbumsAs, Curve, MiniButtons, Notices, OpensOn, TapPlays, Tab, Twice};
 
@@ -240,6 +242,9 @@ pub struct Session {
     /// How many songs in a row could not be played.
     failed: u32,
     dice: Dice,
+    /// Who else listens, and who of them is listened along with. Then the
+    /// queue is their song, and one's own is in here.
+    company: along::Company,
     /// The queue and the place in it as they were last written down.
     saved: (u64, Option<keep::Bookmark>),
 
@@ -357,6 +362,7 @@ impl Session {
             on_its_own: false,
             failed: 0,
             dice: Dice::new(),
+            company: Default::default(),
             saved: (0, None),
             lyrics: Lyrics::Unloaded,
             readings: Vec::new(),
@@ -579,7 +585,7 @@ impl Session {
             // does so with the next play: at once it would take the sound from
             // whoever has it now.
             Event::InterruptionBegan => {
-                self.interrupted |= self.is_going();
+                self.interrupted |= self.is_going() || self.company.goes_along();
                 self.halt(cx);
                 self.deck.output_stopped();
             }
@@ -616,6 +622,7 @@ impl Session {
     /// The app is on the screen again: music may have been put on the phone,
     /// and a server that was out of reach may be there now.
     pub fn came_back(&mut self, cx: &mut Context<Self>) {
+        self.looked_at_again();
         let again: Vec<SourceConfig> = self
             .sources_on()
             .filter(|source| {

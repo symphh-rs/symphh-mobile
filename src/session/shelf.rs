@@ -292,12 +292,20 @@ impl Session {
         }
         // Songs queued before their covers were here.
         let mut playing = false;
-        for (place, track) in self.queue.iter_mut().enumerate().filter(|(_, track)| track.cover.as_ref().is_none_or(|cover| !cover.exists())) {
-            let known = self.library.by_key.get(&track.key()).and_then(|song| self.library.cover_of(*song));
-            if let Some(cover) = known {
-                track.cover = Some(cover.clone());
-                playing |= place == self.at;
+        let library = &self.library;
+        let adopt = |track: &mut Track| {
+            if track.cover.as_ref().is_some_and(|cover| cover.exists()) {
+                return false;
             }
+            let known = library.by_key.get(&track.key()).and_then(|song| library.cover_of(*song));
+            track.cover = known.cloned().or(track.cover.take());
+            known.is_some()
+        };
+        for (place, track) in self.queue.iter_mut().enumerate() {
+            playing |= adopt(track) && place == self.at;
+        }
+        for track in self.company.kept_mut().into_iter().flat_map(|own| &mut own.queue) {
+            adopt(track);
         }
         if playing {
             self.publish();
@@ -498,7 +506,7 @@ impl Session {
 
     fn covers_in_use(&self) -> HashSet<PathBuf> {
         let library = &self.library;
-        let songs = self.synced.values().chain(self.aside.values()).flatten().chain(&self.queue);
+        let songs = self.synced.values().chain(self.aside.values()).flatten().chain(&self.queue).chain(self.own_queue().0);
         let songs = songs.filter_map(|track| track.cover.as_ref());
         let albums = library.albums.iter().flat_map(|album| &album.cover_candidates);
         let artists = library.artists.iter().flat_map(|artist| artist.members.iter().flatten().chain(&artist.picture));

@@ -12,6 +12,7 @@ use super::NowPlaying;
 use crate::look::material::Palette;
 use crate::look::touch::{Hold, held};
 use crate::look::{parts, seek};
+use crate::screens::along;
 
 /// Room at the sides of the cover, the seek bar and the buttons.
 pub const SIDE: Pixels = px(28.);
@@ -67,7 +68,8 @@ impl NowPlaying {
     /// way above and, over the times, below.
     pub(super) fn draw_seek(&self, p: Palette, cx: &mut Context<Self>) -> Div {
         const BESIDE: Pixels = px(8.);
-        let loaded = self.hub.session.read(cx).loaded();
+        let session = self.hub.session.read(cx);
+        let (loaded, led) = (session.loaded(), session.following().is_some());
         let wave = self.tide.wave(self.reached(cx).0, loaded, p.outline_variant);
         let view = cx.entity().downgrade();
         let hold = held(&self.seek_grasp, |_, _| true, move |hold, at, bounds, _, cx| {
@@ -84,7 +86,8 @@ impl NowPlaying {
             .w_full()
             .h(seek::BAR)
             .child(canvas(|_, _, _| (), move |bounds, _, window, _| wave.paint(bounds, window)).size_full())
-            .child(div().absolute().top(px(-10.)).h(parts::TOUCH).left(-BESIDE).right(-BESIDE).child(hold))
+            // Somebody else chooses the place as well.
+            .when(!led, |bar| bar.child(div().absolute().top(px(-10.)).h(parts::TOUCH).left(-BESIDE).right(-BESIDE).child(hold)))
     }
 
     fn scrubbed(&mut self, hold: Hold, part: f32, cx: &mut Context<Self>) {
@@ -129,6 +132,9 @@ impl NowPlaying {
         };
         let state = if session.is_going() { Lucide::Pause } else { Lucide::Play };
         let (shuffle, repeat) = (session.shuffle, session.repeat());
+        // Somebody else chooses the songs: these do nothing meanwhile.
+        let led = session.following().is_some();
+        let play = if session.they_paused() { along::OFF } else { 1. };
         let side = |id: &'static str, name: Lucide, on: bool| {
             div()
                 .id(id)
@@ -138,8 +144,11 @@ impl NowPlaying {
                 .items_center()
                 .justify_center()
                 .rounded_full()
-                .active(move |style| style.bg(p.pressed()))
-                .child(parts::icon(name, icon, lit(on, p)))
+                .map(|button| match led {
+                    true => button.opacity(along::OFF),
+                    false => button.active(move |style| style.bg(p.pressed())),
+                })
+                .child(parts::icon(name, icon, lit(on && !led, p)))
         };
         let skip = |id: &'static str, name: Lucide| {
             div()
@@ -149,7 +158,10 @@ impl NowPlaying {
                 .flex()
                 .items_center()
                 .justify_center()
-                .active(|style| style.opacity(0.7))
+                .map(|button| match led {
+                    true => button.opacity(along::OFF),
+                    false => button.active(|style| style.opacity(0.7)),
+                })
                 .child(
                     div()
                         .size(px(round))
@@ -184,7 +196,8 @@ impl NowPlaying {
                     .justify_center()
                     .rounded_full()
                     .bg(p.primary)
-                    .active(|style| style.opacity(0.8))
+                    .opacity(play)
+                    .active(move |style| style.opacity(0.8 * play))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.hub.session.update(cx, |session, cx| session.toggle(cx));
                     }))

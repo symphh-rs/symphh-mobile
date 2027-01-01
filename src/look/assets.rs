@@ -13,7 +13,7 @@ gpui_kit::assets::icon_assets!(
         EllipsisVertical, Eye, EyeOff, FileMusic, Folder, Github, Globe, GripVertical, HardDrive, Headphones, Heart, HeartOff, House,
         Images, Info, Languages, Library, ListEnd, ListMusic, ListPlus, ListStart, MicVocal, Monitor, Moon, Music, Music4,
         Palette, Pause, Play, Plus, RefreshCw, Repeat, Repeat1, RotateCcw, Search, Server, Settings, Shuffle, SkipBack,
-        SkipForward, SlidersHorizontal, Smartphone, Tags, TextQuote, Timer, Trash, Volume2, WholeWord, X,
+        SkipForward, SlidersHorizontal, Smartphone, Tags, TextQuote, Timer, Trash, Users, Volume2, WholeWord, X,
     ]
 );
 

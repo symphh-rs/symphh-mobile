@@ -39,6 +39,7 @@ const CAN_LIKE: i32 = 1;
 const LIKED: i32 = 2;
 const CAN_SHUFFLE: i32 = 4;
 const SHUFFLED: i32 = 8;
+const LED: i32 = 16;
 
 /// Run `call` with the class `Phone`, on any thread.
 fn phone<T>(call: impl FnOnce(&mut Env<'_>, &JClass<'_>) -> jni::errors::Result<T>) -> Result<T, String> {
@@ -280,7 +281,7 @@ struct About {
 /// The buttons there are, and whether each is on.
 fn buttons(now: &NowPlaying) -> i32 {
     let bits = |state: Option<bool>, there: i32, on: i32| state.map_or(0, |is| there | if is { on } else { 0 });
-    bits(now.liked, CAN_LIKE, LIKED) | bits(now.shuffled, CAN_SHUFFLE, SHUFFLED)
+    bits(now.liked, CAN_LIKE, LIKED) | bits(now.shuffled, CAN_SHUFFLE, SHUFFLED) | if now.led { LED } else { 0 }
 }
 
 impl Told {

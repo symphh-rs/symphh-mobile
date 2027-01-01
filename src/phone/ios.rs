@@ -262,6 +262,19 @@ struct About {
     speed: f32,
     /// The cover's file, once there is a picture of it.
     cover: Option<PathBuf>,
+    led: bool,
+}
+
+/// Offer the buttons for other songs and places, or grey them out.
+fn offer_moves(on: bool) {
+    // SAFETY: the one command centre of the app and its commands, which the
+    // system makes and keeps.
+    unsafe {
+        let centre = MPRemoteCommandCenter::sharedCommandCenter();
+        centre.nextTrackCommand().setEnabled(on);
+        centre.previousTrackCommand().setEnabled(on);
+        centre.changePlaybackPositionCommand().setEnabled(on);
+    }
 }
 
 pub fn show(now: Option<NowPlaying>) {
@@ -271,7 +284,10 @@ pub fn show(now: Option<NowPlaying>) {
 impl Shown {
     fn tell(&mut self, now: Option<NowPlaying>) {
         let Some(now) = now else {
-            if self.song.take().is_some() {
+            if let Some(told) = self.song.take() {
+                if told.about.led {
+                    offer_moves(true);
+                }
                 // SAFETY: the system's one centre for this app; nothing at all
                 // is what clears it.
                 unsafe { MPNowPlayingInfoCenter::defaultCenter().setNowPlayingInfo(None) };
@@ -287,6 +303,7 @@ impl Shown {
             rate: if now.playing { now.speed } else { 0. },
             speed: now.speed,
             cover: now.cover.filter(|_| picture.is_some()).map(Path::to_path_buf),
+            led: now.led,
         };
         let known = self.song.as_ref().is_some_and(|told| {
             let counted = told.position + told.when.elapsed().as_secs_f32() * told.about.rate;
@@ -294,6 +311,9 @@ impl Shown {
         });
         if known {
             return;
+        }
+        if self.song.as_ref().is_some_and(|told| told.about.led) != now.led {
+            offer_moves(!now.led);
         }
 
         // The state of play is not among these: Apple's `playbackState` counts

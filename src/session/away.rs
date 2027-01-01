@@ -134,7 +134,7 @@ impl Session {
         }
         self.interrupted = false;
         // It may be said twice for one pull.
-        let stopped = self.is_going() || self.hearing.stopped;
+        let stopped = self.is_going() || self.company.goes_along() || self.hearing.stopped;
         self.halt(cx);
         self.deck.output_stopped();
         self.hearing.stopped = stopped;

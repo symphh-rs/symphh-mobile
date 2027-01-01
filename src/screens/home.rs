@@ -14,7 +14,7 @@ use symphh_engine::library::{Album, Track, TrackKey};
 use symphh_engine::words::plural;
 
 use super::lists::{self, GAP, TILE, facts};
-use super::{Hub, Page};
+use super::{Hub, Page, along};
 use crate::mixes::Mix;
 use crate::look::material::{Material as _, Palette};
 use crate::look::parts::{self, SIDE};
@@ -520,6 +520,7 @@ impl Home {
         };
         let sources = icon("sources", Lucide::Server, Page::Sources);
         let settings = icon("settings", Lucide::Settings, Page::Settings);
+        let people = along::button(&self.hub, session, p);
         let shown = counts.is_some();
         let own = &session.own;
         let sign = own.home_sign && shown;
@@ -530,19 +531,20 @@ impl Home {
             .w_full()
             .pt(px(6.))
             .map(|head| match sign {
-                // The app's sign in the middle, and an icon on each side.
+                // The app's sign in the middle, and icons on each side, which
+                // has room for two whether they are there or not.
                 true => head.child(
                     h_flex()
                         .w_full()
                         .px(px(12.))
                         .items_start()
                         .justify_between()
-                        .child(sources)
+                        .child(h_flex().flex_none().w(parts::TOUCH * 2.).child(sources))
                         .child(svg().path("icons/symphh.svg").mt(px(12.)).mb(px(8.)).size(px(100.)).text_color(p.primary))
-                        .child(settings),
+                        .child(h_flex().flex_none().w(parts::TOUCH * 2.).justify_end().children(people).child(settings)),
                 ),
                 false => head.child(
-                    h_flex().w_full().pl(SIDE).pr(px(16.)).child(parts::headline("Home", 30.).flex_1()).child(sources).child(settings),
+                    h_flex().w_full().pl(SIDE).pr(px(16.)).child(parts::headline("Home", 30.).flex_1()).child(sources).children(people).child(settings),
                 ),
             })
             .children(lines)

@@ -23,7 +23,7 @@ use crate::look::scrollbar::{self, Scrolls};
 use crate::look::seek::settled;
 use crate::look::touch::{Aside, Grasp, Hold, held, pulled};
 use crate::screens::Sheet;
-use crate::session::Session;
+use crate::session::{Session, shortened};
 
 /// How wide the strip at the right is that a finger takes hold of.
 const GRIP: Pixels = px(52.);
@@ -100,6 +100,9 @@ impl Shown {
 
 pub struct QueuePane {
     scroll: UniformListScrollHandle,
+    /// Somebody else chooses the songs, and the list of it then.
+    led: bool,
+    led_scroll: UniformListScrollHandle,
     /// The queue as this last saw it, and how long it plays.
     rev: u64,
     count: SharedString,
@@ -117,6 +120,8 @@ impl QueuePane {
     pub fn new() -> Self {
         Self {
             scroll: UniformListScrollHandle::new(),
+            led: false,
+            led_scroll: UniformListScrollHandle::new(),
             rev: u64::MAX,
             count: SharedString::default(),
             shown: Shown { from: 0, most: None },
@@ -148,8 +153,14 @@ impl QueuePane {
     /// The session changed. A queue that is not the one a finger works on any
     /// more takes the row out of its hand.
     pub fn heard(&mut self, session: &Session) {
-        // The music has gone on to a song that is not among those shown.
-        if !self.shown.has(session.at) {
+        let led = session.following().is_some();
+        if led && !self.led {
+            self.led_scroll = UniformListScrollHandle::new();
+        }
+        let back = std::mem::replace(&mut self.led, led) && !led;
+        // The music has gone on to a song that is not among those shown, or
+        // one's own queue is back.
+        if back || !self.shown.has(session.at) {
             self.opened(session);
         }
         if self.rev == session.queue_rev {
@@ -314,7 +325,11 @@ fn goes_out(x: f32, width: f32) -> bool {
 
 impl NowPlaying {
     pub(super) fn draw_queue(&mut self, seconds: f32, width: Pixels, p: Palette, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let count = self.queue.shown.rows(self.hub.session.read(cx).queue.len());
+        let session = self.hub.session.read(cx);
+        if let Some(theirs) = session.following() {
+            return self.draw_led(shortened(&theirs.user, 24), p, cx);
+        }
+        let count = self.queue.shown.rows(session.queue.len());
         let (moving, gone) = self.queue.step(seconds, count);
         if moving {
             window.request_animation_frame();
@@ -341,6 +356,71 @@ impl NowPlaying {
             )
             .child(self.draw_songs(p, cx))
             .child(self.draw_small_controls(p, cx))
+    }
+
+    /// The queue while somebody else chooses the songs: theirs, and one's own
+    /// for later.
+    fn draw_led(&self, name: String, p: Palette, cx: &mut Context<Self>) -> Div {
+        let (own, at) = self.hub.session.read(cx).own_queue();
+        let rows = match own.len().saturating_sub(at) {
+            0 => 1,
+            own => own + 2,
+        };
+        let list = uniform_list(
+            "led-songs",
+            rows,
+            cx.processor(|this, range: std::ops::Range<usize>, _, cx| range.map(|n| this.draw_led_row(n, cx)).collect()),
+        )
+        .track_scroll(&self.queue.led_scroll)
+        .size_full();
+        let leave = parts::pill("leave-queue", None, "Leave", true, p).flex_none().h(px(40.)).px(px(18.)).on_click(cx.listener(
+            |this, _, _, cx| this.hub.session.update(cx, |session, cx| session.leave_along(cx)),
+        ));
+        let bar = scrollbar::bar(Scrolls::Page(self.queue.led_scroll.0.borrow().base_handle.clone()), px(0.)).beside();
+        v_flex()
+            .size_full()
+            .child(
+                self.head()
+                    .pr(px(16.))
+                    .child(self.draw_close(p))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(parts::headline(format!("With {name}"), 21.).truncate())
+                            .child(parts::quiet("They choose the songs", p).text_size(px(12.5))),
+                    )
+                    .child(leave),
+            )
+            .child(div().relative().flex_1().min_h_0().w_full().overflow_hidden().child(list).child(bar))
+            .child(self.draw_small_controls(p, cx))
+    }
+
+    /// Their song comes first, then a heading, then one's own songs from the
+    /// one that was on.
+    fn draw_led_row(&self, n: usize, cx: &mut Context<Self>) -> AnyElement {
+        let p = cx.m3();
+        let session = self.hub.session.read(cx);
+        let frame = div().w_full().h(parts::row_height());
+        if n == 1 {
+            let heading = parts::headline("Yours, when you leave", 16.);
+            return frame.flex().items_end().px(SIDE).pb(px(8.)).child(heading).into_any_element();
+        }
+        let (own, at) = session.own_queue();
+        let track = if n == 0 { session.current() } else { own.get(at + n - 2) };
+        let Some(track) = track else { return frame.into_any_element() };
+        let words = parts::two_lines(track.title.clone(), track.artist.clone(), if n == 0 { p.primary } else { p.on_surface }, p);
+        let cover = parts::cover(track.cover.as_ref(), &track.album, px(46.), px(9.));
+        if n > 0 {
+            let row = h_flex().size_full().px(px(18.)).gap_3().opacity(0.5);
+            return frame.child(row.child(cover).child(words)).into_any_element();
+        }
+        let (menu, pressed) = (self.hub.clone(), Box::new(track.clone()));
+        let row = parts::row("led-song", true, p).child(cover).child(words);
+        let row = parts::long_press(row, move |window, cx| {
+            menu.sheet(Sheet::Song { track: pressed.clone(), queued: Some(0) }, window, cx);
+        });
+        frame.child(row).into_any_element()
     }
 
     fn draw_songs(&self, p: Palette, cx: &mut Context<Self>) -> Div {

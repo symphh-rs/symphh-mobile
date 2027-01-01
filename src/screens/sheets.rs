@@ -543,7 +543,7 @@ impl Render for SheetView {
             Sheet::Source(id) => self.draw_source(&id, p, cx),
             Sheet::Dictionary => self.draw_dictionary(p, cx),
             // These have views of their own.
-            Sheet::Visual | Sheet::Timing | Sheet::Path | Sheet::Tune => v_flex(),
+            Sheet::Visual | Sheet::Timing | Sheet::Path | Sheet::Tune | Sheet::People => v_flex(),
             Sheet::Name { title, button, .. } => {
                 let field = self.name.as_ref().map(|(name, _)| self.draw_name(name, button, p, window, cx));
                 v_flex().child(parts::headline(title, 23.).px(SIDE).pb(px(8.))).children(field)

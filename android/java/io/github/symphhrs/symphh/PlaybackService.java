@@ -170,11 +170,14 @@ public final class PlaybackService extends Service {
             coverIsNew = false;
         }
         told = now;
+        long actions = PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE
+                | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_STOP;
+        if (!now.has(Phone.LED)) {
+            actions |= PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS
+                    | PlaybackState.ACTION_SEEK_TO;
+        }
         PlaybackState.Builder state = new PlaybackState.Builder()
-                .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE
-                        | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_SKIP_TO_NEXT
-                        | PlaybackState.ACTION_SKIP_TO_PREVIOUS | PlaybackState.ACTION_SEEK_TO
-                        | PlaybackState.ACTION_STOP)
+                .setActions(actions)
                 .setState(now.playing ? PlaybackState.STATE_PLAYING
                                 : now.going ? PlaybackState.STATE_BUFFERING : PlaybackState.STATE_PAUSED,
                         now.positionMs, now.playing ? now.speed : 0, now.at);
@@ -221,6 +224,7 @@ public final class PlaybackService extends Service {
     }
 
     private Notification notification(Phone.Song now) {
+        boolean led = now.has(Phone.LED);
         Notification.Builder builder = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.playing)
                 .setContentTitle(now.title)
@@ -231,16 +235,16 @@ public final class PlaybackService extends Service {
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setShowWhen(false)
                 .setOngoing(now.going)
-                .setDeleteIntent(presses("close"))
-                // Up to Android 12 these are the buttons. Later ones go by the session.
-                .addAction(button(R.drawable.previous, "Previous", "previous"))
-                .addAction(now.going
-                        ? button(R.drawable.pause, "Pause", "pause")
-                        : button(R.drawable.play, "Play", "play"))
-                .addAction(button(R.drawable.next, "Next", "next"))
-                .setStyle(new Notification.MediaStyle()
-                        .setMediaSession(session.getSessionToken())
-                        .setShowActionsInCompactView(0, 1, 2));
+                .setDeleteIntent(presses("close"));
+        // Up to Android 12 these are the buttons. Later ones go by the session.
+        if (!led) builder.addAction(button(R.drawable.previous, "Previous", "previous"));
+        builder.addAction(now.going
+                ? button(R.drawable.pause, "Pause", "pause")
+                : button(R.drawable.play, "Play", "play"));
+        if (!led) builder.addAction(button(R.drawable.next, "Next", "next"));
+        builder.setStyle(new Notification.MediaStyle()
+                .setMediaSession(session.getSessionToken())
+                .setShowActionsInCompactView(led ? new int[] {0} : new int[] {0, 1, 2}));
         if (now.has(Phone.CAN_LIKE)) builder.addAction(button(heart(now), likes(now), "like"));
         if (now.has(Phone.CAN_SHUFFLE)) builder.addAction(button(arrows(now), shuffles(now), "shuffle"));
         if (cover != null) builder.setLargeIcon(cover);
