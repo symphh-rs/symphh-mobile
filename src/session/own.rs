@@ -2,7 +2,8 @@
 //! are the engine's `Settings`.
 
 use std::io::ErrorKind;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
@@ -352,9 +353,18 @@ impl Own {
 
 const FILE: &str = "phone.json";
 
-/// The file is there and could not be read. It may well be whole, so nothing
-/// is saved over it while the app runs.
-static UNREAD: AtomicBool = AtomicBool::new(false);
+/// Files that are there and could not be read. They may well be whole, so
+/// nothing is saved over them while the app runs.
+static UNREAD: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Remember whether a file could be read.
+fn note(path: &Path, read: bool) {
+    let mut unread = UNREAD.lock().unwrap_or_else(PoisonError::into_inner);
+    unread.retain(|other| other != path);
+    if !read {
+        unread.push(path.to_path_buf());
+    }
+}
 
 impl Own {
     /// With them, what to tell of the file where not all of it could be read.
@@ -362,7 +372,7 @@ impl Own {
         let file = place.config.join(FILE);
         let read = std::fs::read(&file);
         let unread = read.as_ref().is_err_and(|err| err.kind() != ErrorKind::NotFound);
-        UNREAD.store(unread, Ordering::Relaxed);
+        note(&file, !unread);
         let bytes = match read {
             Ok(bytes) => bytes,
             Err(err) => {
@@ -380,7 +390,7 @@ impl Own {
         log::warn!("not all of the phone's own settings could be read: {err}");
         let (own, partly) = Self::as_far_as_it_reads(&bytes);
         let aside = keep::set_aside(&file);
-        UNREAD.store(aside.is_none(), Ordering::Relaxed);
+        note(&file, aside.is_some());
         // What could be read takes its place right away, or it would be gone
         // with the next start.
         if let Err(err) = own.save(place) {
@@ -403,7 +413,7 @@ impl Own {
 
     pub fn save(&self, place: &Place) -> Result<()> {
         let file = place.config.join(FILE);
-        if UNREAD.load(Ordering::Relaxed) {
+        if UNREAD.lock().unwrap_or_else(PoisonError::into_inner).contains(&file) {
             bail!("{} could not be read, so nothing is saved in its place", file.display());
         }
         keep::write(&file, &serde_json::to_string_pretty(self)?)
@@ -447,6 +457,9 @@ mod tests {
         assert_eq!(load(&place), Own::default());
         assert!(own.save(&place).unwrap_err().to_string().ends_with("could not be read, so nothing is saved in its place"));
         assert!(file.is_dir());
+        let other = super::super::keep::tests::place("own-settings-other");
+        own.save(&other).expect("only the file that could not be read is left alone");
+        let _ = std::fs::remove_dir_all(other.home);
         std::fs::remove_dir(&file).unwrap();
         load(&place);
         own.save(&place).unwrap();
