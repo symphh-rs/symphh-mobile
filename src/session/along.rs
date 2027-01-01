@@ -430,6 +430,8 @@ impl Session {
         }
         self.forget_stops();
         self.stir();
+        // That one's own queue is back is no news any more.
+        self.news = None;
         let kept = match self.company.following.take() {
             // From one person to another: the queue kept is still one's own.
             Some(before) => before.kept,
@@ -921,6 +923,21 @@ pub(super) mod tests {
             along_with_sam(session, cx);
             session.they_left(cx);
             assert!(said(session).is_some(), "with nothing to wait for it is said at once");
+        });
+    }
+
+    #[test]
+    fn old_news_is_not_said_once_somebody_is_joined_again() {
+        with_session("along-old-news", |session, cx| {
+            along_with_sam(session, cx);
+            session.new_playlist("Mix", &[], cx);
+            let id = session.collections.playlists[0].id.clone();
+            session.delete_playlist(&id, cx);
+            session.they_left(cx);
+            session.listen_along(on("home", "alex", "web", true), cx);
+            assert!(session.notice.as_ref().is_some_and(|notice| notice.undo.is_some()), "it can still be brought back");
+            session.dismiss_notice(cx);
+            assert!(session.notice.is_none(), "one's own queue is not back");
         });
     }
 
