@@ -29,7 +29,7 @@ use crate::look::seek::Tide;
 use crate::look::skip::Skip;
 use crate::look::touch::Grasp;
 use crate::phone;
-use crate::session::{Lyrics, OpensOn, Session};
+use crate::session::{Lyrics, OpensOn, Own, Session};
 
 /// How lively colours flow while nobody listens to the sound itself.
 const QUIET_ENERGY: f32 = 0.33;
@@ -54,6 +54,32 @@ impl Shows {
         (Self::Queue, "Queue", Lucide::ListMusic),
         (Self::Visual, "Visualiser", Lucide::AudioLines),
     ];
+
+    /// The page that is meant in the settings. Nothing for whatever page it
+    /// was the last time.
+    fn of(side: OpensOn) -> Option<Self> {
+        match side {
+            OpensOn::Last => None,
+            OpensOn::Player => Some(Self::Player),
+            OpensOn::Lyrics => Some(Self::Lyrics),
+            OpensOn::Queue => Some(Self::Queue),
+            OpensOn::Visualiser => Some(Self::Visual),
+        }
+    }
+
+    fn side(self) -> OpensOn {
+        match self {
+            Self::Player => OpensOn::Player,
+            Self::Lyrics => OpensOn::Lyrics,
+            Self::Queue => OpensOn::Queue,
+            Self::Visual => OpensOn::Visualiser,
+        }
+    }
+
+    /// What was the last page when the app is started.
+    fn at_start(own: &Own) -> Self {
+        own.keeps_side.then_some(own.last_side).and_then(Self::of).unwrap_or(Self::Player)
+    }
 }
 
 pub struct NowPlaying {
@@ -72,6 +98,8 @@ pub struct NowPlaying {
     /// Where a finger holds the seek bar, 0..=1.
     scrub: Option<f32>,
     seek_grasp: Grasp,
+    /// Who holds Previous or Next.
+    skip_grasp: Grasp,
     /// The cover pushed sideways, to another song.
     skip: Skip,
     /// When the cover was tapped last, and when two taps liked the song.
@@ -97,15 +125,19 @@ impl NowPlaying {
             let tell = |_: AnyView, window: &mut Window, cx: &mut App| {
                 view.update(cx, |this, cx| {
                     this.away = away;
+                    if away {
+                        this.let_go(cx);
+                    }
                     this.settle(window, cx);
                 })
                 .ok();
             };
             handle.update(cx, tell).ok();
         });
+        let shows = Shows::at_start(&hub.session.read(cx).own);
         Self {
             hub,
-            shows: Shows::Player,
+            shows,
             open: false,
             away: false,
             awake: false,
@@ -114,6 +146,7 @@ impl NowPlaying {
             tide: Tide::new(),
             scrub: None,
             seek_grasp: Grasp::default(),
+            skip_grasp: Grasp::default(),
             skip: Skip::new(),
             tapped: None,
             liked: None,
@@ -130,14 +163,10 @@ impl NowPlaying {
     pub fn set_open(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.open = open;
         if open {
-            self.shows = match self.hub.session.read(cx).own.opens_on {
-                OpensOn::Last => self.shows,
-                OpensOn::Player => Shows::Player,
-                OpensOn::Lyrics => Shows::Lyrics,
-                OpensOn::Queue => Shows::Queue,
-                OpensOn::Visualiser => Shows::Visual,
-            };
+            self.shows = Shows::of(self.hub.session.read(cx).own.opens_on).unwrap_or(self.shows);
             self.turned_to(cx);
+        } else {
+            self.let_go(cx);
         }
         self.settle(window, cx);
     }
@@ -153,13 +182,15 @@ impl NowPlaying {
             return;
         }
         self.shows = shows;
-        self.let_go();
+        self.let_go(cx);
         self.turned_to(cx);
         self.settle(window, cx);
     }
 
     /// One of the four comes to be seen.
     fn turned_to(&mut self, cx: &mut Context<Self>) {
+        let side = self.shows.side();
+        self.hub.session.update(cx, |session, cx| session.note_side(side, cx));
         let session = self.hub.session.read(cx);
         self.queue.heard(session);
         match self.shows {
@@ -171,9 +202,12 @@ impl NowPlaying {
         cx.notify();
     }
 
-    fn let_go(&mut self) {
+    /// What a finger still does on the seek bar or a button counts no more.
+    fn let_go(&mut self, cx: &mut Context<Self>) {
         self.scrub = None;
         self.seek_grasp.let_go();
+        self.skip_grasp.let_go();
+        self.hub.session.update(cx, |session, cx| session.unwind(cx));
     }
 
     /// The session changed.
@@ -182,7 +216,7 @@ impl NowPlaying {
         if self.song_no != session.song_no {
             self.song_no = session.song_no;
             // A finger on the bar held a place in the song before.
-            self.let_go();
+            self.let_go(cx);
         }
         let session = self.hub.session.read(cx);
         self.queue.heard(session);
@@ -327,5 +361,20 @@ impl Render for NowPlaying {
                 false => all.child(div().absolute().top(insets.top).left_0().w_full().h(room.height).child(body)),
             })
             .children(switcher)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{OpensOn, Own, Shows};
+
+    #[test]
+    fn the_last_page_is_the_first_after_a_restart_only_where_it_is_kept() {
+        let own = Own { last_side: OpensOn::Lyrics, ..Own::default() };
+        assert_eq!(Shows::at_start(&own), Shows::Player);
+        let kept = Own { keeps_side: true, ..own };
+        assert_eq!(Shows::at_start(&kept), Shows::Lyrics);
+        assert_eq!(Shows::at_start(&Own { last_side: OpensOn::Last, ..kept }), Shows::Player, "that is no page");
+        assert!(Shows::ALL.iter().all(|(shows, ..)| Shows::of(shows.side()) == Some(*shows)));
     }
 }

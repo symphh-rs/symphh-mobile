@@ -118,6 +118,9 @@ impl Session {
 
     /// Seconds into the song, to the fraction.
     pub fn position(&self) -> f32 {
+        if let Some(to) = self.wound_to() {
+            return to;
+        }
         if !self.playing || self.loading {
             return self.elapsed;
         }
@@ -595,7 +598,10 @@ impl Session {
                 listening.moved_to(at);
             }
         }
-        self.publish();
+        // Winding ends with it, once.
+        if self.wind.is_none() {
+            self.publish();
+        }
         cx.notify();
     }
 
@@ -606,6 +612,7 @@ impl Session {
         self.playing = false;
         self.loading = false;
         self.elapsed = 0.;
+        self.wind = None;
         self.next_up = None;
         self.lined_up = None;
         self.keep_hold(None);
@@ -628,6 +635,7 @@ impl Session {
         self.hurried = self.put_on_at.replace(Instant::now()).is_some_and(|before| before.elapsed() < HURRY);
         self.taken_up = None;
         self.elapsed = 0.;
+        self.wind = None;
         self.lined_up = None;
         self.next_up = None;
         self.in_order = in_order(&self.queue, self.at, self.shuffle);
@@ -1081,11 +1089,14 @@ impl Session {
     pub(super) fn tick(&mut self, cx: &mut Context<Self>) {
         self.follow_arrival(cx);
         self.show_arrival(cx);
+        self.follow_wind(cx);
         self.follow_sound(cx);
         self.follow_wait(cx);
         self.look_at_clock(cx);
         self.fade_to_sleep();
-        self.save_queue(cx);
+        if self.wind.is_none() {
+            self.save_queue(cx);
+        }
         if self.told.elapsed() >= STILL_PLAYING_EVERY {
             let jellyfin = self.listening.as_ref().filter(|l| matches!(l.track.locator, Locator::Jellyfin(_)));
             if let Some(what) = jellyfin.map(|listening| listening.still(!self.playing)) {
@@ -1247,6 +1258,10 @@ impl Session {
             self.tell(what);
         }
 
+        if self.wind.is_some() {
+            // Wound near its end, the song may as well be wound back again.
+            return;
+        }
         let secs = self.length();
         // Nothing is to follow a song that the music ends with.
         let Some(next) = self.next_up.filter(|_| secs > 0. && self.sleep != Sleep::AfterSongs(1)) else { return };

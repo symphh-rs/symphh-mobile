@@ -119,6 +119,77 @@ pub fn held(
         .size_full()
 }
 
+/// A layer to lay over a button that does more for as long as a finger rests
+/// on it, or the mouse's other button. `starts` says whether it does: if not,
+/// the finger has only tapped the button once it is lifted. `ends` is told
+/// when it is lifted, goes off the button, or is taken away by the system.
+pub fn rests(
+    grasp: &Grasp,
+    starts: impl Fn(&mut App) -> bool + 'static,
+    ends: impl Fn(&mut App) + 'static,
+) -> impl IntoElement {
+    /// A thumb that rests is not still.
+    const NEAR: Pixels = px(24.);
+    let grasp = grasp.0.clone();
+    let listen = move |bounds: Bounds<Pixels>, hitbox: Hitbox, window: &mut Window, _: &mut App| {
+        let (starts, ends) = (Rc::new(starts), Rc::new(ends));
+        let left = move |at: Point<Pixels>| !bounds.dilate(NEAR).contains(&at);
+        window.on_mouse_event({
+            let (grasp, hitbox, starts, ends) = (grasp.clone(), hitbox.clone(), starts.clone(), ends.clone());
+            move |event: &LongPressEvent, phase, window, cx| {
+                if !phase.bubble() {
+                    return;
+                }
+                let finger = Some(Who::Finger(event.start_position));
+                if event.phase == TouchPhase::Started {
+                    if !window.default_prevented() && hitbox.is_hovered(window) && starts(cx) {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        grasp.set(finger);
+                    }
+                } else if grasp.get() == finger && (event.phase != TouchPhase::Moved || left(event.position)) {
+                    grasp.set(None);
+                    ends(cx);
+                }
+            }
+        });
+        window.on_mouse_event({
+            let (grasp, starts) = (grasp.clone(), starts.clone());
+            move |event: &MouseDownEvent, phase, window, cx| {
+                let ours = phase.bubble() && event.button == MouseButton::Right && hitbox.is_hovered(window);
+                if ours && starts(cx) {
+                    cx.stop_propagation();
+                    grasp.set(Some(Who::Mouse));
+                }
+            }
+        });
+        let over = move |cx: &mut App| {
+            if grasp.get() == Some(Who::Mouse) {
+                grasp.set(None);
+                ends(cx);
+            }
+        };
+        window.on_mouse_event({
+            let over = over.clone();
+            move |event: &MouseMoveEvent, phase, _, cx| {
+                if phase.bubble() && left(event.position) {
+                    over(cx);
+                }
+            }
+        });
+        window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+            if phase.bubble() && event.button == MouseButton::Right {
+                over(cx);
+            }
+        });
+    };
+    canvas(|bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal), listen)
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+}
+
 #[derive(Clone, Copy, Default, PartialEq)]
 enum Way {
     /// A finger moves, and it is not clear yet which way.

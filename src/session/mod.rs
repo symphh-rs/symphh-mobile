@@ -19,11 +19,12 @@ mod play;
 mod playlists;
 mod shelf;
 pub mod sorts;
+mod wind;
 mod words;
 
 pub use abouts::About;
 pub use away::Sleep;
-pub use own::{AlbumsAs, Curve, MiniButtons, Notices, OpensOn, TapPlays, Tab, Twice};
+pub use own::{AlbumsAs, Curve, MiniButtons, Notices, OpensOn, Own, TapPlays, Tab, Twice};
 use playlists::Deleted;
 
 use std::collections::{HashMap, HashSet};
@@ -191,6 +192,8 @@ pub struct Session {
     /// came, by which it may be levelled, and the same for the one lined up.
     in_order: bool,
     next_in_order: bool,
+    /// Previous or Next is held.
+    wind: Option<wind::Wind>,
     preloaded: Option<(TrackKey, Option<Conversion>, sources::Fetched)>,
     preloading: Option<(TrackKey, Option<Conversion>)>,
     /// The fetching of the song that is on, and of the one to follow, while
@@ -333,6 +336,7 @@ impl Session {
             next_failed: false,
             in_order: false,
             next_in_order: false,
+            wind: None,
             preloaded: None,
             preloading: None,
             waiting: None,
@@ -480,6 +484,14 @@ impl Session {
         // Its buttons and its picture are among them.
         self.publish();
         cx.notify();
+    }
+
+    /// The big player shows this page now.
+    pub fn note_side(&mut self, side: own::OpensOn, cx: &mut Context<Self>) {
+        self.own.last_side = side;
+        if self.own.keeps_side {
+            self.write_settings(cx);
+        }
     }
 
     /// Show one of the visualiser's styles.
