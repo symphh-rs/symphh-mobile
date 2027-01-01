@@ -135,7 +135,7 @@ impl SheetView {
         v_flex()
             .px(SIDE)
             .pt(px(8.))
-            .child(div().text_size(px(16.)).font_weight(FontWeight::MEDIUM).line_height(relative(1.35)).line_clamp(3).child(question.into()))
+            .child(div().text_size(px(16.)).font_weight(FontWeight::MEDIUM).line_height(relative(1.35)).child(question.into()))
             .child(parts::quiet(text, p).mt(px(2.)).line_height(relative(1.5)))
             .child(
                 h_flex()
@@ -704,7 +704,7 @@ fn head(picture: Option<AnyElement>, title: impl Into<SharedString>, under: impl
         v_flex()
             .flex_1()
             .min_w_0()
-            .child(div().text_size(px(16.)).font_weight(FontWeight::MEDIUM).line_height(relative(1.3)).line_clamp(2).child(title.into()))
+            .child(div().text_size(px(16.)).font_weight(FontWeight::MEDIUM).line_height(relative(1.3)).line_clamp(2).text_ellipsis().child(title.into()))
             .child(div().truncate().text_size(px(12.5)).text_color(p.on_surface_variant).child(under.into())),
     )
 }
