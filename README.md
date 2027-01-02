@@ -21,7 +21,7 @@ What is in it:
   later): their song, at the same place in it;
 - groups on a Jellyfin server: one queue that everyone in the group hears at the
   same moment and can change, with the desktop app and Jellyfin's own web
-  player (which calls it SyncPlay) as well;
+  player (which calls it SyncPlay) as well. A film in a group is not played;
 - a visualiser over the whole screen, with the desktop app's twelve styles, two
   of the phone's own, and lyrics above or below;
 - playing with the screen off, and the lock screen's controls;

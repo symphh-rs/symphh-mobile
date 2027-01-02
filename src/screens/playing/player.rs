@@ -264,8 +264,10 @@ impl NowPlaying {
                     )
                     .child(artist)
                     .child(album)
-                    .child(self.draw_seek(p, cx).mt(px(6.)))
-                    .child(self.draw_times(p, cx))
+                    .map(|all| match self.draw_video_tip(p, cx) {
+                        Some(tip) => all.child(tip.mt(px(6.))),
+                        None => all.child(self.draw_seek(p, cx).mt(px(6.))).child(self.draw_times(p, cx)),
+                    })
                     .child(self.draw_buttons(Buttons::in_player(room), p, cx).mt(px(10.) + spare * 0.14)),
             )
     }

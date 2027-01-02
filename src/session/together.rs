@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 use gpui_kit::Context;
 use symphh_engine::config::{SourceConfig, SourceKind};
 use symphh_engine::library::{Locator, Track, TrackKey};
-use symphh_engine::sources::groups::{Groups, Line};
-use symphh_engine::together::{Group, Here, Notice, Offer, Sound, Step, Together, Way, fit, no_room, strange};
+use symphh_engine::sources::groups::{Found, Groups, Line};
+use symphh_engine::together::{Group, Here, Notice, Offer, Sound, Step, Together, WATCHES, Way, fit, no_room, strange};
 
 use super::{Session, Sleep};
 use super::along::{Kept, shortened};
@@ -358,6 +358,8 @@ impl Session {
 
     /// Leave the group. One's own queue is back, paused where it was.
     pub fn leave_group(&mut self, cx: &mut Context<Self>) {
+        // What was said of its film is of no interest any more.
+        self.notice.take_if(|notice| notice.text.starts_with(WATCHES));
         let Some(member) = self.circle.member.take() else { return };
         if let Some(line) = member.line {
             line.leave();
@@ -408,7 +410,7 @@ impl Session {
     pub(super) fn keep_together(&mut self, cx: &mut Context<Self>) {
         let now = Instant::now();
         let Some(member) = &mut self.circle.member else { return };
-        let was = (member.it.is_going(), member.it.is_lost(), member.it.who());
+        let was = (member.it.is_going(), member.it.sits_out(), member.it.is_lost(), member.it.who());
         while let Some(news) = member.line.as_ref().and_then(Line::next) {
             member.it.hear(news, now);
         }
@@ -416,6 +418,7 @@ impl Session {
             self.enter(cx);
         }
         self.show_shared(cx);
+        self.turn_to_video(cx);
         let here = self.here();
         let Some(member) = &mut self.circle.member else { return };
         let step = member.it.step(&here, now);
@@ -426,7 +429,7 @@ impl Session {
                 line.tell(ask);
             }
         }
-        if was != (member.it.is_going(), member.it.is_lost(), member.it.who()) {
+        if was != (member.it.is_going(), member.it.sits_out(), member.it.is_lost(), member.it.who()) {
             self.publish();
             cx.notify();
         }
@@ -437,6 +440,31 @@ impl Session {
             self.say(notice.text(), cx);
         }
         self.carry_out(step, cx);
+    }
+
+    /// The group has come to a video: what was of the song before it goes.
+    fn turn_to_video(&mut self, cx: &mut Context<Self>) {
+        let Some(member) = self.circle.member.as_mut().filter(|member| member.kept.is_some() && member.it.watches()) else {
+            return;
+        };
+        let entry = member.it.entry().map(|entry| entry.id.clone());
+        if member.entry == entry {
+            return;
+        }
+        (member.entry, member.over) = (entry, false);
+        self.stop();
+        self.begin_song(cx);
+        self.publish();
+    }
+
+    /// Whether the group is at a video, which is not played here.
+    pub fn watches(&self) -> bool {
+        self.group().is_some_and(Together::watches)
+    }
+
+    /// Whether the group's video runs, and the song after it is to play here.
+    pub(super) fn sits_out(&self) -> bool {
+        self.group().is_some_and(Together::sits_out)
     }
 
     fn here(&self) -> Here {
@@ -600,22 +628,33 @@ impl Session {
         let Some(member) = &mut self.circle.member else { return };
         let known = |member: &Member, id: &String| here(id) || member.strangers.contains_key(id);
         let missing: Vec<String> = ids.into_iter().filter(|id| !known(member, id) && member.looked_up.insert(id.clone())).collect();
-        let (false, Some(source)) = (missing.is_empty(), self.source(source).cloned()) else { return };
+        if missing.is_empty() {
+            return;
+        }
+        member.it.looks_up(&missing);
+        let Some(source) = self.source(source).cloned() else { return };
+        let asked = missing.clone();
         let asking = cx.background_executor().spawn(async move {
-            let groups = Groups::on(&source)?;
-            groups.map_or(Ok(Vec::new()), |groups| groups.songs(&missing))
+            anyhow::Ok(Groups::on(&source)?.map_or_else(Vec::new, |groups| groups.look_up(&missing)))
         });
         cx.spawn(async move |this, cx| {
             let found = asking.await;
             this.update(cx, |this, cx| {
                 let Some(member) = &mut this.circle.member else { return };
-                match found {
-                    Ok(songs) => member.strangers.extend(songs.into_iter().filter_map(|song| match &song.locator {
-                        Locator::Jellyfin(id) => Some((id.clone(), song)),
-                        _ => None,
-                    })),
-                    Err(err) => log::warn!("looking up songs of the group: {err:#}"),
+                let found = found.unwrap_or_else(|err| {
+                    log::warn!("looking up songs of the group: {err:#}");
+                    Vec::new()
+                });
+                let mut videos = Vec::new();
+                for found in found {
+                    let (Found::Song(track) | Found::Video(track)) = &found;
+                    let Locator::Jellyfin(id) = track.locator.clone() else { continue };
+                    if matches!(found, Found::Video(_)) {
+                        videos.push(id.clone());
+                    }
+                    member.strangers.insert(id, track.clone());
                 }
+                member.it.known(&asked, videos);
                 member.shown = None;
                 this.show_shared(cx);
             })

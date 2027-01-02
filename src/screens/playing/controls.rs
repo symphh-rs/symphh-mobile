@@ -7,6 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use symphh_engine::config::Repeat;
 use symphh_engine::library::format_time;
+use symphh_engine::together::{WATCH_ALONG, WATCHES};
 
 use super::NowPlaying;
 use crate::look::material::Palette;
@@ -62,6 +63,28 @@ impl NowPlaying {
             None if length > 0. => ((session.position() / length).clamp(0., 1.), session.position()),
             None => (0., session.position()),
         }
+    }
+
+    /// What stands in place of the progress while the group is at a video.
+    pub(super) fn draw_video_tip(&self, p: Palette, cx: &App) -> Option<Div> {
+        let words = v_flex()
+            .flex_1()
+            .min_w_0()
+            .gap(px(3.))
+            .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).text_color(p.on_surface).child(WATCHES))
+            .child(div().text_size(px(12.5)).line_height(relative(1.35)).text_color(p.on_surface_variant).child(WATCH_ALONG));
+        let tip = h_flex()
+            .flex_none()
+            .w_full()
+            .px(px(14.))
+            .py(px(12.))
+            .gap(px(12.))
+            .items_start()
+            .rounded(px(18.))
+            .bg(p.surface_container_high)
+            .child(parts::icon(Lucide::Film, 20., p.primary))
+            .child(words);
+        self.hub.session.read(cx).watches().then_some(tip)
     }
 
     /// The wavy bar. It is thin, so a finger can take hold of it from some
@@ -133,8 +156,8 @@ impl NowPlaying {
         let state = if session.is_going() { Lucide::Pause } else { Lucide::Play };
         let (shuffle, repeat) = (session.is_shuffled(), session.repeat());
         // Somebody else chooses the songs: these do nothing meanwhile.
-        let led = session.following().is_some();
-        let play = if session.they_paused() { along::OFF } else { 1. };
+        let led = session.following().is_some() || session.watches();
+        let play = if session.they_paused() || session.watches() { along::OFF } else { 1. };
         let side = |id: &'static str, name: Lucide, on: bool| {
             div()
                 .id(id)
@@ -222,7 +245,7 @@ impl NowPlaying {
             .w_full()
             .px(SIDE)
             .pt(px(8.))
-            .child(self.draw_seek(p, cx))
+            .child(self.draw_video_tip(p, cx).unwrap_or_else(|| self.draw_seek(p, cx)))
             .child(self.draw_buttons(Buttons::Small, p, cx).mt(px(14.)))
     }
 }

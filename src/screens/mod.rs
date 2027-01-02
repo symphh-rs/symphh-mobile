@@ -644,8 +644,9 @@ impl Shell {
         let part = if track.secs > 0 { (session.position() / track.secs as f32).clamp(0., 1.) } else { 0. };
         let state = if session.is_going() { Lucide::Pause } else { Lucide::Play };
         let theirs = session.following();
-        let led = theirs.is_some();
+        let led = theirs.is_some() || session.watches();
         let with = theirs.map(|theirs| (Lucide::Headphones, along::said(theirs)));
+        let with = with.or_else(|| session.watches().then(|| (Lucide::Film, track.artist.clone())));
         let with = with.or_else(|| Some((Lucide::Users, session.group_name(24)?)));
         let words = match with {
             Some((sign, with)) => parts::two_lines_of(track.title.clone(), p.on_surface).child(
@@ -658,7 +659,7 @@ impl Shell {
             ),
             None => parts::two_lines(track.title.clone(), track.artist.clone(), p.on_surface, p),
         };
-        let play = if session.they_paused() { along::OFF } else { 1. };
+        let play = if session.they_paused() || session.watches() { along::OFF } else { 1. };
         let picture = parts::cover(track.cover.as_ref(), &track.album, px(44.), px(10.));
         let shadow = BoxShadow::new(px(0.), px(4.), black().opacity(0.3)).blur_radius(px(16.));
         let (shift, strength) = self.skip.place(wide);

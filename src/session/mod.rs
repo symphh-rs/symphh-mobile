@@ -607,7 +607,7 @@ impl Session {
             // does so with the next play: at once it would take the sound from
             // whoever has it now.
             Event::InterruptionBegan => {
-                self.interrupted |= self.is_going() || self.company.goes_along();
+                self.interrupted |= self.is_going() || self.company.goes_along() || self.sits_out();
                 self.halt(cx);
                 self.deck.output_stopped();
             }

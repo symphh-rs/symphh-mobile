@@ -88,6 +88,10 @@ impl Session {
     fn load_lyrics(&mut self, cx: &mut Context<Self>) {
         cx.notify();
         let Some(track) = self.current().cloned() else { return };
+        if self.watches() {
+            self.lyrics = Lyrics::Missing;
+            return;
+        }
         let Some(source) = self.source(&track.source_id).cloned() else {
             self.lyrics = Lyrics::Missing;
             return;

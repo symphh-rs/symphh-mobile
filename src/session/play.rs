@@ -948,7 +948,7 @@ impl Session {
         if let Some(group) = self.group() {
             // It is fetched ahead, and the server says when it is on. One that
             // is repeated is here already.
-            self.next_up = group.next_up().filter(|next| *next != self.at);
+            self.next_up = group.next_up().filter(|next| *next != self.at && group.is_song(*next));
         } else {
             self.next_up = self.follower(true);
             if self.next_up.is_none() && self.own.goes_on && self.add_others() {
@@ -1478,7 +1478,9 @@ impl Session {
             album: &track.album,
             secs: track.secs,
             position: self.position(),
-            going: self.is_going(),
+            // It is what keeps the phone awake, too: for the song after a video
+            // of the group's.
+            going: self.is_going() || self.sits_out(),
             playing: self.playing && !self.waits,
             speed: self.speed(),
             cover: track.cover.as_deref().filter(|cover| self.own.notice_cover && cover.exists()),
