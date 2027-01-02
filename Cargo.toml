@@ -1,6 +1,6 @@
 [package]
 name = "symphh-mobile"
-version = "0.1.6-beta"
+version = "0.1.7-beta"
 edition = "2024"
 description = "sympHH for phones: a music player for Navidrome, Jellyfin and the music on the phone"
 license = "GPL-3.0-only"
