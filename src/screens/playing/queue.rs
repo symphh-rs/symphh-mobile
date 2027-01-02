@@ -21,7 +21,7 @@ use crate::look::material::{Material as _, Palette};
 use crate::look::parts::{self, SIDE};
 use crate::look::scrollbar::{self, Scrolls};
 use crate::look::seek::settled;
-use crate::look::touch::{Aside, Grasp, Hold, held, pulled};
+use crate::look::touch::{Aside, Grasp, Hold, Pull, held, pulled};
 use crate::screens::Sheet;
 use crate::session::{Session, shortened};
 
@@ -66,6 +66,11 @@ struct Swiped {
 }
 
 impl Swiped {
+    /// No finger has hold of it any more.
+    fn released(&mut self, pull: Pull, width: f32) {
+        self.to = Some(if pull == Pull::LetGo && goes_out(self.x, width) { -width } else { 0. });
+    }
+
     /// Let go so far out that its song is taken from the queue.
     fn leaves(&self) -> bool {
         self.to.is_some_and(|to| to < 0.)
@@ -461,9 +466,9 @@ impl NowPlaying {
             )
         });
         let view = cx.entity().downgrade();
-        let swipes = pulled(&self.queue.aside, move |by, start, bounds, _, cx| {
+        let swipes = pulled(&self.queue.aside, move |pull, start, bounds, _, cx| {
             let (y, width) = (f32::from(start.y - bounds.top()), f32::from(bounds.size.width));
-            view.update(cx, |this, cx| this.pull(by, y, width, cx)).ok();
+            view.update(cx, |this, cx| this.pull(pull, y, width, cx)).ok();
         });
         let view = cx.entity().downgrade();
         let grips = held(
@@ -627,8 +632,8 @@ impl NowPlaying {
         session.queue_rev != before
     }
 
-    /// A row pulled to the side by a finger, `by` so much more, or let go.
-    fn pull(&mut self, by: Option<f32>, y: f32, width: f32, cx: &mut Context<Self>) {
+    /// A row pulled to the side by a finger, or let go.
+    fn pull(&mut self, pull: Pull, y: f32, width: f32, cx: &mut Context<Self>) {
         let session = self.hub.session.read(cx);
         let shown = self.queue.shown;
         let (at, count) = (session.at, shown.rows(session.queue.len()));
@@ -636,9 +641,9 @@ impl NowPlaying {
         if self.queue.swiped.as_ref().is_some_and(Swiped::leaves) {
             return;
         }
-        let Some(by) = by else {
+        let Pull::By(by) = pull else {
             if let Some(swiped) = &mut self.queue.swiped {
-                swiped.to = Some(if goes_out(swiped.x, width) { -width } else { 0. });
+                swiped.released(pull, width);
                 cx.notify();
             }
             return;
@@ -664,7 +669,7 @@ fn song(id: impl Into<ElementId>, track: &Track, on: bool, p: Palette) -> Statef
 
 #[cfg(test)]
 mod tests {
-    use super::{Shown, before, edge_speed, goes_out, landing, room, summary, swipe_to};
+    use super::{Pull, Shown, Swiped, before, edge_speed, goes_out, landing, room, summary, swipe_to};
 
     #[test]
     fn a_queue_is_summed_up() {
@@ -748,5 +753,16 @@ mod tests {
         assert!(goes_out(swipe_to(-140., false), 414.));
         assert!(!goes_out(swipe_to(-60., false), 414.));
         assert!(!goes_out(swipe_to(-300., true), 414.));
+    }
+
+    #[test]
+    fn a_row_the_phone_takes_from_the_finger_stays_in_the_queue() {
+        let after = |pull| {
+            let mut swiped = Swiped { row: 1, pulled: -200., x: -200., to: None };
+            swiped.released(pull, 414.);
+            (swiped.leaves(), swiped.to)
+        };
+        assert_eq!(after(Pull::LetGo), (true, Some(-414.)));
+        assert_eq!(after(Pull::Broken), (false, Some(0.)), "it glides back");
     }
 }

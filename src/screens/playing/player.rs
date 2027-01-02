@@ -109,9 +109,9 @@ impl NowPlaying {
         let (shift, strength) = self.skip.place(wide);
         let pushes = (session.own.cover_swipe && theirs.is_none()).then(|| {
             let view = cx.entity().downgrade();
-            pulled(&self.skip.aside, move |by, _, _, _, cx| {
+            pulled(&self.skip.aside, move |pull, _, _, _, cx| {
                 view.update(cx, |this, cx| {
-                    if let Some(to) = this.skip.moved(by, wide) {
+                    if let Some(to) = this.skip.moved(pull, wide) {
                         this.hub.session.update(cx, |session, cx| session.skip(to, cx));
                     }
                     cx.notify();

@@ -247,22 +247,16 @@ fn way_of(delta: Point<Pixels>) -> Way {
 }
 
 /// A layer to lay over a list whose rows can be pulled to the side. `on` is
-/// told where the finger came down, and by how much it went on across, or
-/// `None` once it lets go. A list would scroll by such a pan, so it is taken
-/// before the list hears of it.
+/// told where the finger came down, and what it does. A list would scroll by
+/// such a pan, so it is taken before the list hears of it.
 pub fn pulled(
     aside: &Aside,
-    on: impl Fn(Option<f32>, Point<Pixels>, Bounds<Pixels>, &mut Window, &mut App) + 'static,
+    on: impl Fn(Pull, Point<Pixels>, Bounds<Pixels>, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    let on = move |pull, at, bounds, window: &mut Window, cx: &mut App| {
-        let by = if let Pull::By(by) = pull { Some(by) } else { None };
-        on(by, at, bounds, window, cx)
-    };
     pulled_from(aside, |_, _| true, on)
 }
 
-/// The same where it `takes` only a finger that came down at certain places,
-/// and `on` is told whether it was lifted or taken away.
+/// The same where it `takes` only a finger that came down at certain places.
 pub fn pulled_from(
     aside: &Aside,
     takes: impl Fn(Point<Pixels>, &Window) -> bool + 'static,

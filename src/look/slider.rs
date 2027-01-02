@@ -12,7 +12,7 @@ use gpui_kit::*;
 
 use super::material::Palette;
 use super::parts;
-use super::touch::{Aside, pulled};
+use super::touch::{Aside, Pull, pulled};
 
 /// The finger on a bar, and where it has got to.
 #[derive(Clone, Default)]
@@ -77,13 +77,14 @@ pub fn bar(
     let Grip { aside, at } = grips.of(id);
     let pulls = pulled(&aside, {
         let on = on.clone();
-        move |by, start, bounds, window, cx| match by {
-            Some(by) => {
+        move |pull, start, bounds, window, cx| match pull {
+            Pull::By(by) => {
                 let x = at.get().unwrap_or(f32::from(start.x)) + by;
                 at.set(Some(x));
                 on(place(x, bounds), false, window, cx);
             }
-            None => {
+            // What it is set to was heard already, so that stays either way.
+            Pull::LetGo | Pull::Broken => {
                 let value = at.take().map_or(value, |x| place(x, bounds));
                 on(value, true, window, cx);
             }

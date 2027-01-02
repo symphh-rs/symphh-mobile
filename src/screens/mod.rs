@@ -685,10 +685,10 @@ impl Shell {
         let buttons = session.own.mini_buttons;
         let pushes = (session.own.mini_swipe && !led).then(|| {
             let shell = cx.entity().downgrade();
-            pulled(&self.skip.aside, move |by, _, bounds, _, cx| {
+            pulled(&self.skip.aside, move |pull, _, bounds, _, cx| {
                 shell
                     .update(cx, |this, cx| {
-                        if let Some(to) = this.skip.moved(by, f32::from(bounds.size.width)) {
+                        if let Some(to) = this.skip.moved(pull, f32::from(bounds.size.width)) {
                             this.hub.session.update(cx, |session, cx| session.skip(to, cx));
                         }
                         cx.notify();

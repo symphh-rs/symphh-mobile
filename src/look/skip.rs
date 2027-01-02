@@ -4,7 +4,7 @@
 use std::time::Instant;
 
 use super::seek::settled;
-use super::touch::Aside;
+use super::touch::{Aside, Pull};
 
 /// How far it has to be pushed, as a part of its width.
 const ENOUGH: f32 = 0.22;
@@ -29,18 +29,18 @@ impl Skip {
         Self { aside: Aside::default(), at: 0., held: false, seen: Instant::now() }
     }
 
-    /// The finger went on by so much, or was lifted. `wide` is how wide the
-    /// thing is. Once it was pushed far enough, the song to go to: that one
-    /// then comes in from the other side.
-    pub fn moved(&mut self, by: Option<f32>, wide: f32) -> Option<To> {
+    /// The finger went on, or is gone. `wide` is how wide the thing is. Let go
+    /// where it was pushed far enough, the song to go to: that one then comes
+    /// in from the other side.
+    pub fn moved(&mut self, pull: Pull, wide: f32) -> Option<To> {
         self.seen = Instant::now();
-        if let Some(by) = by {
+        if let Pull::By(by) = pull {
             self.held = true;
             self.at += by;
             return None;
         }
         self.held = false;
-        if self.at.abs() < wide * ENOUGH {
+        if pull == Pull::Broken || self.at.abs() < wide * ENOUGH {
             return None;
         }
         let to = if self.at < 0. { To::Next } else { To::Previous };
@@ -66,24 +66,33 @@ impl Skip {
 
 #[cfg(test)]
 mod tests {
-    use super::{Skip, To};
+    use super::{Pull, Skip, To};
 
     #[test]
     fn a_push_to_the_left_brings_the_next_song_from_the_right() {
         let mut skip = Skip::new();
-        assert_eq!(skip.moved(Some(-60.), 300.), None);
-        assert_eq!(skip.moved(Some(-20.), 300.), None);
-        assert_eq!(skip.moved(None, 300.), Some(To::Next));
+        assert_eq!(skip.moved(Pull::By(-60.), 300.), None);
+        assert_eq!(skip.moved(Pull::By(-20.), 300.), None);
+        assert_eq!(skip.moved(Pull::LetGo, 300.), Some(To::Next));
         assert_eq!(skip.place(300.).0, 150.);
-        skip.moved(Some(100.), 300.);
-        assert_eq!(skip.moved(None, 300.), Some(To::Previous));
+        skip.moved(Pull::By(100.), 300.);
+        assert_eq!(skip.moved(Pull::LetGo, 300.), Some(To::Previous));
+    }
+
+    #[test]
+    fn a_push_the_phone_breaks_off_goes_to_no_other_song() {
+        let mut skip = Skip::new();
+        skip.moved(Pull::By(-200.), 300.);
+        assert_eq!(skip.moved(Pull::Broken, 300.), None);
+        assert_eq!(skip.place(300.).0, -200., "it glides back from there");
+        assert!(!skip.held);
     }
 
     #[test]
     fn a_small_push_only_comes_back() {
         let mut skip = Skip::new();
-        skip.moved(Some(40.), 300.);
-        assert_eq!(skip.moved(None, 300.), None);
+        skip.moved(Pull::By(40.), 300.);
+        assert_eq!(skip.moved(Pull::LetGo, 300.), None);
         assert_eq!(skip.place(300.).0, 40.);
         for _ in 0..200 {
             skip.seen -= std::time::Duration::from_millis(16);
