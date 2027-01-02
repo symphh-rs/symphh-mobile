@@ -229,6 +229,17 @@ impl Aside {
     }
 }
 
+/// What a finger does to a row it pulls to the side.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Pull {
+    /// It went on across by so much.
+    By(f32),
+    LetGo,
+    /// The phone took the finger for something else, such as its own gestures.
+    /// Nothing was meant by it.
+    Broken,
+}
+
 /// Which way a finger goes that has just begun to move. Where that is not
 /// clear it scrolls.
 fn way_of(delta: Point<Pixels>) -> Way {
@@ -243,14 +254,19 @@ pub fn pulled(
     aside: &Aside,
     on: impl Fn(Option<f32>, Point<Pixels>, Bounds<Pixels>, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    let on = move |pull, at, bounds, window: &mut Window, cx: &mut App| {
+        let by = if let Pull::By(by) = pull { Some(by) } else { None };
+        on(by, at, bounds, window, cx)
+    };
     pulled_from(aside, |_, _| true, on)
 }
 
-/// The same where it `takes` only a finger that came down at certain places.
+/// The same where it `takes` only a finger that came down at certain places,
+/// and `on` is told whether it was lifted or taken away.
 pub fn pulled_from(
     aside: &Aside,
     takes: impl Fn(Point<Pixels>, &Window) -> bool + 'static,
-    on: impl Fn(Option<f32>, Point<Pixels>, Bounds<Pixels>, &mut Window, &mut App) + 'static,
+    on: impl Fn(Pull, Point<Pixels>, Bounds<Pixels>, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let Aside { way, mouse } = aside.clone();
     let listen = move |bounds: Bounds<Pixels>, hitbox: Hitbox, window: &mut Window, _: &mut App| {
@@ -275,15 +291,15 @@ pub fn pulled_from(
                 if way.get() == Way::Over {
                     return;
                 }
-                let by = match event.touch_phase {
-                    TouchPhase::Started | TouchPhase::Moved => Some(f32::from(delta.x)),
+                let pull = match event.touch_phase {
+                    TouchPhase::Started | TouchPhase::Moved => Pull::By(f32::from(delta.x)),
                     // What it would glide on from here is swallowed.
-                    TouchPhase::Ended | TouchPhase::Cancelled => {
+                    ended => {
                         way.set(Way::Over);
-                        None
+                        if ended == TouchPhase::Ended { Pull::LetGo } else { Pull::Broken }
                     }
                 };
-                on(by, event.position, bounds, window, cx);
+                on(pull, event.position, bounds, window, cx);
             }
         });
         // The same with a mouse, for the computer.
@@ -304,7 +320,7 @@ pub fn pulled_from(
                 let away = event.position - start;
                 if pulls || (away.x.abs() > px(8.) && away.x.abs() > away.y.abs()) {
                     mouse.set(Some(Pressed { start, last: event.position.x, pulls: true }));
-                    on(Some(f32::from(event.position.x - last)), start, bounds, window, cx);
+                    on(Pull::By(f32::from(event.position.x - last)), start, bounds, window, cx);
                 }
             }
         });
@@ -315,7 +331,7 @@ pub fn pulled_from(
             if let Some(Pressed { start, pulls: true, .. }) = mouse.take() {
                 // Or it would count as a tap as well.
                 cx.stop_propagation();
-                on(None, start, bounds, window, cx);
+                on(Pull::LetGo, start, bounds, window, cx);
             }
         });
     };

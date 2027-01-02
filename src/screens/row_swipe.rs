@@ -14,7 +14,7 @@ use super::{Hub, Sheet, lists};
 use crate::look::material::Material as _;
 use crate::look::parts;
 use crate::look::seek::settled;
-use crate::look::touch::{Aside, pulled_from};
+use crate::look::touch::{Aside, Pull, pulled_from};
 use crate::session::RowSwipe;
 
 /// So near the screen's sides a swipe is the phone's own, for going back.
@@ -58,12 +58,12 @@ impl Pulled {
         Self { song, aside: Aside::default(), finger: 0., x: 0., held: false, seen: Instant::now() }
     }
 
-    /// The finger went on by so much, or was lifted. Gives what that does.
-    fn moved(&mut self, by: Option<f32>, wide: f32, ways: Ways) -> RowSwipe {
+    /// The finger went on, or is gone. Gives what that does.
+    fn moved(&mut self, pull: Pull, wide: f32, ways: Ways) -> RowSwipe {
         self.seen = Instant::now();
-        let Some(by) = by else {
+        let Pull::By(by) = pull else {
             self.held = false;
-            return does_at(self.x, wide, ways);
+            return if pull == Pull::LetGo { does_at(self.x, wide, ways) } else { RowSwipe::Nothing };
         };
         if !std::mem::replace(&mut self.held, true) {
             self.finger = self.x;
@@ -160,13 +160,13 @@ impl RenderOnce for SwipedRow {
                 })
         });
         let takes = |at: Point<Pixels>, window: &Window| at.x >= EDGE && at.x <= window.viewport_size().width - EDGE;
-        let pulls = pulled_from(&aside, takes, move |by, at, _, window, cx| {
+        let pulls = pulled_from(&aside, takes, move |pull, at, _, window, cx| {
             let wide = f32::from(window.viewport_size().width);
             let does = state.update(cx, |pulled, cx| {
                 cx.notify();
-                pulled.moved(by, wide, ways)
+                pulled.moved(pull, wide, ways)
             });
-            if by.is_none() {
+            if !matches!(pull, Pull::By(_)) {
                 // Or a quick one would glide on unseen and take the next tap.
                 window.defer(cx, move |window, cx| lists::stop_gliding(at, window, cx));
             }
@@ -195,7 +195,7 @@ mod tests {
     use std::time::Duration;
 
     // By name: all of GPUI would bring its own `test` along.
-    use super::{Hub, Pulled, RowSwipe, does_at, goes_to};
+    use super::{Hub, Pull, Pulled, RowSwipe, does_at, goes_to};
     use gpui_kit::{
         AnyWindowHandle, AppContext as _, AsyncApp, Bounds, Context, InteractiveElement as _, IntoElement, ParentElement as _,
         PlatformInput, Render, ScrollHandle, StatefulInteractiveElement as _, Styled as _, TouchEvent, TouchId, TouchPhase, WeakEntity,
@@ -227,13 +227,13 @@ mod tests {
     fn a_row_let_go_glides_back() {
         let mut row = Pulled::new(track("a", "b", "c").key());
         for by in [50., 90.] {
-            assert_eq!(row.moved(Some(by), 360., WAYS), RowSwipe::Nothing);
+            assert_eq!(row.moved(Pull::By(by), 360., WAYS), RowSwipe::Nothing);
         }
         // Taken back before it is let go, it does nothing.
-        row.moved(Some(-60.), 360., WAYS);
-        assert_eq!((row.moved(None, 360., WAYS), row.x), (RowSwipe::Nothing, 80.));
-        row.moved(Some(100.), 360., WAYS);
-        assert_eq!(row.moved(None, 360., WAYS), RowSwipe::PlayNext);
+        row.moved(Pull::By(-60.), 360., WAYS);
+        assert_eq!((row.moved(Pull::LetGo, 360., WAYS), row.x), (RowSwipe::Nothing, 80.));
+        row.moved(Pull::By(100.), 360., WAYS);
+        assert_eq!(row.moved(Pull::LetGo, 360., WAYS), RowSwipe::PlayNext);
         for _ in 0..200 {
             row.seen -= Duration::from_millis(16);
             row.step();
@@ -324,6 +324,11 @@ mod tests {
             settle(window, cx).await;
             finger(window, &left, true, cx);
             assert_eq!((seen(cx).0.as_str(), seen(cx).1), ("10 12 11", 1));
+            settle(window, cx).await;
+            // Far enough, but the phone takes the finger for something else.
+            finger(window, &right, false, cx);
+            touch(window, TouchPhase::Cancelled, right[3], cx);
+            assert_eq!(seen(cx).0, "10 12 11");
             settle(window, cx).await;
             // Too short, from the phone's own edge, and slantwise.
             finger(window, &right[..3], true, cx);
