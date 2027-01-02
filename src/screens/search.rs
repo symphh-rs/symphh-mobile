@@ -1,4 +1,4 @@
-//! The Search tab: songs, albums and artists of every source that is on, by
+//! The Search tab: songs, albums and artists of the sources that are shown, by
 //! whatever is typed.
 
 use std::rc::Rc;
@@ -26,6 +26,11 @@ const PAUSE: Duration = Duration::from_millis(220);
 /// How many songs show before the albums and artists, which would be out of
 /// reach under hundreds of them. The rest is a tap away.
 const FIRST: usize = 5;
+
+/// What the empty field says. `several`: sources are shown together.
+fn placeholder(several: bool) -> &'static str {
+    if several { "Search all sources" } else { "Search" }
+}
 
 /// What the results are made of, from top to bottom.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -68,6 +73,8 @@ fn lines_for(songs: usize, albums: usize, artists: usize, all: bool) -> Vec<Line
 pub struct Search {
     hub: Hub,
     input: Entity<InputState>,
+    /// Whether the field says that all sources are searched.
+    several: bool,
     /// What was searched for last, and in which state of the library.
     asked: (String, u64),
     songs: Rc<Vec<usize>>,
@@ -89,7 +96,8 @@ pub struct Search {
 
 impl Search {
     pub fn new(hub: Hub, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search all sources"));
+        let several = hub.session.read(cx).settings.several_sources;
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder(several)));
         let watching = cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
             InputEvent::Change => this.typed(cx),
             // The keyboard's own button is for being done with it.
@@ -99,6 +107,7 @@ impl Search {
         Self {
             hub,
             input,
+            several,
             asked: Default::default(),
             songs: Rc::default(),
             albums: Vec::new(),
@@ -251,12 +260,19 @@ impl Search {
 impl Render for Search {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.m3();
-        let rev = self.hub.session.read(cx).library_rev;
+        let session = self.hub.session.read(cx);
+        let (rev, several) = (session.library_rev, session.settings.several_sources);
+        if std::mem::replace(&mut self.several, several) != several {
+            self.input.update(cx, |input, cx| input.set_placeholder(placeholder(several), window, cx));
+        }
         if self.asked.0.is_empty() {
             self.get_ready(cx);
         } else if self.asked.1 != rev {
             // What was found are places in a library that is no more.
             self.look(cx);
+        }
+        if self.scroll.begin_anew(&self.hub, cx) {
+            self.albums_scroll.set_offset(Point::default());
         }
         let waiting = self.waiting.is_some();
         let body = if !self.lines.is_empty() {
@@ -282,7 +298,8 @@ impl Render for Search {
         } else if waiting {
             div().into_any_element()
         } else {
-            parts::empty(Lucide::Search, "Nothing found", format!("Nothing in your sources fits “{}”.", self.asked.0), p)
+            let searched = if self.hub.session.read(cx).can_switch() { "this source" } else { "your sources" };
+            parts::empty(Lucide::Search, "Nothing found", format!("Nothing in {searched} fits “{}”.", self.asked.0), p)
                 .into_any_element()
         };
         v_flex()

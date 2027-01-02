@@ -77,9 +77,9 @@ struct Server {
     error: Option<String>,
 }
 
-/// The servers that are on, with what is known of their playlists.
+/// The servers that are shown, with what is known of their playlists.
 fn servers(session: &Session) -> impl Iterator<Item = (&str, &ServerPlaylists)> {
-    session.sources_on().filter_map(|source| Some((source.id.as_str(), session.playlists.get(&source.id)?)))
+    session.shown_sources().filter_map(|source| Some((source.id.as_str(), session.playlists.get(&source.id)?)))
 }
 
 impl Made {
@@ -93,7 +93,7 @@ impl Made {
         Self {
             rev: session.library_rev,
             liked: session.collections.liked.clone(),
-            own: session.collections.playlists.clone(),
+            own: session.own_playlists().cloned().collect(),
             servers: servers(session).map(server).collect(),
         }
     }
@@ -102,7 +102,7 @@ impl Made {
     fn still_fits(&self, session: &Session) -> bool {
         self.rev == session.library_rev
             && self.liked == session.collections.liked
-            && self.own == session.collections.playlists
+            && session.own_playlists().eq(&self.own)
             && servers(session).count() == self.servers.len()
             && servers(session).zip(&self.servers).all(|((id, kept), was)| {
                 was.id == id && was.lists == kept.lists && was.songs == kept.songs && was.error == kept.error

@@ -73,6 +73,8 @@ pub struct Lines {
     told: Rc<Cell<Option<Pixels>>>,
     /// There are buttons at its right edge, which the scroll bar leaves room.
     buttons: bool,
+    /// What `Session::shown_rev` was when it was last asked for.
+    shown: Rc<Cell<u64>>,
 }
 
 impl std::ops::Deref for Lines {
@@ -87,6 +89,21 @@ impl Lines {
     pub fn with_buttons(mut self) -> Self {
         self.buttons = true;
         self
+    }
+
+    /// To the top, if another source is shown than when this was last asked:
+    /// where it was scrolled to means nothing there. Whether it is so, for what
+    /// else a page has scrolled.
+    pub fn begin_anew(&self, hub: &Hub, cx: &App) -> bool {
+        self.is_anew(hub.session.read(cx).shown_rev)
+    }
+
+    fn is_anew(&self, shown: u64) -> bool {
+        let anew = self.shown.replace(shown) != shown;
+        if anew {
+            self.scroll_to(ListOffset::default());
+        }
+        anew
     }
 
     /// Tell the list about its lines, and leave it scrolled to where it is.
@@ -117,7 +134,13 @@ impl Lines {
 }
 
 pub fn new_list() -> Lines {
-    Lines { state: ListState::new(0, ListAlignment::Top, px(240.)), about: Rc::default(), told: Rc::default(), buttons: false }
+    Lines {
+        state: ListState::new(0, ListAlignment::Top, px(240.)),
+        about: Rc::default(),
+        told: Rc::default(),
+        buttons: false,
+        shown: Rc::default(),
+    }
 }
 
 /// The list of a page, going on behind the small player and ending clear of
@@ -142,6 +165,7 @@ pub fn draw_below<V: Render>(
     cx: &mut Context<V>,
 ) -> AnyElement {
     let room = hub.room_for_player(window, cx);
+    list.begin_anew(hub, cx);
     div()
         .relative()
         .size_full()
@@ -574,6 +598,18 @@ mod tests {
         assert_eq!((list.item_count(), top.item_ix, top.offset_in_item), (650, 300, px(12.)));
         resize(&list, 10, high);
         assert_eq!((list.item_count(), list.logical_scroll_top().item_ix), (10, 10), "it ends sooner now");
+    }
+
+    #[test]
+    fn a_list_begins_at_the_top_in_another_source() {
+        let list = new_list();
+        resize(&list, 700, |_| px(60.));
+        let top = || list.logical_scroll_top().item_ix;
+        list.scroll_to(ListOffset { item_ix: 300, offset_in_item: px(12.) });
+        assert!(!list.is_anew(0) && top() == 300);
+        assert!(list.is_anew(1) && top() == 0);
+        list.scroll_to(ListOffset { item_ix: 20, offset_in_item: px(0.) });
+        assert!(!list.is_anew(1) && top() == 20, "once is enough");
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! The Library tab: every song, album and artist of the sources that are on.
+//! The Library tab: every song, album and artist of the sources that are shown.
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -294,13 +294,21 @@ fn artists_by(library: &Library, newest: bool) -> Vec<usize> {
 impl Render for LibraryTab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.refresh(window.viewport_size().width, cx);
+        if self.shelves[self.shown].scroll.begin_anew(&self.hub, cx) {
+            self.heading = Heading::shown();
+        }
         let (p, height) = (cx.m3(), self.head());
         let shelf = &self.shelves[self.shown];
         if shelf.places.is_empty() {
+            let session = self.hub.session.read(cx);
+            let text = match session.can_switch() {
+                true => "The music of the source picked on Home shows here.",
+                false => "The music of your sources shows here.",
+            };
             return v_flex()
                 .size_full()
                 .child(self.draw_head(p, cx).mt(-OVER))
-                .child(parts::empty(Lucide::Library, "Nothing here yet", "The music of your sources shows here.", p))
+                .child(parts::empty(Lucide::Library, "Nothing here yet", text, p))
                 .into_any_element();
         }
         if self.heading.gone.step() {

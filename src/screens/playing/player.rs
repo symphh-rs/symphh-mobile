@@ -14,7 +14,7 @@ use super::controls::{Buttons, SIDE, lit};
 use crate::look::material::{DISPLAY_FONT, Palette};
 use crate::look::parts;
 use crate::look::touch::pulled;
-use crate::screens::{Page, Sheet, along};
+use crate::screens::{Page, Sheet, album, along, artist};
 use crate::session::Twice;
 
 /// The size of the song's name, and of one row of it.
@@ -49,7 +49,13 @@ impl NowPlaying {
         // switcher, so that a thumb is still near everything.
         let spare = (room.height - px(REST + NAME_ROW * rows as f32) - side).clamp(px(0.), px(180.));
 
+        let (key, liked) = (track.key(), session.is_liked(&track.key()));
+        // The library may lack the song and have a page for its artist or album.
+        let (library, listed) = (&session.library, session.is_listed(&key));
+        let has_artist = listed || artist::find(library, &track.album_artist).is_some();
+        let has_album = listed || album::find(library, &track.album_artist, &track.album).is_some();
         let (hub, artist) = (self.hub.clone(), track.album_artist.clone());
+        let colour = if has_artist { p.primary } else { p.on_surface_variant };
         // Taller than its words: it reaches up beside the name, which does
         // nothing when tapped.
         let artist = div()
@@ -59,9 +65,11 @@ impl NowPlaying {
             .mt(px(-20.))
             .flex()
             .items_end()
-            .active(|style| style.opacity(0.7))
-            .on_click(move |_, window, cx| hub.open(Page::Artist(artist.clone()), window, cx))
-            .child(div().min_w_0().truncate().text_size(px(15.5)).line_height(px(21.)).text_color(p.primary).child(track.artist.clone()));
+            .when(has_artist, |line| {
+                line.active(|style| style.opacity(0.7))
+                    .on_click(move |_, window, cx| hub.open(Page::Artist(artist.clone()), window, cx))
+            })
+            .child(div().min_w_0().truncate().text_size(px(15.5)).line_height(px(21.)).text_color(colour).child(track.artist.clone()));
 
         let (hub, page) = (self.hub.clone(), Page::Album { artist: track.album_artist.clone(), title: track.album.clone() });
         let local = session.source(&track.source_id).is_none_or(|source| matches!(source.kind, SourceKind::Local { .. }));
@@ -89,8 +97,9 @@ impl NowPlaying {
                     .h_full()
                     .flex()
                     .items_center()
-                    .active(|style| style.opacity(0.7))
-                    .on_click(move |_, window, cx| hub.open(page.clone(), window, cx))
+                    .when(has_album, |name| {
+                        name.active(|style| style.opacity(0.7)).on_click(move |_, window, cx| hub.open(page.clone(), window, cx))
+                    })
                     .child(div().min_w_0().truncate().child(track.album.clone())),
             )
             .map(|row| match (&theirs, group) {
@@ -99,7 +108,6 @@ impl NowPlaying {
                 (None, None) => row.child(source),
             });
 
-        let (key, liked) = (track.key(), session.is_liked(&track.key()));
         let heart = parts::icon_button("like", Lucide::Heart, lit(liked, p), p)
             .mt(px(-6.))
             .mr(px(-10.))

@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use gpui_kit::Context;
-use symphh_engine::config::{self, Playlist, SourceConfig, SourceKind};
+use symphh_engine::config::{self, Playlist, Settings, SourceConfig, SourceKind};
 use symphh_engine::library::{Library, SourceArtist, Track, TrackKey};
 use symphh_engine::secrets;
 use symphh_engine::sources::{self, ServerKind};
@@ -19,18 +19,105 @@ fn same(before: &[Track], now: &[Track]) -> bool {
     before.len() == now.len() && before.iter().zip(now).all(|(before, now)| told(before) == told(now))
 }
 
+/// Switch on the sources that were shown until now, for when the others join
+/// them. Whether any was off.
+fn keep_on(sources: &mut [SourceConfig], shown: &[String]) -> bool {
+    let mut switched = false;
+    for source in sources.iter_mut().filter(|source| !source.enabled && shown.contains(&source.id)) {
+        source.enabled = true;
+        switched = true;
+    }
+    switched
+}
+
+/// The sources that are asked who listens and which groups there are: those
+/// that are shown, and the ones that the song that is on and the group are of.
+fn asked<'a>(
+    settings: &Settings,
+    sources: &'a [SourceConfig],
+    song: Option<&str>,
+    group: Option<&str>,
+) -> impl Iterator<Item = &'a SourceConfig> {
+    let of = move |id: &str| song == Some(id) || group == Some(id);
+    sources.iter().filter(move |source| settings.shows(sources, &source.id) || of(&source.id))
+}
+
+/// The songs that the queue goes on with when it ends: what is shown, or while
+/// that is one source, all of the source that the song is of. Which one is
+/// looked at makes no difference to the music.
+pub(super) fn goes_on_with<'a>(
+    settings: &Settings,
+    library: &'a Library,
+    synced: &'a HashMap<String, Vec<Track>>,
+    song: Option<&Track>,
+) -> &'a [Track] {
+    match song {
+        Some(song) if !settings.several_sources => synced.get(&song.source_id).map_or(&[], Vec::as_slice),
+        _ => &library.tracks[..library.shown_tracks],
+    }
+}
+
+/// Whether to offer one of the user's own playlists for a song of this source.
+/// It need not be the one that is shown: then it is as if it were.
+fn offers(settings: &Settings, sources: &[SourceConfig], playlist: &[TrackKey], source: &str) -> bool {
+    Settings { shown_source: Some(source.into()), ..settings.clone() }.shows_list(sources, playlist)
+}
+
+/// Whether any of these songs is of this source and its cover is not here yet.
+fn waits_for_cover<'a>(songs: impl IntoIterator<Item = &'a Track>, source: &str) -> bool {
+    let here = |track: &Track| track.cover.as_ref().is_some_and(|cover| cover.exists());
+    songs.into_iter().any(|track| track.source_id == source && track.cover_id.is_some() && !here(track))
+}
+
+/// The cover of a song among these, which have just come from this source.
+fn cover_among(covers: &[(String, PathBuf)], source: &str, track: &Track) -> Option<PathBuf> {
+    let (_, path) = covers.iter().find(|(id, _)| track.source_id == source && track.cover_id.as_ref() == Some(id))?;
+    path.exists().then(|| path.clone())
+}
+
+/// Whether every source is shown and was read. Otherwise what one of them
+/// needs looks left over.
+fn all_read(
+    settings: &Settings,
+    sources: &[SourceConfig],
+    status: &HashMap<String, Status>,
+    pictures: &HashMap<String, Vec<SourceArtist>>,
+) -> bool {
+    let read = |source: &SourceConfig| {
+        settings.shows(sources, &source.id)
+            && matches!(status.get(&source.id), Some(Status::Ready))
+            && pictures.contains_key(&source.id)
+    };
+    sources.iter().all(read)
+}
+
 impl Session {
     pub fn source(&self, id: &str) -> Option<&SourceConfig> {
         self.sources.iter().find(|source| source.id == id)
     }
 
-    /// The sources whose songs are shown.
-    pub fn sources_on(&self) -> impl Iterator<Item = &SourceConfig> {
-        self.sources.iter().filter(|source| source.enabled)
+    /// The sources whose songs are shown: one, or all that are switched on.
+    pub fn shown_sources(&self) -> impl Iterator<Item = &SourceConfig> {
+        self.sources.iter().filter(|source| self.is_shown(&source.id))
     }
 
-    pub fn is_on(&self, id: &str) -> bool {
-        self.source(id).is_some_and(|source| source.enabled)
+    pub fn is_shown(&self, id: &str) -> bool {
+        self.settings.shows(&self.sources, id)
+    }
+
+    /// Whether one source is shown and there are others to switch to.
+    pub fn can_switch(&self) -> bool {
+        !self.settings.several_sources && self.sources.len() > 1
+    }
+
+    /// Whether a source's songs may be in the queue, shown or not.
+    pub(super) fn may_play(&self, id: &str) -> bool {
+        self.settings.may_play(&self.sources, id)
+    }
+
+    /// The sources that are asked who listens and which groups there are.
+    pub(super) fn sources_asked(&self) -> impl Iterator<Item = &SourceConfig> {
+        asked(&self.settings, &self.sources, self.current().map(|track| track.source_id.as_str()), self.group_source())
     }
 
     pub fn is_syncing(&self, id: &str) -> bool {
@@ -42,18 +129,67 @@ impl Session {
         self.synced.get(id).map(Vec::len)
     }
 
-    /// What to call a source. A server's address is only for telling two of a
-    /// kind apart.
+    /// What to call a source. A server's address or the name one has there is
+    /// only for telling two of a kind apart.
     pub fn name_of(&self, id: &str) -> String {
-        let Some(source) = self.source(id) else { return String::new() };
-        let kind = std::mem::discriminant(&source.kind);
-        let alone = self.sources.iter().filter(|other| std::mem::discriminant(&other.kind) == kind).count() < 2;
-        let name = match source.kind {
-            SourceKind::Local { .. } => return "Phone music".into(),
-            SourceKind::Subsonic { .. } => "Subsonic",
-            SourceKind::Jellyfin { .. } => "Jellyfin",
-        };
-        if alone { name.into() } else { source.host().unwrap_or_else(|| name.into()) }
+        match self.source(id) {
+            Some(SourceConfig { kind: SourceKind::Local { .. }, .. }) => "Phone music".into(),
+            Some(source) => source.name_among(&self.sources),
+            None => String::new(),
+        }
+    }
+
+    // ---- Which of them are shown ---------------------------------------
+
+    /// Show this source in place of the one that is shown. What plays goes on.
+    pub fn show_source(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.settings.several_sources || self.source(id).is_none() || self.shown == [id] {
+            return;
+        }
+        self.settings.shown_source = Some(id.to_string());
+        self.write_settings(cx);
+        self.show_anew(cx);
+    }
+
+    /// Show all sources that are switched on together, or one at a time.
+    pub fn show_several(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.change_settings(|settings| settings.several_sources = on, cx);
+    }
+
+    /// Other sources may be shown from now on: make the library of them, and
+    /// read those it was not made of before.
+    pub(super) fn show_anew(&mut self, cx: &mut Context<Self>) {
+        let before = self.shown.clone();
+        // What one looks at is not to vanish as the others join it.
+        if self.settings.several_sources && keep_on(&mut self.sources, &before) {
+            self.save_sources(cx);
+        }
+        // First the library: a queue that goes on by itself is filled from it.
+        self.rebuild(cx);
+        self.drop_hidden_songs(cx);
+        if !self.settings.several_sources && self.shown != before {
+            self.shown_rev += 1;
+        }
+        let new: Vec<SourceConfig> = self.shown_sources().filter(|source| !before.contains(&source.id)).cloned().collect();
+        for source in new {
+            self.catch_up(source, cx);
+        }
+    }
+
+    /// Read a source that has come to be shown. Where that was done since the
+    /// start, only what is fetched for none but those shown is still missing.
+    fn catch_up(&mut self, source: SourceConfig, cx: &mut Context<Self>) {
+        match self.status.get(&source.id) {
+            Some(Status::Syncing) => {}
+            Some(Status::Ready) if self.read.contains(&source.id) => {
+                self.fetch_playlists(source.clone(), cx);
+                self.fetch_covers(source.clone(), cx);
+                if !self.artist_pictures.contains_key(&source.id) {
+                    self.fetch_artists(source, cx);
+                }
+            }
+            _ => self.sync(source, cx),
+        }
     }
 
     // ---- Adding and removing -------------------------------------------
@@ -89,7 +225,11 @@ impl Session {
 
     fn take_phone_music(&mut self, cx: &mut Context<Self>) {
         if let Some(source) = self.source(PHONE_MUSIC).cloned() {
-            if source.enabled { self.sync(source, cx) } else { self.enable_source(PHONE_MUSIC, true, cx) }
+            match self.is_shown(PHONE_MUSIC) {
+                true => self.sync(source, cx),
+                false if self.settings.several_sources => self.enable_source(PHONE_MUSIC, true, cx),
+                false => self.show_source(PHONE_MUSIC, cx),
+            }
             return;
         }
         let path = self.place.music.clone();
@@ -101,12 +241,17 @@ impl Session {
     }
 
     fn add_source(&mut self, source: SourceConfig, cx: &mut Context<Self>) -> bool {
-        self.sources.push(source.clone());
+        let id = source.id.clone();
+        self.sources.push(source);
         if !self.save_sources(cx) {
             self.sources.pop();
             return false;
         }
-        self.sync(source, cx);
+        // Whoever adds one wants to see what is in it.
+        match self.settings.several_sources {
+            true => self.show_anew(cx),
+            false => self.show_source(&id, cx),
+        }
         true
     }
 
@@ -160,7 +305,7 @@ impl Session {
         .detach();
     }
 
-    /// Show or hide a source's songs.
+    /// Switch a source on or off: whether its songs are among those of several.
     pub fn enable_source(&mut self, id: &str, on: bool, cx: &mut Context<Self>) {
         let Some(place) = self.sources.iter().position(|source| source.id == id) else { return };
         let was = std::mem::replace(&mut self.sources[place].enabled, on);
@@ -192,8 +337,7 @@ impl Session {
         self.aside.remove(id);
         self.artist_pictures.remove(id);
         self.playlists.remove(id);
-        self.drop_hidden_songs(cx);
-        self.rebuild(cx);
+        self.show_anew(cx);
     }
 
     // ---- Reading what is in them ---------------------------------------
@@ -274,12 +418,13 @@ impl Session {
         .detach();
     }
 
-    /// Make the library anew from what each source that is on was last read as.
+    /// Make the library anew from what each source that is shown was last read as.
     fn rebuild(&mut self, cx: &mut Context<Self>) {
-        let of_those_on = |kept: &HashMap<String, Vec<Track>>| -> Vec<Track> {
-            self.sources_on().filter_map(|source| kept.get(&source.id)).flatten().cloned().collect()
+        let of_those_shown = |kept: &HashMap<String, Vec<Track>>| -> Vec<Track> {
+            self.shown_sources().filter_map(|source| kept.get(&source.id)).flatten().cloned().collect()
         };
-        self.library = Library::build_with(of_those_on(&self.synced), of_those_on(&self.aside));
+        self.library = Library::build_with(of_those_shown(&self.synced), of_those_shown(&self.aside));
+        self.shown = self.shown_sources().map(|source| source.id.clone()).collect();
         self.library_rev += 1;
         self.show_artist_pictures(cx);
         self.fetch_online_covers(cx);
@@ -287,19 +432,23 @@ impl Session {
     }
 
     fn covers_came(&mut self, cx: &mut Context<Self>) {
-        if !self.library.refresh_covers() {
-            return;
+        if self.library.refresh_covers() {
+            self.give_covers(|library, track| library.cover_of(*library.by_key.get(&track.key())?).cloned(), cx);
         }
-        // Songs queued before their covers were here.
+    }
+
+    /// Songs queued before their covers were here get them now.
+    fn give_covers(&mut self, cover_of: impl Fn(&Library, &Track) -> Option<PathBuf>, cx: &mut Context<Self>) {
         let mut playing = false;
         let library = &self.library;
         let adopt = |track: &mut Track| {
             if track.cover.as_ref().is_some_and(|cover| cover.exists()) {
                 return false;
             }
-            let known = library.by_key.get(&track.key()).and_then(|song| library.cover_of(*song));
-            track.cover = known.cloned().or(track.cover.take());
-            known.is_some()
+            let known = cover_of(library, track);
+            let found = known.is_some();
+            track.cover = known.or(track.cover.take());
+            found
         };
         for (place, track) in self.queue.iter_mut().enumerate() {
             playing |= adopt(track) && place == self.at;
@@ -317,7 +466,7 @@ impl Session {
     /// Fetch the covers and artists' pictures a server has that are not here
     /// yet, a few at a time.
     fn fetch_covers(&mut self, source: SourceConfig, cx: &mut Context<Self>) {
-        if !self.is_on(&source.id) {
+        if !self.is_shown(&source.id) {
             return;
         }
         let songs = self.synced.get(&source.id).into_iter().chain(self.aside.get(&source.id)).flatten();
@@ -343,12 +492,14 @@ impl Session {
                     break;
                 }
                 let go_on = this.update(cx, |this, cx| {
-                    let on = this.is_on(&source.id);
-                    if on {
+                    if this.is_shown(&source.id) {
                         this.covers_came(cx);
                         this.make_collages(cx);
+                        return true;
                     }
-                    on
+                    // Its songs may play on, and are not in the library.
+                    this.give_covers(|_, track| cover_among(batch, &source.id, track), cx);
+                    waits_for_cover(this.queue.iter().chain(this.own_queue().0), &source.id)
                 });
                 if !matches!(go_on, Ok(true)) {
                     break;
@@ -396,7 +547,7 @@ impl Session {
 
     fn show_artist_pictures(&mut self, cx: &mut Context<Self>) {
         let listed: Vec<SourceArtist> =
-            self.sources_on().filter_map(|source| self.artist_pictures.get(&source.id)).flatten().cloned().collect();
+            self.shown_sources().filter_map(|source| self.artist_pictures.get(&source.id)).flatten().cloned().collect();
         self.library.set_artist_pictures(&listed);
         self.make_collages(cx);
     }
@@ -482,15 +633,9 @@ impl Session {
         .detach();
     }
 
-    /// Clear out covers that nothing shows any more. Only when every source is
-    /// on and was read: otherwise what one of them needs looks left over.
+    /// Clear out covers that nothing shows any more.
     fn tidy_covers(&self, cx: &mut Context<Self>) {
-        let read = |source: &SourceConfig| {
-            source.enabled
-                && matches!(self.status.get(&source.id), Some(Status::Ready))
-                && self.artist_pictures.contains_key(&source.id)
-        };
-        if !self.sources.iter().all(read) {
+        if !all_read(&self.settings, &self.sources, &self.status, &self.artist_pictures) {
             return;
         }
         let keep = self.covers_in_use();
@@ -544,7 +689,7 @@ impl Session {
         }
     }
 
-    /// Search every source that is on.
+    /// Search the sources that are shown.
     pub fn search(&self, query: &str) -> Found {
         if query.trim().is_empty() {
             return Found::default();
@@ -555,6 +700,22 @@ impl Session {
     /// The places of these songs in the library. Ones it lacks are left out.
     pub fn held(&self, keys: &[TrackKey]) -> Vec<usize> {
         keys.iter().filter_map(|key| self.library.by_key.get(key).copied()).collect()
+    }
+
+    /// Whether a song is there to be put in a playlist: in the library, or in
+    /// a source that is not shown.
+    pub fn has_song(&self, key: &TrackKey) -> bool {
+        let of = |kept: &HashMap<String, Vec<Track>>| {
+            kept.get(&key.source_id).is_some_and(|songs| songs.iter().any(|track| track.locator == key.locator))
+        };
+        self.library.by_key.contains_key(key) || of(&self.synced) || of(&self.aside)
+    }
+
+    /// Whether a song is one of the library's own, so that its album and its
+    /// artist have a page. Those that only a playlist brought in have none, nor
+    /// has one of a source that is not shown.
+    pub fn is_listed(&self, key: &TrackKey) -> bool {
+        self.library.by_key.get(key).is_some_and(|&place| place < self.library.shown_tracks)
     }
 
     // ---- Likes and playlists -------------------------------------------
@@ -587,6 +748,22 @@ impl Session {
         self.collections.liked.iter().rev().filter_map(|key| self.library.by_key.get(key).copied()).collect()
     }
 
+    /// Whether to list one of your own playlists: not where all of its songs are
+    /// of sources that are not shown.
+    pub fn lists(&self, playlist: &Playlist) -> bool {
+        self.settings.shows_list(&self.sources, &playlist.tracks)
+    }
+
+    /// Whether to offer one of your own playlists for a song of this source.
+    pub fn offers(&self, playlist: &Playlist, source: &str) -> bool {
+        offers(&self.settings, &self.sources, &playlist.tracks, source)
+    }
+
+    /// Your own playlists, as far as they are listed.
+    pub fn own_playlists(&self) -> impl Iterator<Item = &Playlist> {
+        self.collections.playlists.iter().filter(|playlist| self.lists(playlist))
+    }
+
     /// Make a playlist, with a song in it if one is given.
     pub fn new_playlist(&mut self, name: &str, first: Option<TrackKey>, cx: &mut Context<Self>) {
         let name = name.trim();
@@ -611,7 +788,7 @@ impl Session {
 
     /// Whether a source can be asked for playlists.
     fn has_playlists(&self, id: &str) -> bool {
-        self.source(id).is_some_and(|source| source.enabled && matches!(source.kind, SourceKind::Subsonic { .. }))
+        self.is_shown(id) && self.source(id).is_some_and(|source| matches!(source.kind, SourceKind::Subsonic { .. }))
     }
 
     fn fetch_playlists(&mut self, source: SourceConfig, cx: &mut Context<Self>) {
@@ -627,7 +804,7 @@ impl Session {
             this.update(cx, |this, cx| {
                 this.fetching.remove(&source.id);
                 cx.notify();
-                if !this.is_on(&source.id) {
+                if !this.is_shown(&source.id) {
                     return;
                 }
                 let kept = this.playlists.entry(source.id.clone()).or_default();
@@ -672,7 +849,7 @@ impl Session {
             this.update(cx, |this, cx| {
                 this.fetching.remove(&asked);
                 cx.notify();
-                if !this.is_on(&source.id) {
+                if !this.is_shown(&source.id) {
                     return;
                 }
                 let kept = this.playlists.entry(source.id.clone()).or_default();
@@ -808,6 +985,102 @@ mod tests {
             gain_album: None,
             year: None,
         }
+    }
+
+    fn source(id: &str, on: bool) -> SourceConfig {
+        let kind = SourceKind::Subsonic { url: format!("https://{id}.example"), username: "me".into() };
+        SourceConfig { enabled: on, ..SourceConfig::new(id.into(), kind) }
+    }
+
+    #[test]
+    fn covers_are_cleared_out_only_while_every_source_is_shown_and_read() {
+        let sources = [source("a", true), source("b", true)];
+        let mut status: HashMap<String, Status> = ["a", "b"].map(|id| (id.to_string(), Status::Ready)).into();
+        let pictures: HashMap<String, Vec<SourceArtist>> = ["a", "b"].map(|id| (id.to_string(), Vec::new())).into();
+        let mut settings = Settings::default();
+        assert!(!all_read(&settings, &sources, &status, &pictures), "the covers of the other one look unused");
+        assert!(all_read(&settings, &sources[..1], &status, &pictures), "there is no other");
+        settings.several_sources = true;
+        assert!(all_read(&settings, &sources, &status, &pictures));
+        assert!(!all_read(&settings, &[source("a", true), source("b", false)], &status, &pictures), "one is off");
+        assert!(!all_read(&settings, &sources, &status, &HashMap::new()), "the artists are yet to come");
+        status.insert("b".into(), Status::Syncing);
+        assert!(!all_read(&settings, &sources, &status, &pictures));
+    }
+
+    #[test]
+    fn the_sources_of_the_song_and_of_the_group_are_asked_as_well() {
+        let sources = ["a", "b", "c"].map(|id| source(id, true));
+        let of = |settings: &Settings, song, group| -> String {
+            asked(settings, &sources, song, group).map(|source| source.id.as_str()).collect()
+        };
+        let mut settings = Settings { shown_source: Some("b".into()), ..Default::default() };
+        assert_eq!(of(&settings, None, None), "b");
+        assert_eq!(of(&settings, Some("b"), None), "b", "once is enough");
+        assert_eq!(of(&settings, Some("a"), None), "ab", "somebody may listen along with that song");
+        assert_eq!(of(&settings, Some("a"), Some("c")), "abc");
+        settings.several_sources = true;
+        assert_eq!(of(&settings, Some("a"), None), "abc");
+    }
+
+    #[test]
+    fn the_queue_goes_on_with_the_source_it_is_of_whatever_is_looked_at() {
+        let of = |source: &str, title: &str| Track { source_id: source.into(), ..track(title, "Aru", "Harbour") };
+        let synced: HashMap<String, Vec<Track>> =
+            [("a".into(), vec![of("a", "Night"), of("a", "Day")]), ("b".into(), vec![of("b", "Else")])].into();
+        let (shown, playing) = (Library::build(synced["b"].clone()), of("a", "Night"));
+        let titles = |settings: &Settings, song: Option<&Track>| -> Vec<String> {
+            goes_on_with(settings, &shown, &synced, song).iter().map(|track| track.title.clone()).collect()
+        };
+        let mut settings = Settings { shown_source: Some("b".into()), ..Default::default() };
+        assert_eq!(titles(&settings, Some(&playing)), ["Night", "Day"]);
+        assert_eq!(titles(&settings, Some(&of("b", "Else"))), ["Else"]);
+        assert_eq!(titles(&settings, None), ["Else"], "nothing was on");
+        assert!(titles(&settings, Some(&of("c", "New"))).is_empty(), "nothing is known of its source");
+        settings.several_sources = true;
+        assert_eq!(titles(&settings, Some(&playing)), ["Else"], "all that is shown together");
+    }
+
+    #[test]
+    fn a_song_of_another_source_is_offered_the_playlists_listed_there() {
+        let sources = ["a", "b"].map(|id| source(id, true));
+        let song = |source: &str| TrackKey { source_id: source.into(), locator: Locator::Subsonic("1".into()) };
+        let mut settings = Settings { shown_source: Some("b".into()), ..Default::default() };
+        let of = |settings: &Settings, list: &[TrackKey]| ["a", "b"].map(|id| offers(settings, &sources, list, id));
+        assert_eq!(of(&settings, &[song("a")]), [true, false]);
+        assert_eq!(of(&settings, &[song("b")]), [false, true]);
+        assert_eq!(of(&settings, &[song("a"), song("b")]), [true, true]);
+        assert_eq!(of(&settings, &[]), [true, true], "a new one is for any song");
+        settings.several_sources = true;
+        assert_eq!(of(&settings, &[song("a")]), [true, true]);
+    }
+
+    #[test]
+    fn the_queue_gets_the_covers_of_a_source_that_is_not_shown() {
+        let here = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let covers = [("1".to_string(), here.clone()), ("2".to_string(), here.join("not-there"))];
+        let of = |source: &str, id: &str, cover: Option<&PathBuf>| Track {
+            source_id: source.into(),
+            cover_id: Some(id.into()),
+            cover: cover.cloned(),
+            ..track("Night", "Aru", "Harbour")
+        };
+        assert_eq!(cover_among(&covers, "a", &of("a", "1", None)), Some(here.clone()));
+        assert_eq!(cover_among(&covers, "a", &of("a", "2", None)), None, "it did not come after all");
+        assert_eq!(cover_among(&covers, "a", &of("b", "1", None)), None, "another server's first one");
+
+        assert!(waits_for_cover(&[of("a", "1", Some(&here)), of("a", "2", None)], "a"));
+        assert!(waits_for_cover(&[of("a", "2", Some(&covers[1].1))], "a"), "known, and not here");
+        assert!(!waits_for_cover(&[of("a", "1", Some(&here)), of("b", "2", None)], "a"));
+        assert!(!waits_for_cover(&[track("Night", "Aru", "Harbour")], "s"), "it has none");
+    }
+
+    #[test]
+    fn what_was_shown_stays_when_the_others_join_it() {
+        let mut sources = [source("a", false), source("b", true), source("c", false)];
+        assert!(keep_on(&mut sources, &["a".into()]));
+        assert_eq!(sources.each_ref().map(|source| source.enabled), [true, true, false], "the other one stays off");
+        assert!(!keep_on(&mut sources, &["a".into()]), "nothing to save");
     }
 
     #[test]

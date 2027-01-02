@@ -8,7 +8,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use symphh_engine::config::SourceKind;
+use symphh_engine::config::{Playlist, SourceKind};
 use symphh_engine::dictionary::Dictionary;
 use symphh_engine::library::{Library, Track, TrackKey};
 
@@ -69,10 +69,16 @@ impl SheetView {
     fn list_playlists(&mut self, cx: &App) {
         let Sheet::AddTo(track) = &self.sheet else { return };
         let (key, session) = (track.key(), self.hub.session.read(cx));
-        let listed = session.collections.playlists.iter().map(|playlist| Listed {
+        // One stays while the sheet is open, or a song that was taken out of it
+        // by mistake could not be put back.
+        let stays = |playlist: &Playlist| self.lists.iter().any(|list| list.id == playlist.id);
+        let fits = |playlist: &&Playlist| session.offers(playlist, &key.source_id) || stays(playlist);
+        // Of one source at a time, only its songs count.
+        let counts = |song: &&TrackKey| !session.can_switch() || song.source_id == key.source_id;
+        let listed = session.collections.playlists.iter().filter(fits).map(|playlist| Listed {
             id: playlist.id.clone(),
             name: playlist.name.clone().into(),
-            count: playlist.tracks.len(),
+            count: playlist.tracks.iter().filter(counts).count(),
             covers: first_covers(&session.library, &playlist.tracks),
             holds: playlist.tracks.contains(&key),
         });
@@ -117,10 +123,9 @@ impl SheetView {
         let place = library.by_key.get(&key).copied();
         let queued = queued.filter(|&at| session.queue.get(at).is_some_and(|there| there.key() == key));
         let plays = queued == Some(session.at);
-        let liked = session.is_liked(&key);
+        let (liked, there) = (session.is_liked(&key), session.has_song(&key));
         let cover = place.and_then(|place| library.cover_of(place)).or(track.cover.as_ref());
-        // Albums and artists of songs that only a playlist brought in have no page.
-        let shown = place.filter(|&place| place < library.shown_tracks);
+        let shown = place.filter(|_| session.is_listed(&key));
         let album = shown.and_then(|place| library.albums.get(*library.album_of.get(place)?));
         let album = album.map(|album| Page::Album { artist: album.artist.clone(), title: album.title.clone() });
         let artist = shown.and_then(|place| artist_of(library, place)).map(Page::Artist);
@@ -157,7 +162,7 @@ impl SheetView {
             let key = key.clone();
             this.act(cx, |session, cx| session.toggle_like(key, cx));
         })));
-        if place.is_some() {
+        if there {
             let track = Box::new(track.clone());
             rows.push(action("add-to", Lucide::ListPlus, "Add to playlist", p).on_click(cx.listener(move |this, _, window, cx| {
                 if !std::mem::replace(&mut this.done, true) {
@@ -425,8 +430,14 @@ impl SheetView {
                     .child(parts::quiet(format!("It could not be read the last time.{known}"), p))
             }))
             .child(rule(p))
-            // One that is off is read when it is switched on.
-            .when(source.enabled, |sheet| {
+            .when(session.can_switch() && !session.is_shown(id), |sheet| {
+                let id = id.to_string();
+                sheet.child(action("show", Lucide::Eye, "Show this source", p).on_click(cx.listener(move |this, _, _, cx| {
+                    this.act(cx, |session, cx| session.show_source(&id, cx));
+                })))
+            })
+            // One that is not shown is read when it is.
+            .when(session.is_shown(id), |sheet| {
                 sheet.child(action("again", Lucide::RefreshCw, "Read again", p).on_click(cx.listener(move |this, _, _, cx| {
                     let source = again.clone();
                     this.act(cx, |session, cx| session.sync(source, cx));
@@ -436,6 +447,30 @@ impl SheetView {
                 this.sure = true;
                 cx.notify();
             })))
+    }
+
+    /// All of them, to switch to another.
+    fn draw_sources(&self, p: Palette, cx: &mut Context<Self>) -> Div {
+        let session = self.hub.session.read(cx);
+        let rows = session.sources.iter().enumerate().map(|(n, source)| {
+            let id = source.id.clone();
+            parts::row(("source", n), false, p)
+                .flex_none()
+                .on_click(cx.listener(move |this, _, _, cx| this.act(cx, |session, cx| session.show_source(&id, cx))))
+                .child(sources::picture(source, p))
+                .child(parts::two_lines(session.name_of(&source.id), sources::place_of(session, source), p.on_surface, p))
+                .when(session.is_shown(&source.id), |row| row.child(tick(true, p).mr(px(2.))))
+        });
+        let rows: Vec<_> = rows.collect();
+        let quiet = p.on_surface_variant;
+        v_flex()
+            .child(parts::headline("Your sources", 23.).px(SIDE).pb(px(8.)))
+            .children(rows)
+            .child(rule(p))
+            .child(
+                action_in("manage-sources", Lucide::Settings, "Manage sources", quiet, quiet, p)
+                    .on_click(cx.listener(|this, _, window, cx| this.open(Page::Sources, window, cx))),
+            )
     }
 
     // ---- A dictionary ---------------------------------------------------
@@ -551,6 +586,7 @@ impl Render for SheetView {
             Sheet::Songs { title, under, songs } => self.draw_songs(title, under, &songs, p, cx),
             Sheet::Loses { lost, songs, next } => self.draw_loses(&lost, &songs, next, p, cx),
             Sheet::Source(id) => self.draw_source(&id, p, cx),
+            Sheet::Sources => self.draw_sources(p, cx),
             Sheet::Dictionary => self.draw_dictionary(p, cx),
             // These have views of their own.
             Sheet::Visual | Sheet::Timing | Sheet::Path | Sheet::Tune | Sheet::People => v_flex(),
@@ -615,7 +651,7 @@ fn action_in(id: &'static str, icon: Lucide, label: &'static str, icon_colour: H
         .child(label)
 }
 
-fn tick(on: bool, p: Palette) -> Div {
+pub(super) fn tick(on: bool, p: Palette) -> Div {
     div()
         .flex_none()
         .size(px(24.))

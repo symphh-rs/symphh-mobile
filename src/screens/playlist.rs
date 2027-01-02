@@ -123,10 +123,18 @@ fn name_of(session: &Session, page: &Page) -> Option<String> {
         Page::Liked => Some("Liked songs".into()),
         Page::Playlist(id) => session.collections.playlists.iter().find(|list| list.id == *id).map(|list| list.name.clone()),
         Page::ServerPlaylist { source, id } => {
-            let kept = session.playlists.get(source).filter(|_| session.is_on(source))?;
+            let kept = session.playlists.get(source).filter(|_| session.is_shown(source))?;
             kept.lists.iter().find(|list| list.id == *id).map(|list| list.name.clone())
         }
         _ => None,
+    }
+}
+
+/// Whether it is among the playlists that are shown.
+pub(super) fn is_listed(session: &Session, page: &Page) -> bool {
+    match page {
+        Page::Playlist(id) => session.own_playlists().any(|list| list.id == *id),
+        page => name_of(session, page).is_some(),
     }
 }
 
@@ -142,7 +150,7 @@ fn nothing_text(page: &Page, kept: Option<usize>, loading: bool) -> &'static str
         (Page::Liked, Some(0)) => "Songs you like show here. Hold a song for its menu, and tap Like.",
         (Page::Playlist(_), Some(0)) => "Nothing in it yet. Hold a song for its menu, and tap Add to playlist.",
         (_, Some(0)) => "This playlist is empty on the server.",
-        (_, Some(_)) => "Its songs are from sources that are off or could not be read yet.",
+        (_, Some(_)) => "Its songs are from sources that are not shown or could not be read yet.",
     }
 }
 
@@ -159,7 +167,7 @@ impl Render for Playlist {
         });
         let body = match name {
             Some(_) => lists::draw(&self.scroll, &self.hub, Self::line, window, cx),
-            None => parts::empty(Lucide::ListMusic, "This playlist is not here", "It may have been deleted, or its source is off.", p)
+            None => parts::empty(Lucide::ListMusic, "This playlist is not here", "It may have been deleted, or its source is not shown.", p)
                 .into_any_element(),
         };
         v_flex()
@@ -180,6 +188,7 @@ mod tests {
         assert!(nothing_text(&server, None, true).starts_with("Loading"));
         assert!(nothing_text(&server, None, false).contains("could not"));
         assert!(nothing_text(&server, Some(0), true).contains("empty"), "known from before, and asked again");
-        assert!(nothing_text(&Page::Liked, Some(3), false).contains("off"), "liked songs of a hidden source");
+        let elsewhere = nothing_text(&Page::Liked, Some(3), false);
+        assert!(elsewhere.contains("not shown"), "liked songs of another source, which is not to be called off");
     }
 }

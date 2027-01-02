@@ -14,11 +14,11 @@ use symphh_engine::library::{Album, Track, TrackKey};
 use symphh_engine::words::plural;
 
 use super::lists::{self, GAP, TILE, facts};
-use super::{Hub, Page, along};
+use super::{Hub, Page, Sheet, along};
 use crate::mixes::Mix;
 use crate::look::material::{Material as _, Palette};
 use crate::look::parts::{self, SIDE};
-use crate::session::{Session, Status, Tab};
+use crate::session::{PHONE_MUSIC, Session, Status, Tab};
 
 /// How many Home shows of each kind.
 const ALBUMS: usize = 20;
@@ -71,7 +71,7 @@ pub struct Home {
     /// How often each of the most played songs was.
     plays: Vec<u32>,
     /// Albums and artists picked by chance, by name. They stay until the app
-    /// is started again.
+    /// is started again or another source is shown.
     dealt: HashMap<Section, Vec<(String, String)>>,
     _watching: Subscription,
 }
@@ -107,7 +107,7 @@ impl Home {
             history: session.history_rev,
             liked: session.collections.liked.clone(),
             own: session.collections.playlists.clone(),
-            servers: session.sources_on().filter_map(|source| Some(session.playlists.get(&source.id)?.lists.len())).sum(),
+            servers: session.shown_sources().filter_map(|source| Some(session.playlists.get(&source.id)?.lists.len())).sum(),
             sections: session.settings.home.clone(),
         };
         if self.made.as_ref() == Some(&made) {
@@ -486,12 +486,12 @@ impl Home {
         if !liked.is_empty() {
             add("Liked songs".into(), liked.len(), liked.clone(), Page::Liked, lists::sign(Lucide::Heart, TILE, px(16.), p.primary, p.on_primary));
         }
-        for list in &session.collections.playlists {
+        for list in session.own_playlists() {
             let held = session.held(&list.tracks);
             let face = picture(&held);
             add(list.name.clone(), held.len(), held, Page::Playlist(list.id.clone()), face);
         }
-        for source in session.sources_on() {
+        for source in session.shown_sources() {
             for list in session.playlists.get(&source.id).into_iter().flat_map(|kept| &kept.lists) {
                 let held = session.server_playlist(&source.id, &list.id).unwrap_or_default();
                 let page = Page::ServerPlaylist { source: source.id.clone(), id: list.id.clone() };
@@ -502,14 +502,39 @@ impl Home {
         (!tiles.is_empty()).then(|| sideways("home-playlists", scroll, tiles))
     }
 
-    /// The name of the page with the two icons, how much music there is, and
-    /// what of it is still missing.
+    /// The source that is shown, where there are others. A tap brings them up.
+    fn draw_switcher(&self, p: Palette, cx: &App) -> Option<Stateful<Div>> {
+        let session = self.hub.session.read(cx);
+        let shown = session.settings.one_source(&session.sources).filter(|_| session.can_switch())?;
+        let hub = self.hub.clone();
+        let pill = h_flex()
+            .min_w_0()
+            .h(px(34.))
+            .pl(px(15.))
+            .pr(px(10.))
+            .gap(px(5.))
+            .rounded_full()
+            .bg(p.surface_container_high)
+            .text_size(px(13.5))
+            .font_weight(FontWeight::MEDIUM)
+            .child(div().min_w_0().truncate().child(session.name_of(&shown.id)))
+            .child(parts::icon(Lucide::ChevronDown, 16., p.on_surface_variant).flex_none());
+        // Higher than it looks, for a thumb.
+        let target = h_flex().id("switch-source").min_w_0().h(parts::TOUCH).active(|pill| pill.opacity(0.7)).child(pill);
+        Some(target.on_click(move |_, window, cx| hub.sheet(Sheet::Sources, window, cx)))
+    }
+
+    /// The name of the page with the two icons, which source is shown, how much
+    /// music there is, and what of it is still missing.
     fn draw_head(&self, cx: &App) -> Div {
         let p = cx.m3();
         let session = self.hub.session.read(cx);
         let library = &session.library;
         let counts = (library.shown_tracks > 0).then(|| {
-            let sources = plural(session.sources_on().count(), "source");
+            let sources = match session.can_switch() {
+                true => String::new(),
+                false => plural(session.shown_sources().count(), "source"),
+            };
             facts([sources, plural(library.shown_albums, "album"), plural(library.shown_tracks, "track")])
         });
         let news = counts.is_some().then(|| unread(session)).into_iter().flatten().map(|(text, _)| text);
@@ -547,6 +572,9 @@ impl Home {
                     h_flex().w_full().pl(SIDE).pr(px(16.)).child(parts::headline("Home", 30.).flex_1()).child(sources).children(people).child(settings),
                 ),
             })
+            .children(self.draw_switcher(p, cx).map(|pill| {
+                h_flex().w_full().px(SIDE).when(sign, |row| row.justify_center()).child(pill)
+            }))
             .children(lines)
             .when(shown && own.home_mixes, |head| head.child(self.draw_mixes(p)))
     }
@@ -648,7 +676,7 @@ fn way_in(id: &'static str, picture: Lucide, name: &'static str, what: impl Into
 /// it and whether it is still being read.
 fn unread(session: &Session) -> Vec<(String, bool)> {
     session
-        .sources_on()
+        .shown_sources()
         .filter(|source| session.songs_of(&source.id).is_none())
         .filter_map(|source| {
             let name = session.name_of(&source.id);
@@ -666,12 +694,14 @@ fn unread(session: &Session) -> Vec<(String, bool)> {
 fn no_songs(session: &Session) -> (&'static str, String) {
     let unread = unread(session);
     let lines = || unread.iter().map(|(text, _)| text.as_str()).collect::<Vec<_>>().join("\n");
-    if session.sources_on().next().is_none() {
+    if session.shown_sources().next().is_none() {
         ("Your sources are off", "Switch one on under Sources, the first icon above.".into())
     } else if unread.iter().any(|(_, reading)| *reading) {
         ("Your music is on its way", lines())
     } else if !unread.is_empty() {
         ("Your music could not be read", lines())
+    } else if session.can_switch() && !session.is_shown(PHONE_MUSIC) {
+        ("No songs yet", "There are none in this source.".into())
     } else {
         ("No songs yet", format!("For music on this phone, put songs in {} and come back here.", session.place.music_folder()))
     }
@@ -680,6 +710,9 @@ fn no_songs(session: &Session) -> (&'static str, String) {
 impl Render for Home {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.refresh(cx);
+        if self.scroll.begin_anew(&self.hub, cx) {
+            self.rows.clear();
+        }
         let p = cx.m3();
         let session = self.hub.session.read(cx);
         if session.library.shown_tracks > 0 {

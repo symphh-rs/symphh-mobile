@@ -78,7 +78,7 @@ impl Session {
 
 #[cfg(test)]
 mod tests {
-    use symphh_engine::config::Settings;
+    use symphh_engine::config::{Settings, SourceConfig, SourceKind};
 
     use super::super::own::{Own, Tab};
     use super::{read, write};
@@ -91,6 +91,16 @@ mod tests {
         let (back, own) = read(&write(&shared, &phone).unwrap(), &now).unwrap();
         assert_eq!(own, phone);
         assert_eq!(back, Settings { dictionary_asked: now.dictionary_asked, ..shared });
+    }
+
+    #[test]
+    fn the_source_picked_on_another_phone_does_no_harm() {
+        let shared = Settings { several_sources: true, shown_source: Some("there".into()), ..Default::default() };
+        let (mut back, _) = read(&write(&shared, &Own::default()).unwrap(), &Settings::default()).unwrap();
+        assert_eq!(back, shared);
+        back.several_sources = false;
+        let here = [SourceConfig::new("here".into(), SourceKind::Local { path: "/music".into() })];
+        assert!(back.shows(&here, "here"));
     }
 
     #[test]

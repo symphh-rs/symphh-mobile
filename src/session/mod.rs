@@ -157,6 +157,10 @@ pub struct Session {
     pub library: Library,
     /// Goes up whenever places in the library may have changed.
     pub library_rev: u64,
+    /// The sources the library was last made of, by their ids.
+    shown: Vec<String>,
+    /// Goes up whenever another source is shown in place of what was before.
+    pub shown_rev: u64,
     pub collections: Collections,
     pub playlists: HashMap<String, ServerPlaylists>,
     /// Whether a sign-in to a new server is under way, and how the last failed.
@@ -314,6 +318,8 @@ impl Session {
             status: HashMap::new(),
             library: Library::default(),
             library_rev: 0,
+            shown: Vec::new(),
+            shown_rev: 0,
             collections,
             playlists: HashMap::new(),
             connecting: false,
@@ -393,7 +399,7 @@ impl Session {
         }
         this.restore_queue(cx);
         this.recall_library(cx);
-        for source in this.sources_on().cloned().collect::<Vec<_>>() {
+        for source in this.shown_sources().cloned().collect::<Vec<_>>() {
             this.sync(source, cx);
         }
         this.start_dictionaries(cx);
@@ -475,6 +481,9 @@ impl Session {
         }
         if self.settings.auto_fetch && !before.auto_fetch {
             self.fetch_online_covers(cx);
+        }
+        if self.settings.several_sources != before.several_sources || self.settings.shown_source != before.shown_source {
+            self.show_anew(cx);
         }
         cx.notify();
     }
@@ -630,12 +639,15 @@ impl Session {
     pub fn came_back(&mut self, cx: &mut Context<Self>) {
         self.looked_at_again();
         let again: Vec<SourceConfig> = self
-            .sources_on()
+            .shown_sources()
             .filter(|source| {
                 matches!(source.kind, SourceKind::Local { .. }) || matches!(self.status.get(&source.id), Some(Status::Failed(_)))
             })
             .cloned()
             .collect();
+        // The phone's music is read again too, once it is shown.
+        let local = |id: &String| self.sources.iter().any(|source| source.id == *id && matches!(source.kind, SourceKind::Local { .. }));
+        self.read.retain(|id| self.shown.contains(id) || !local(id));
         for source in again {
             self.sync(source, cx);
         }

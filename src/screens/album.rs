@@ -40,7 +40,7 @@ fn lines_for(discs: &[u32]) -> Vec<Line> {
 
 /// Where the album is in the library. Names that differ only in capitals are
 /// one album there, so they are here.
-fn find(library: &Library, artist: &str, title: &str) -> Option<usize> {
+pub(super) fn find(library: &Library, artist: &str, title: &str) -> Option<usize> {
     let (artist, title) = (artist.to_lowercase(), title.to_lowercase());
     library.albums.iter().position(|album| album.title.to_lowercase() == title && album.artist.to_lowercase() == artist)
 }
@@ -158,7 +158,7 @@ impl Render for Album {
         });
         let body = match self.place {
             Some(_) => lists::draw(&self.scroll, &self.hub, Self::line, window, cx),
-            None => parts::empty(Lucide::Disc3, "This album is not here", "Its source may be off, or no longer have it.", p)
+            None => parts::empty(Lucide::Disc3, "This album is not here", "Its source may not be shown, or no longer have it.", p)
                 .into_any_element(),
         };
         v_flex()

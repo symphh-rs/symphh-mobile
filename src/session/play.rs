@@ -16,7 +16,7 @@ use symphh_engine::sources::{self, Codec, Conversion, Fetched, Song, Waiting};
 
 use super::keep::Bookmark;
 use super::own::Own;
-use super::{Lyrics, Session, Sleep, TapPlays, Translation, standing};
+use super::{Lyrics, Session, Sleep, TapPlays, Translation, shelf, standing};
 use crate::deck::Deck;
 use crate::look::material;
 use crate::look::skip::To;
@@ -1013,13 +1013,13 @@ impl Session {
         .detach();
     }
 
-    /// Put songs of the library behind the last of the queue, by chance, and
-    /// ones that are not in it if there are any. False where there are none.
+    /// Put more songs behind the last of the queue, by chance, and ones that
+    /// are not in it if there are any. False where there are none.
     fn add_others(&mut self) -> bool {
         const MANY: usize = 25;
         let queued: HashSet<TrackKey> = self.queue.iter().map(Track::key).collect();
-        let shown = self.library.tracks.iter().take(self.library.shown_tracks);
-        let (known, new): (Vec<&Track>, Vec<&Track>) = shown.partition(|track| queued.contains(&track.key()));
+        let all = shelf::goes_on_with(&self.settings, &self.library, &self.synced, self.queue.get(self.at));
+        let (known, new): (Vec<&Track>, Vec<&Track>) = all.iter().partition(|track| queued.contains(&track.key()));
         let from = if new.is_empty() { known } else { new };
         let dice = &mut self.dice;
         let mut added: Vec<Track> = order::mixed(from, |below| dice.below(below)).into_iter().take(MANY).cloned().collect();
@@ -1321,21 +1321,21 @@ impl Session {
     /// If the playing one is among them, the next one left takes over.
     pub(super) fn drop_hidden_songs(&mut self, cx: &mut Context<Self>) {
         // The songs of whoever is listened along with are its songs too.
-        if self.following().is_some_and(|theirs| !self.is_on(&theirs.source_id)) {
+        if self.following().is_some_and(|theirs| !self.may_play(&theirs.source_id)) {
             self.leave_along(cx);
             return;
         }
         if let Some(source) = self.group().and_then(|group| group.group()).map(|group| group.source_id.clone()) {
             // Nor is there a group without its server. One's own queue is seen
             // to when it is back.
-            if !self.is_on(&source) {
+            if !self.may_play(&source) {
                 self.leave_group(cx);
             }
             return;
         }
         let mut queue = std::mem::take(&mut self.queue);
         let lined_up = self.next_up.filter(|_| self.lined_up.is_some());
-        let thinned = order::thinned(&mut queue, self.at, lined_up, |track| !self.is_on(&track.source_id));
+        let thinned = order::thinned(&mut queue, self.at, lined_up, |track| !self.may_play(&track.source_id));
         self.queue = queue;
         let Some(thinned) = thinned else { return };
         self.queue_rev += 1;
@@ -1496,10 +1496,10 @@ impl Session {
         let was = Bookmark::load(&self.place);
         let place = was.as_ref().and_then(|was| was.place_in(&kept));
         // Songs of sources removed or switched off since cannot be played.
-        let on = |track: &Track| self.is_on(&track.source_id);
-        let place = place.filter(|&place| on(&kept[place]));
-        self.at = place.map_or(0, |place| kept[..place].iter().filter(|track| on(track)).count());
-        self.queue = kept.into_iter().filter(|track| self.is_on(&track.source_id)).collect();
+        let stays = |track: &Track| self.may_play(&track.source_id);
+        let place = place.filter(|&place| stays(&kept[place]));
+        self.at = place.map_or(0, |place| kept[..place].iter().filter(|track| stays(track)).count());
+        self.queue = kept.into_iter().filter(|track| self.may_play(&track.source_id)).collect();
         self.elapsed = was.as_ref().filter(|_| place.is_some()).map_or(0., |was| was.elapsed as f32);
         self.resume_at = (self.elapsed > 0.).then_some(self.elapsed);
         self.shuffle = was.is_some_and(|was| was.shuffle);

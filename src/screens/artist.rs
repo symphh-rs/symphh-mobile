@@ -8,6 +8,7 @@ use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use symphh_engine::artist::{albums_newest_first, songs};
+use symphh_engine::library::Library;
 use symphh_engine::words::plural;
 
 use super::Hub;
@@ -17,6 +18,12 @@ use crate::look::parts;
 
 /// The lines before the first song: the head, the albums, the songs' heading.
 const BEFORE: usize = 3;
+
+/// Where the artist is in the library, in which capitals make no difference.
+pub(super) fn find(library: &Library, name: &str) -> Option<usize> {
+    let name = name.to_lowercase();
+    library.artists.iter().position(|artist| artist.name.to_lowercase() == name)
+}
 
 pub struct Artist {
     hub: Hub,
@@ -51,9 +58,7 @@ impl Artist {
         }
         self.rev = Some(session.library_rev);
         let library = &session.library;
-        // As the library does it: capitals make no difference.
-        let name = self.name.to_lowercase();
-        self.place = library.artists.iter().position(|artist| artist.name.to_lowercase() == name);
+        self.place = find(library, &self.name);
         let albums = self.place.map(|place| albums_newest_first(library, &library.artists[place])).unwrap_or_default();
         self.songs = Rc::new(songs(library, &albums));
         self.albums = Rc::new(albums);
@@ -110,6 +115,9 @@ impl Artist {
 impl Render for Artist {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.refresh(cx);
+        if self.scroll.begin_anew(&self.hub, cx) {
+            self.albums_scroll.set_offset(Point::default());
+        }
         let p = cx.m3();
         let more = self.place.map(|place| {
             let hub = self.hub.clone();
@@ -118,7 +126,7 @@ impl Render for Artist {
         let body = match self.place {
             Some(_) => lists::draw(&self.scroll, &self.hub, Self::line, window, cx),
             None => {
-                let text = format!("No album of your sources is by {}. Search finds songs they are only part of.", self.name);
+                let text = format!("No album here is by {}. Search finds songs they are only part of.", self.name);
                 parts::empty(Lucide::MicVocal, "This artist is not here", text, p).into_any_element()
             }
         };

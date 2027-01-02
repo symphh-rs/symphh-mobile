@@ -292,9 +292,10 @@ pub fn shortened(name: &str, most: usize) -> String {
 impl Session {
     // ---- Who listens ---------------------------------------------------
 
-    /// Everybody else with a song on, and whoever is listened along with.
+    /// Everybody else with a song on, on the sources that are shown, and whoever
+    /// is listened along with.
     pub fn people(&self) -> Vec<&Listener> {
-        let seen = self.company.people.iter().filter(|(source, _)| self.is_on(source)).flat_map(|(_, all)| all);
+        let seen = self.company.people.iter().filter(|(source, _)| self.is_shown(source)).flat_map(|(_, all)| all);
         let mut people = one_each(seen);
         // Between two songs the server does not list them.
         if let Some(theirs) = self.following()
@@ -341,7 +342,7 @@ impl Session {
     pub(super) fn ask_who_listens(&mut self, cx: &mut Context<Self>) {
         let now = Instant::now();
         let due: Vec<SourceConfig> = self
-            .sources_on()
+            .sources_asked()
             .filter(|source| matches!(source.kind, SourceKind::Subsonic { .. }) && self.company.is_due(source, now))
             .cloned()
             .collect();

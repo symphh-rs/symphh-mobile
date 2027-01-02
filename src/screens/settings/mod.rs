@@ -9,7 +9,7 @@ pub mod away;
 mod backup;
 pub mod equaliser;
 pub mod fades;
-mod library;
+pub mod library;
 mod look;
 mod lyrics;
 mod playback;
@@ -377,7 +377,7 @@ impl Render for SettingsPage {
 #[cfg(test)]
 mod tests {
     // By name: all of GPUI would bring its own `test` along.
-    use super::{Group, is_found};
+    use super::{Group, is_found, library};
 
     #[test]
     fn a_setting_is_found_by_the_start_of_any_of_its_words() {
@@ -387,6 +387,13 @@ mod tests {
         assert!(!is_found("fade", "Sound", None, "Crossfade"), "not in the middle of one");
         assert!(!is_found("cross zebra", "Sound", None, "Crossfade"), "every word counts");
         assert!(!is_found("  ", "Sound", None, "Crossfade"));
+    }
+
+    #[test]
+    fn one_server_at_a_time_is_found_by_what_people_call_it() {
+        for typed in ["multiple sources", "one server at a time", "switch source", "several servers", "single server"] {
+            assert!(is_found(typed, Group::Library.name(), None, library::SEVERAL), "{typed}");
+        }
     }
 
     #[test]

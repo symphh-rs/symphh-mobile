@@ -9,18 +9,27 @@ use crate::screens::Page;
 use crate::screens::setting::Rows;
 use crate::session::Session;
 
+/// The words "Multiple sources" is found by.
+pub(super) const SEVERAL: &str =
+    "Multiple sources see the music of all your sources together several servers one single server at a time switch source";
+
 pub fn cards(rows: &Rows, session: &Session, p: Palette) -> Vec<Card> {
     let settings = &session.settings;
     let hub = rows.hub.clone();
+    let tracks = plural(session.library.shown_tracks, "track");
     let sources = match session.sources.len() {
         0 => "None yet".into(),
-        some => format!("{} / {}", plural(some, "source"), plural(session.library.shown_tracks, "track")),
+        // They are of one of them.
+        _ if session.can_switch() => tracks,
+        some => format!("{} / {tracks}", plural(some, "source")),
     };
     vec![
-        Card::new().line(
-            "Sources servers Navidrome Subsonic Jellyfin phone music folder",
-            rows.leads("sources", "Sources", Some(sources.into()), None, p, move |window, cx| hub.open(Page::Sources, window, cx)),
-        ),
+        Card::new()
+            .line(
+                "Sources servers Navidrome Subsonic Jellyfin phone music folder",
+                rows.leads("sources", "Sources", Some(sources.into()), None, p, move |window, cx| hub.open(Page::Sources, window, cx)),
+            )
+            .line(SEVERAL, draw_several(rows, session, p)),
         Card::named("Online")
             .line("Fetch missing lyrics and covers online", draw_fetch(rows, session, p))
             .line(
@@ -35,6 +44,18 @@ pub fn cards(rows: &Rows, session: &Session, p: Palette) -> Vec<Card> {
                 ),
             ),
     ]
+}
+
+/// The switch for showing all sources together, here and on their own page.
+pub fn draw_several(rows: &Rows, session: &Session, p: Palette) -> Stateful<Div> {
+    rows.switch(
+        "several-sources",
+        "Multiple sources",
+        Some("See the music of all your sources together"),
+        session.settings.several_sources,
+        p,
+        |session, on, cx| session.show_several(on, cx),
+    )
 }
 
 /// One switch for lyrics and covers, on both their pages.

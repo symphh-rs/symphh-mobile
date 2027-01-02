@@ -33,7 +33,7 @@ use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use symphh_engine::home::Section;
-use symphh_engine::library::{Track, TrackKey};
+use symphh_engine::library::{Library, Track, TrackKey};
 
 use crate::look::covers::Covers;
 use crate::look::material::{self, Material as _, Palette, TEXT_FONT};
@@ -87,6 +87,8 @@ pub enum Sheet {
     Songs { title: SharedString, under: SharedString, songs: Rc<Vec<TrackKey>> },
     /// What can be done with a source, by its id.
     Source(String),
+    /// Your sources, to pick the one that is shown.
+    Sources,
     /// Which Japanese dictionary to get.
     Dictionary,
     /// The visualiser's settings, under the picture they change.
@@ -300,6 +302,8 @@ pub struct Shell {
     swipe: f32,
     focus: FocusHandle,
     noticed: Option<Instant>,
+    /// What `Session::shown_rev` was when the pages were last gone through.
+    shown_rev: u64,
     away: bool,
     /// Whether the clock and battery are drawn light. Not told yet: `None`.
     light_clock: Option<bool>,
@@ -319,6 +323,7 @@ impl Shell {
         let watching = vec![
             cx.observe_in(&session, window, |this, session, window, cx| {
                 this.note_notice(&session, window, cx);
+                this.close_gone(&session, cx);
                 cx.notify();
             }),
             cx.observe_window_appearance(window, |this, window, cx| {
@@ -377,6 +382,7 @@ impl Shell {
             swipe: 0.,
             focus: cx.focus_handle(),
             noticed: None,
+            shown_rev: session.read(cx).shown_rev,
             away: false,
             light_clock: None,
             _watching: watching,
@@ -420,6 +426,22 @@ impl Shell {
             });
         })
         .detach();
+    }
+
+    /// Another source is shown: pages about what only the one before has are
+    /// closed, in every tab.
+    fn close_gone(&mut self, session: &Entity<Session>, cx: &App) {
+        let session = session.read(cx);
+        if std::mem::replace(&mut self.shown_rev, session.shown_rev) == session.shown_rev {
+            return;
+        }
+        let before = self.opened().len();
+        for pages in &mut self.pages {
+            pages.retain(|opened| !is_gone(&opened.page, &session.library, |page| playlist::is_listed(session, page)));
+        }
+        if self.opened().len() != before {
+            self.page = Slide::resting(1.);
+        }
     }
 
     // ---- Going about ----------------------------------------------------
@@ -895,6 +917,17 @@ impl Shell {
     }
 }
 
+/// Whether nothing is left of what a page is about, now that another source is
+/// shown. `listed`: whether a playlist is among those shown.
+fn is_gone(page: &Page, library: &Library, listed: impl FnOnce(&Page) -> bool) -> bool {
+    match page {
+        Page::Album { artist, title } => album::find(library, artist, title).is_none(),
+        Page::Artist(name) => artist::find(library, name).is_none(),
+        Page::Playlist(_) | Page::ServerPlaylist { .. } => !listed(page),
+        _ => false,
+    }
+}
+
 /// Nothing glides on after a finger that moved a whole sheet or the player.
 /// Going on unseen, the glide would take the next tap.
 fn end_glide(event: &ScrollEvent, window: &mut Window, cx: &mut App) {
@@ -980,5 +1013,36 @@ impl Render for Shell {
             })
             .children(self.draw_sheet(size, insets.bottom.max(keyboard), p, cx))
             .children(self.draw_notice(notice_above, p, cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Page, is_gone};
+    use symphh_engine::library::{Library, Track};
+
+    #[test]
+    fn pages_go_with_what_they_are_about() {
+        let song = |artist: &str, album: &str| -> Track {
+            serde_json::from_value(serde_json::json!({
+                "source_id": "s", "locator": {"Subsonic": album},
+                "title": "t", "artist": artist, "album": album, "album_artist": artist,
+                "disc": 1, "number": 1, "secs": 200, "added": 0, "cover": null, "cover_id": null,
+            }))
+            .unwrap()
+        };
+        let library = Library::build(vec![song("Aru", "Harbour")]);
+        let gone = |page: Page, listed: bool| is_gone(&page, &library, |_| listed);
+        let album = |artist: &str, title: &str| Page::Album { artist: artist.into(), title: title.into() };
+        assert!(!gone(album("aru", "Harbour"), false), "the other source has it too");
+        assert!(gone(album("Aru", "Night"), true) && gone(album("Bee", "Harbour"), true));
+        assert!(!gone(Page::Artist("Aru".into()), false));
+        assert!(gone(Page::Artist("Bee".into()), true));
+        let server = || Page::ServerPlaylist { source: "s".into(), id: "1".into() };
+        assert!(gone(server(), false) && !gone(server(), true));
+        assert!(gone(Page::Playlist("p".into()), false) && !gone(Page::Playlist("p".into()), true));
+        for stays in [Page::Liked, Page::Sources, Page::AddServer, Page::Settings] {
+            assert!(!gone(stays.clone(), false), "{stays:?}");
+        }
     }
 }

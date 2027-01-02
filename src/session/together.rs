@@ -154,23 +154,37 @@ fn sound(loading: bool, over: bool, on_deck: bool, playing: bool, said: Option<&
 impl Session {
     // ---- Which groups there are ----------------------------------------
 
-    /// Whether any source that is on has groups.
-    pub fn has_groups(&self) -> bool {
-        self.sources_on().any(|source| matches!(source.kind, SourceKind::Jellyfin { .. }))
+    /// The source of the group one is in or on the way into.
+    pub(super) fn group_source(&self) -> Option<&str> {
+        self.circle.member.as_ref().map(|member| member.source_id.as_str())
     }
 
-    /// The groups on all one's servers, by name.
+    /// The sources that are shown and have groups, and that of one's own group.
+    fn with_groups(&self) -> impl Iterator<Item = &SourceConfig> {
+        let own = self.group_source();
+        self.sources.iter().filter(move |source| {
+            matches!(source.kind, SourceKind::Jellyfin { .. }) && (self.is_shown(&source.id) || own == Some(source.id.as_str()))
+        })
+    }
+
+    /// Whether there can be groups, or one is in one.
+    pub fn has_groups(&self) -> bool {
+        self.with_groups().next().is_some()
+    }
+
+    /// The groups on the servers that are shown, and the one one is in, by name.
     pub fn groups(&self) -> Vec<&Group> {
-        let servers = self.circle.servers.iter().filter(|(source, _)| self.is_on(source));
-        let mut groups: Vec<&Group> = servers.flat_map(|(_, server)| &server.groups).collect();
+        let servers = self.circle.servers.iter();
+        let listed = servers.flat_map(|(source, server)| server.groups.iter().map(move |group| (source, group)));
+        let mut groups: Vec<&Group> =
+            listed.filter(|(source, group)| self.is_shown(source) || self.is_in(group)).map(|(_, group)| group).collect();
         groups.sort_by_key(|group| (group.name.to_lowercase(), group.id.as_str()));
         groups
     }
 
     pub fn no_groups(&self) -> NoGroups {
         let on = |source: &SourceConfig| self.circle.servers.get(&source.id);
-        let known: Vec<Option<&Server>> =
-            self.sources_on().filter(|source| matches!(source.kind, SourceKind::Jellyfin { .. })).map(on).collect();
+        let known: Vec<Option<&Server>> = self.with_groups().map(on).collect();
         let all = |is: fn(&Server) -> bool| !known.is_empty() && known.iter().all(|server| server.is_some_and(is));
         match () {
             _ if all(|server| server.may_not) => NoGroups::MayNot,
@@ -184,7 +198,7 @@ impl Session {
     pub(super) fn ask_for_groups(&mut self, cx: &mut Context<Self>) {
         let now = Instant::now();
         let due: Vec<SourceConfig> = self
-            .sources_on()
+            .sources_asked()
             .filter(|source| matches!(source.kind, SourceKind::Jellyfin { .. }) && self.circle.is_due(source, now))
             .cloned()
             .collect();
@@ -281,14 +295,14 @@ impl Session {
     }
 
     /// Start a group with one's own queue, on the server that the playing song
-    /// is from, or else the first.
+    /// is from, or else the first that is shown.
     pub fn start_group(&mut self, cx: &mut Context<Self>) {
         let jellyfin = |source: &&SourceConfig| matches!(source.kind, SourceKind::Jellyfin { .. });
         // Of what others have chosen nothing is one's own to share.
         self.leave_group(cx);
         self.leave_along(cx);
         let on = self.current().and_then(|track| self.source(&track.source_id)).filter(jellyfin);
-        let Some(source) = on.or_else(|| self.sources_on().find(jellyfin)) else { return };
+        let Some(source) = on.or_else(|| self.shown_sources().find(jellyfin)) else { return };
         let SourceKind::Jellyfin { username, .. } = &source.kind else { return };
         let (id, name) = (source.id.clone(), format!("{username}'s group"));
         let place = Duration::from_secs_f32(self.position().max(0.));
@@ -509,6 +523,7 @@ impl Session {
         }
         let (rev, at, source) = (member.it.rev(), member.it.at(), member.source_id.clone());
         let ids: Vec<String> = member.it.queue().iter().map(|entry| entry.song.clone()).collect();
+        self.recall_strangers(&source, &ids);
         self.queue = ids.iter().map(|id| self.shared_song(&source, id)).collect();
         // None is on in an empty queue only, or for the moment of a change.
         self.at = at.unwrap_or(0);
@@ -553,15 +568,34 @@ impl Session {
         })
     }
 
-    /// Ask the server about songs of the queue that the library here does not
-    /// have: new ones, or from a library that is left out.
+    /// Songs that the library here does not have while another source is shown
+    /// are known all the same.
+    fn recall_strangers(&mut self, source: &str, ids: &[String]) {
+        if self.is_shown(source) {
+            return;
+        }
+        let Some(member) = &mut self.circle.member else { return };
+        let new: HashSet<&String> = ids.iter().filter(|id| !member.strangers.contains_key(*id)).collect();
+        if new.is_empty() {
+            return;
+        }
+        let known = self.synced.get(source).into_iter().flatten().filter_map(|song| match &song.locator {
+            Locator::Jellyfin(id) if new.contains(id) => Some((id.clone(), song.clone())),
+            _ => None,
+        });
+        member.strangers.extend(known);
+    }
+
+    /// Ask the server about songs of the queue that are not known here: new
+    /// ones, or from a library that is left out.
     fn look_up(&mut self, source: &str, ids: Vec<String>, cx: &mut Context<Self>) {
         let by_key = &self.library.by_key;
         let here = |id: &String| {
             by_key.contains_key(&TrackKey { source_id: source.to_string(), locator: Locator::Jellyfin(id.clone()) })
         };
         let Some(member) = &mut self.circle.member else { return };
-        let missing: Vec<String> = ids.into_iter().filter(|id| !here(id) && member.looked_up.insert(id.clone())).collect();
+        let known = |member: &Member, id: &String| here(id) || member.strangers.contains_key(id);
+        let missing: Vec<String> = ids.into_iter().filter(|id| !known(member, id) && member.looked_up.insert(id.clone())).collect();
         let (false, Some(source)) = (missing.is_empty(), self.source(source).cloned()) else { return };
         let asking = cx.background_executor().spawn(async move {
             let groups = Groups::on(&source)?;
