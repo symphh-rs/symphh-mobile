@@ -374,6 +374,7 @@ impl Session {
         let now: HashSet<TrackKey> = self.synced.get(id).into_iter().flatten().map(Track::key).collect();
         let mut gone: HashMap<TrackKey, Track> = before.into_iter().map(|track| (track.key(), track)).collect();
         gone.retain(|key, _| !now.contains(key));
+        self.stay_queued(&now);
         self.drop_left_out(&gone.keys().cloned().collect(), cx);
         let listed = self.playlists.get(id).into_iter().flat_map(|playlists| playlists.songs.values()).flatten();
         let listed: Vec<Track> = listed.filter_map(|key| gone.remove(key)).collect();
@@ -816,7 +817,7 @@ pub mod tests {
     // Not `super::*`: GPUI has a `test` attribute of its own.
     use super::{Library, Track, unknown_tracks};
     use gpui_kit::Context;
-    use symphh_engine::config::{self, SourceConfig, SourceKind};
+    use symphh_engine::config::{self, Repeat, SourceConfig, SourceKind};
     use symphh_engine::library::{Found, Locator};
     use symphh_engine::shelf_store;
     use symphh_engine::sources::subsonic::ServerLibrary;
@@ -1005,6 +1006,44 @@ pub mod tests {
             session.was_read(server("s"), Ok(songs.clone()), cx);
             assert_eq!(shown(session), ["a1", "a2", "b1", "b2"]);
             assert_eq!((session.liked().len(), session.queue.len(), session.aside.len()), (1, 3, 0));
+        });
+    }
+
+    #[test]
+    fn a_song_of_a_library_left_out_is_heard_once_and_not_again() {
+        with_session("libraries-round", |session, cx| {
+            let songs = two_libraries(session, cx);
+            let queue = |session: &Session| session.queue.iter().map(|song| song.title.clone()).collect::<Vec<_>>().join(" ");
+            let choose = |session: &mut Session, on: bool, cx: &mut Context<Session>| {
+                session.show_library("s", "2", on, cx);
+                let there = if on { &songs[..] } else { &songs[..2] };
+                session.was_read(session.sources[0].clone(), Ok(there.to_vec()), cx);
+            };
+            session.settings.playback.repeat = Repeat::All;
+            session.queue = [0, 2, 1].map(|song: usize| songs[song].clone().into()).to_vec();
+            session.at = 1;
+            choose(session, false, cx);
+            assert_eq!((queue(session).as_str(), session.at), ("a1 b1 a2", 1), "it plays to its end");
+            session.next(cx);
+            assert_eq!((queue(session).as_str(), session.at), ("a1 a2", 1));
+            assert_eq!(session.follower(true), Some(0));
+
+            // Shown again while it is still on, it stays.
+            choose(session, true, cx);
+            session.queue = [2, 0, 1].map(|song: usize| songs[song].clone().into()).to_vec();
+            session.at = 0;
+            choose(session, false, cx);
+            choose(session, true, cx);
+            session.next(cx);
+            assert_eq!((queue(session).as_str(), session.at), ("b1 a1 a2", 1));
+
+            // Nor does Undo bring back what was taken out before the choice.
+            session.at = 1;
+            session.queue.push(songs[3].clone().into());
+            session.clear_rest(cx);
+            choose(session, false, cx);
+            session.undo(cx);
+            assert_eq!(queue(session), "a1 a2");
         });
     }
 

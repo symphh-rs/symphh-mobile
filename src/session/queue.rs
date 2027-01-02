@@ -82,6 +82,11 @@ impl Taken {
         }
     }
 
+    fn keep_only(&mut self, stays: impl Fn(&Entry) -> bool) {
+        self.asked = self.songs.iter().take(self.asked).filter(|song| stays(song)).count();
+        self.songs.retain(stays);
+    }
+
     /// Put them back behind the song they were behind, whatever has changed
     /// since. Gives back where the others are then.
     fn put_back(self, queue: &mut Vec<Entry>, (mut at, mut asked, mut lined_up): Places) -> Places {
@@ -202,8 +207,7 @@ impl Session {
     pub(super) fn put_back(&mut self, mut taken: Taken, cx: &mut Context<Self>) {
         // Their source may have been switched off since.
         let on = |song: &Entry| self.is_on(&song.source_id);
-        taken.asked = taken.songs.iter().take(taken.asked).filter(|song| on(song)).count();
-        taken.songs.retain(on);
+        taken.keep_only(on);
         if let Some(own) = self.company.kept_mut() {
             (own.at, own.asked, _) = taken.put_back(&mut own.queue, (own.at, own.asked, None));
             self.queue_rev += 1;
@@ -218,9 +222,17 @@ impl Session {
         self.queue_changed(cx);
     }
 
-    /// Take the songs of a library that is left out now from one's own queue.
-    /// The one that is on plays to its end, and one that is lined up is heard.
+    /// Take the songs of a library that is left out now from one's own queue,
+    /// and from what Undo would put back. The one that is on plays to its end,
+    /// and one that is lined up is heard.
     pub(super) fn drop_left_out(&mut self, gone: &HashSet<TrackKey>, cx: &mut Context<Self>) {
+        let (own, at) = self.own_queue();
+        if let Some(on) = own.get(at).filter(|song| gone.contains(&song.key())) {
+            self.leaves = Some((on.id, on.key()));
+        }
+        if let Some(Undo::Songs(taken)) = self.notice.as_mut().and_then(|notice| notice.undo.as_mut()) {
+            taken.keep_only(|song| !gone.contains(&song.key()));
+        }
         let goes = |song: &Entry, on: Option<EntryId>| Some(song.id) != on && gone.contains(&song.key());
         if let Some(own) = self.company.kept_mut() {
             let on = own.queue.get(own.at).map(|song| song.id);
@@ -236,6 +248,22 @@ impl Session {
             (self.at, self.asked, self.next_up) = (now.at, now.asked, now.lined_up);
             self.queue_changed(cx);
         }
+    }
+
+    /// Songs of a source that are there, whichever of its libraries are shown.
+    pub(super) fn stay_queued(&mut self, there: &HashSet<TrackKey>) {
+        self.leaves.take_if(|(_, song)| there.contains(song));
+    }
+
+    /// Another song is on than the one that was only to play to its end.
+    pub(super) fn take_out_left(&mut self) {
+        let Some((id, _)) = self.leaves.as_ref().filter(|(id, _)| Some(*id) != self.current_id()) else { return };
+        // It may be in one's own queue, while somebody else chooses.
+        let Some(place) = self.queue.iter().position(|song| song.id == *id) else { return };
+        self.leaves = None;
+        self.queue.remove(place);
+        (self.at, self.asked) = order::removed(self.at, self.asked, place);
+        self.queue_rev += 1;
     }
 
     /// The queue is another one now: what was taken out of the one before is

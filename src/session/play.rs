@@ -719,6 +719,7 @@ impl Session {
         self.wind = None;
         self.lined_up = None;
         self.next_up = None;
+        self.take_out_left();
         self.in_order = in_order(&self.queue, self.at, self.shuffle);
         self.lyrics = Lyrics::Unloaded;
         self.readings.clear();
