@@ -227,9 +227,10 @@ impl Session {
     /// and one that is lined up is heard.
     pub(super) fn drop_left_out(&mut self, gone: &HashSet<TrackKey>, cx: &mut Context<Self>) {
         let (own, at) = self.own_queue();
-        if let Some(on) = own.get(at).filter(|song| gone.contains(&song.key())) {
-            self.leaves = Some((on.id, on.key()));
-        }
+        let lined_up = self.lined_up_at().filter(|_| !self.company.leads());
+        let heard = [Some(at), lined_up].into_iter().flatten().filter_map(|place| own.get(place));
+        let heard: Vec<_> = heard.map(|song| (song.id, song.key())).filter(|(_, key)| gone.contains(key)).collect();
+        self.leaves.extend(heard);
         if let Some(Undo::Songs(taken)) = self.notice.as_mut().and_then(|notice| notice.undo.as_mut()) {
             taken.keep_only(|song| !gone.contains(&song.key()));
         }
@@ -252,18 +253,25 @@ impl Session {
 
     /// Songs of a source that are there, whichever of its libraries are shown.
     pub(super) fn stay_queued(&mut self, there: &HashSet<TrackKey>) {
-        self.leaves.take_if(|(_, song)| there.contains(song));
+        self.leaves.retain(|(_, song)| !there.contains(song));
     }
 
-    /// Another song is on than the one that was only to play to its end.
+    /// Another song is on than one that was only to play to its end.
     pub(super) fn take_out_left(&mut self) {
-        let Some((id, _)) = self.leaves.as_ref().filter(|(id, _)| Some(*id) != self.current_id()) else { return };
-        // It may be in one's own queue, while somebody else chooses.
-        let Some(place) = self.queue.iter().position(|song| song.id == *id) else { return };
-        self.leaves = None;
-        self.queue.remove(place);
-        (self.at, self.asked) = order::removed(self.at, self.asked, place);
-        self.queue_rev += 1;
+        // While somebody else chooses, it is in one's own queue.
+        if self.company.leads() {
+            return;
+        }
+        let on = self.current_id();
+        for (id, key) in std::mem::take(&mut self.leaves) {
+            if Some(id) == on {
+                self.leaves.push((id, key));
+            } else if let Some(place) = self.queue.iter().position(|song| song.id == id) {
+                self.queue.remove(place);
+                (self.at, self.asked) = order::removed(self.at, self.asked, place);
+                self.queue_rev += 1;
+            }
+        }
     }
 
     /// The queue is another one now: what was taken out of the one before is

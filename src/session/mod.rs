@@ -187,9 +187,9 @@ pub struct Session {
     asked: usize,
     /// What shuffle had on. Left as it is while somebody else chooses.
     heard: Heard,
-    /// The song of a library left out that was on then. It plays to its end,
-    /// and goes from the queue once another is on.
-    leaves: Option<(EntryId, TrackKey)>,
+    /// The song of a library left out that was on then, and one that was lined
+    /// up. Each plays to its end, and goes from the queue once another is on.
+    leaves: Vec<(EntryId, TrackKey)>,
     /// Goes up with every song that is put on.
     pub song_no: u64,
     pub playing: bool,
@@ -355,7 +355,7 @@ impl Session {
             at: 0,
             asked: 0,
             heard: Heard::default(),
-            leaves: None,
+            leaves: Vec::new(),
             song_no: 0,
             playing: false,
             loading: false,

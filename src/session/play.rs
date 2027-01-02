@@ -1177,7 +1177,8 @@ impl Session {
     fn add_others(&mut self) -> bool {
         const MANY: usize = 25;
         let queued: HashSet<TrackKey> = self.queue.iter().map(|song| song.key()).collect();
-        let shown = self.library.tracks.iter().take(self.library.shown_tracks);
+        // One of a source just switched off is still in the library.
+        let shown = self.library.tracks.iter().take(self.library.shown_tracks).filter(|track| self.is_on(&track.source_id));
         let (known, new): (Vec<&Track>, Vec<&Track>) = shown.partition(|track| queued.contains(&track.key()));
         let from = if new.is_empty() { known } else { new };
         let dice = &mut self.dice;
@@ -1741,7 +1742,7 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use symphh_engine::config::{Levelling, Playback};
-    use symphh_engine::library::Track;
+    use symphh_engine::library::{Library, Track};
     use symphh_engine::player::Audio;
 
     use symphh_engine::scrobble::Listening;
@@ -1844,6 +1845,19 @@ mod tests {
             assert_eq!((session.position(), told_at(session)), (11., 11.));
             session.sound_goes(false, 1., cx);
             assert_eq!(session.position(), 11., "it stands already");
+        });
+    }
+
+    #[test]
+    fn a_queue_goes_on_with_no_song_of_a_source_that_is_off() {
+        with_session("others-off", |session, cx| {
+            local_songs(session, 1);
+            session.sources.push(server("s"));
+            session.library = Library::build(vec![song("1", 1), song("1", 2)]);
+            session.own.goes_on = true;
+            session.queue.push(song("1", 1).into());
+            session.enable_source("s", false, cx);
+            assert_eq!(session.queue.len(), 1);
         });
     }
 

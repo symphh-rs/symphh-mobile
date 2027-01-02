@@ -350,10 +350,13 @@ impl Session {
                 if source.hidden_libraries.is_empty() {
                     self.aside.remove(&source.id);
                 }
-                if self.chosen.remove(&source.id) {
-                    self.leave_out(&source.id, before.unwrap_or_default(), cx);
-                }
+                let chosen = self.chosen.remove(&source.id);
+                let gone = chosen.then(|| self.leave_out(&source.id, before.unwrap_or_default()));
                 self.rebuild(cx);
+                // After that, or the queue could go on with songs that went.
+                if let Some(gone) = gone {
+                    self.drop_left_out(&gone, cx);
+                }
                 self.remember(&source.id, cx);
                 self.fetch_playlists(source.clone(), cx);
                 self.fetch_covers(source.clone(), cx);
@@ -367,20 +370,21 @@ impl Session {
     }
 
     /// Other libraries of a server were chosen, and it was read. Those of its
-    /// songs `before` that are not in it now are of one that is left out. They
-    /// go from the queue, and stay known where a playlist of the server has
-    /// them: that still plays them.
-    fn leave_out(&mut self, id: &str, before: Vec<Track>, cx: &mut Context<Self>) {
+    /// songs `before` that are not in it now are of one that is left out, and
+    /// are to go from the queue. They stay known where a playlist of the server
+    /// has them: that still plays them.
+    fn leave_out(&mut self, id: &str, before: Vec<Track>) -> HashSet<TrackKey> {
         let now: HashSet<TrackKey> = self.synced.get(id).into_iter().flatten().map(Track::key).collect();
         let mut gone: HashMap<TrackKey, Track> = before.into_iter().map(|track| (track.key(), track)).collect();
         gone.retain(|key, _| !now.contains(key));
         self.stay_queued(&now);
-        self.drop_left_out(&gone.keys().cloned().collect(), cx);
+        let left_out = gone.keys().cloned().collect();
         let listed = self.playlists.get(id).into_iter().flat_map(|playlists| playlists.songs.values()).flatten();
         let listed: Vec<Track> = listed.filter_map(|key| gone.remove(key)).collect();
         if !listed.is_empty() {
             self.aside.entry(id.into()).or_default().extend(listed);
         }
+        left_out
     }
 
     /// Make the library anew from what each source that is on was last read as.
@@ -1044,6 +1048,30 @@ pub mod tests {
             choose(session, false, cx);
             session.undo(cx);
             assert_eq!(queue(session), "a1 a2");
+
+            // One that was lined up then is heard, and goes after that.
+            choose(session, true, cx);
+            session.queue = [0, 2, 1].map(|song: usize| songs[song].clone().into()).to_vec();
+            (session.at, session.next_up, session.lined_up) = (0, Some(1), Some(None));
+            choose(session, false, cx);
+            assert_eq!(queue(session), "a1 b1 a2");
+            session.next(cx);
+            assert_eq!((queue(session).as_str(), session.at), ("a1 b1 a2", 1));
+            session.next(cx);
+            assert_eq!((queue(session).as_str(), session.at), ("a1 a2", 1));
+        });
+    }
+
+    #[test]
+    fn a_queue_goes_on_with_no_song_of_a_library_just_left_out() {
+        with_session("libraries-others", |session, cx| {
+            let songs = two_libraries(session, cx);
+            session.own.goes_on = true;
+            session.queue = [0, 2].map(|song: usize| songs[song].clone().into()).to_vec();
+            session.show_library("s", "2", false, cx);
+            session.was_read(session.sources[0].clone(), Ok(songs[..2].to_vec()), cx);
+            let queued: Vec<&str> = session.queue.iter().map(|song| song.title.as_str()).collect();
+            assert_eq!(queued, ["a1", "a2"]);
         });
     }
 
