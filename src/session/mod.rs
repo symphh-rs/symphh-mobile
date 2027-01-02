@@ -186,6 +186,11 @@ pub struct Session {
     pub queue: Vec<Track>,
     /// Goes up whenever the queue's songs or their order change.
     pub queue_rev: u64,
+    /// Goes up when the queue is to be written down for its covers alone. For
+    /// everything else it is the same queue as before.
+    covers_rev: u64,
+    /// Whether the queue has covers that it was not written down with.
+    covers_unkept: bool,
     /// The place in the queue of the song that is on.
     pub at: usize,
     /// Goes up with every song that is put on.
@@ -336,6 +341,8 @@ impl Session {
             history_rev: 0,
             queue: Vec::new(),
             queue_rev: 0,
+            covers_rev: 0,
+            covers_unkept: false,
             at: 0,
             song_no: 0,
             playing: false,

@@ -426,41 +426,65 @@ impl Session {
         self.library = Library::build_with(of_those_shown(&self.synced), of_those_shown(&self.aside));
         self.shown = self.shown_sources().map(|source| source.id.clone()).collect();
         self.library_rev += 1;
+        self.renew_queue_covers(true, cx);
+        self.keep_queue_covers();
         self.show_artist_pictures(cx);
         self.fetch_online_covers(cx);
         cx.notify();
     }
 
     fn covers_came(&mut self, cx: &mut Context<Self>) {
-        if self.library.refresh_covers() {
-            self.give_covers(|library, track| library.cover_of(*library.by_key.get(&track.key())?).cloned(), cx);
-        }
+        // The library may have them already, from when the artists' pictures
+        // were put in or it was made anew. The queue is looked at either way.
+        self.library.refresh_covers();
+        self.renew_queue_covers(false, cx);
+        cx.notify();
+    }
+
+    /// Have queued songs shown with the cover the library has for them. One
+    /// that is replaced stays until the new one is here; `asked_soon`: no
+    /// cover was asked for yet.
+    fn renew_queue_covers(&mut self, asked_soon: bool, cx: &mut Context<Self>) {
+        let renew = |library: &Library, downloading: &HashSet<PathBuf>, queue: &mut dyn Iterator<Item = &mut Track>| {
+            library.renew_covers(queue, |cover| asked_soon || downloading.contains(cover))
+        };
+        self.change_queue_covers(renew, cx);
     }
 
     /// Songs queued before their covers were here get them now.
-    fn give_covers(&mut self, cover_of: impl Fn(&Library, &Track) -> Option<PathBuf>, cx: &mut Context<Self>) {
-        let mut playing = false;
-        let library = &self.library;
-        let adopt = |track: &mut Track| {
-            if track.cover.as_ref().is_some_and(|cover| cover.exists()) {
-                return false;
-            }
-            let known = cover_of(library, track);
-            let found = known.is_some();
-            track.cover = known.or(track.cover.take());
-            found
+    fn give_covers(&mut self, cover_of: impl Fn(&Track) -> Option<PathBuf>, cx: &mut Context<Self>) {
+        let here = |track: &Track| track.cover.as_ref().is_some_and(|cover| cover.exists());
+        let give = |track: &mut Track| {
+            let found = if here(track) { None } else { cover_of(track) };
+            found.map(|cover| track.cover = Some(cover)).is_some()
         };
-        for (place, track) in self.queue.iter_mut().enumerate() {
-            playing |= adopt(track) && place == self.at;
-        }
-        for track in self.company.kept_mut().into_iter().flat_map(|own| &mut own.queue) {
-            adopt(track);
-        }
-        if playing {
+        self.change_queue_covers(|_, _, queue| queue.fold(false, |any, track| give(track) || any), cx);
+        cx.notify();
+    }
+
+    /// Change covers in the queue, and in one's own while it is put aside. If
+    /// the playing song's is another then, it is shown outside the app too.
+    fn change_queue_covers(
+        &mut self,
+        change: impl FnOnce(&Library, &HashSet<PathBuf>, &mut dyn Iterator<Item = &mut Track>) -> bool,
+        cx: &mut Context<Self>,
+    ) {
+        let playing = |session: &Self| session.current().and_then(|track| track.cover.clone());
+        let before = playing(self);
+        let aside = self.company.kept_mut().into_iter().chain(self.circle.kept_mut()).flat_map(|own| &mut own.queue);
+        self.covers_unkept |= change(&self.library, &self.downloading, &mut self.queue.iter_mut().chain(aside));
+        if playing(self) != before {
             self.publish();
             self.update_scheme(cx);
         }
-        cx.notify();
+    }
+
+    /// Have the queue written down again if its covers are others. It can be
+    /// the whole library, so this is not for every few covers.
+    fn keep_queue_covers(&mut self) {
+        if std::mem::take(&mut self.covers_unkept) {
+            self.covers_rev += 1;
+        }
     }
 
     /// Fetch the covers and artists' pictures a server has that are not here
@@ -478,10 +502,14 @@ impl Session {
         let listed = self.artist_pictures.get(&source.id).map(Vec::as_slice).unwrap_or_default();
         missing.extend(wanted_pictures(&self.library, listed));
         missing.retain(|(_, path)| sources::wants_cover(path) && self.downloading.insert(path.clone()));
+        // From here on it is known which are still to come.
+        self.renew_queue_covers(false, cx);
         if missing.is_empty() {
+            self.keep_queue_covers();
             return;
         }
         cx.spawn(async move |this, cx| {
+            let mut given_up = false;
             for batch in missing.chunks(16) {
                 let task = cx.background_executor().spawn({
                     let (source, batch) = (source.clone(), batch.to_vec());
@@ -489,6 +517,7 @@ impl Session {
                 });
                 if let Err(err) = task.await {
                     log::warn!("covers of {}: {err:#}", source.label());
+                    given_up = true;
                     break;
                 }
                 let go_on = this.update(cx, |this, cx| {
@@ -498,18 +527,24 @@ impl Session {
                         return true;
                     }
                     // Its songs may play on, and are not in the library.
-                    this.give_covers(|_, track| cover_among(batch, &source.id, track), cx);
+                    this.give_covers(|track| cover_among(batch, &source.id, track), cx);
                     waits_for_cover(this.queue.iter().chain(this.own_queue().0), &source.id)
                 });
                 if !matches!(go_on, Ok(true)) {
                     break;
                 }
             }
-            // Done or given up: either way they can be asked for again.
-            this.update(cx, |this, _| {
+            // Done or given up: either way they can be asked for again, and
+            // the queue is kept with the covers it has now. Those that did not
+            // come, though all were asked for, are not waited for any more.
+            this.update(cx, |this, cx| {
                 for (_, path) in &missing {
                     this.downloading.remove(path);
                 }
+                if !given_up {
+                    this.renew_queue_covers(false, cx);
+                }
+                this.keep_queue_covers();
             })
             .ok();
         })

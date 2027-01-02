@@ -1504,7 +1504,7 @@ impl Session {
         self.resume_at = (self.elapsed > 0.).then_some(self.elapsed);
         self.shuffle = was.is_some_and(|was| was.shuffle);
         self.queue_rev += 1;
-        self.saved = (self.queue_rev, self.bookmark());
+        self.saved = (self.queue_rev + self.covers_rev, self.bookmark());
         let settings = &self.settings;
         material::set_source(settings.palette, settings.color_style, settings.theme, None, cx);
         self.update_scheme(cx);
@@ -1523,7 +1523,7 @@ impl Session {
     /// changes all the time and is a line; the queue can be the whole
     /// library, and is written only when its songs are others.
     fn save_queue(&mut self, cx: &mut Context<Self>) {
-        let rev = self.kept().map_or(self.queue_rev, |own| own.rev);
+        let rev = self.kept().map_or(self.queue_rev, |own| own.rev) + self.covers_rev;
         let now = (rev, self.bookmark());
         if now == self.saved {
             return;

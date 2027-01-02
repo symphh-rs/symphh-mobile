@@ -86,6 +86,10 @@ impl Circle {
         self.member.as_ref()?.kept.as_ref()
     }
 
+    pub(super) fn kept_mut(&mut self) -> Option<&mut Kept> {
+        self.member.as_mut()?.kept.as_mut()
+    }
+
     fn is_due(&self, source: &SourceConfig, now: Instant) -> bool {
         if self.away {
             return false;
