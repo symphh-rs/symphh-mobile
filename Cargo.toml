@@ -1,6 +1,6 @@
 [package]
 name = "symphh-mobile"
-version = "0.1.8-beta"
+version = "0.1.9-beta"
 edition = "2024"
 description = "sympHH for phones: a music player for Navidrome, Jellyfin and the music on the phone"
 license = "GPL-3.0-only"
@@ -32,7 +32,7 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 # Everything sympHH does without a window. The same commit is named below
 # for the two Symphonia crates; move all three together.
-symphh-engine = { git = "https://github.com/symphh-rs/symphh-engine", rev = "6a7955e0f0ce02e797fd694cacd1d8e27a2837bc" }
+symphh-engine = { git = "https://github.com/symphh-rs/symphh-engine", rev = "ac49414176c8842d00786e1b07b3f83c6d935bcb" }
 
 # On a phone the app brings GPUI's backend for that phone. Shaders are
 # compiled when the app starts, so that building needs no Metal compiler.
@@ -71,8 +71,8 @@ gpui_platform = { version = "=0.3.0", default-features = false, features = ["fon
 # being built, so both are named here as well as in the engine. Without the
 # second, Opus is not played: neither a file nor the copy a server is asked for.
 [patch.crates-io]
-symphonia-codec-aac = { git = "https://github.com/symphh-rs/symphh-engine", rev = "6a7955e0f0ce02e797fd694cacd1d8e27a2837bc" }
-symphonia = { git = "https://github.com/symphh-rs/symphh-engine", rev = "6a7955e0f0ce02e797fd694cacd1d8e27a2837bc" }
+symphonia-codec-aac = { git = "https://github.com/symphh-rs/symphh-engine", rev = "ac49414176c8842d00786e1b07b3f83c6d935bcb" }
+symphonia = { git = "https://github.com/symphh-rs/symphh-engine", rev = "ac49414176c8842d00786e1b07b3f83c6d935bcb" }
 
 # Where a panic came from is all that is asked of a development build. Without
 # the rest it is a tenth of the size, and linked in a fraction of the time.
