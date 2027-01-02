@@ -32,7 +32,7 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 # Everything sympHH does without a window. The same commit is named below
 # for the two Symphonia crates; move all three together.
-symphh-engine = { git = "https://github.com/symphh-rs/symphh-engine", rev = "264eca004fd30f50282114280b9e87eacbb0e937" }
+symphh-engine = { git = "https://github.com/symphh-rs/symphh-engine", rev = "e2586aaf19325385067c7362550bd36d8a44d2c3" }
 
 # On a phone the app brings GPUI's backend for that phone. Shaders are
 # compiled when the app starts, so that building needs no Metal compiler.
@@ -71,8 +71,8 @@ gpui_platform = { version = "=0.3.0", default-features = false, features = ["fon
 # being built, so both are named here as well as in the engine. Without the
 # second, Opus is not played: neither a file nor the copy a server is asked for.
 [patch.crates-io]
-symphonia-codec-aac = { git = "https://github.com/symphh-rs/symphh-engine", rev = "264eca004fd30f50282114280b9e87eacbb0e937" }
-symphonia = { git = "https://github.com/symphh-rs/symphh-engine", rev = "264eca004fd30f50282114280b9e87eacbb0e937" }
+symphonia-codec-aac = { git = "https://github.com/symphh-rs/symphh-engine", rev = "e2586aaf19325385067c7362550bd36d8a44d2c3" }
+symphonia = { git = "https://github.com/symphh-rs/symphh-engine", rev = "e2586aaf19325385067c7362550bd36d8a44d2c3" }
 
 # Where a panic came from is all that is asked of a development build. Without
 # the rest it is a tenth of the size, and linked in a fraction of the time.
