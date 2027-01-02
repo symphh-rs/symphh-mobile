@@ -261,6 +261,9 @@ impl Session {
             return;
         }
         self.chosen.insert(id.into());
+        // What is kept is of the libraries chosen before, also after a restart.
+        self.read_at.remove(id);
+        self.remember(id, cx);
         self.sync(self.sources[place].clone(), cx);
     }
 
@@ -268,8 +271,13 @@ impl Session {
 
     /// Show each source as it was the last time, until it answers.
     pub(super) fn recall_library(&mut self, cx: &mut Context<Self>) {
-        for id in self.sources.iter().map(|source| source.id.clone()).collect::<Vec<_>>() {
+        let sources = self.sources.iter().map(|source| (source.id.clone(), !source.hidden_libraries.is_empty()));
+        for (id, hides_some) in sources.collect::<Vec<_>>() {
             if let Some(kept) = shelf_store::load(&keep::library(&self.place), &id) {
+                // It was not read any more after its libraries were chosen.
+                if hides_some && kept.read_at == 0 {
+                    self.chosen.insert(id.clone());
+                }
                 self.artist_pictures.insert(id.clone(), kept.artists);
                 self.playlists.insert(id.clone(), keep::from_kept(kept.playlists));
                 self.read_at.insert(id.clone(), kept.read_at);
@@ -1014,6 +1022,28 @@ pub mod tests {
             // Without other libraries chosen, songs gone from a server stay in the queue.
             session.was_read(session.sources[0].clone(), Ok(Vec::new()), cx);
             assert_eq!((shown(session).len(), session.queue.len()), (0, 2));
+        });
+    }
+
+    #[test]
+    fn a_choice_of_libraries_is_still_to_be_followed_after_a_restart() {
+        with_session("libraries-restart", |session, cx| {
+            let songs = two_libraries(session, cx);
+            session.queue = songs.iter().cloned().map(Into::into).collect();
+            session.show_library("s", "2", false, cx);
+            let folder = keep::library(&session.place);
+            let written = (0..500).any(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                shelf_store::load(&folder, "s").is_some_and(|shelf| shelf.read_at == 0)
+            });
+            assert!(written, "what is kept is noted to be from before");
+            // The app is started again before the server has answered.
+            session.chosen.clear();
+            session.synced.clear();
+            session.recall_library(cx);
+            assert_eq!(shown(session).len(), 4);
+            session.was_read(session.sources[0].clone(), Ok(songs[..2].to_vec()), cx);
+            assert_eq!((shown(session), session.queue.len()), (vec!["a1", "a2"], 2));
         });
     }
 
