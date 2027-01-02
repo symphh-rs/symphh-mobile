@@ -13,7 +13,7 @@ use gpui_kit::*;
 use symphh_engine::library::{Album, Library, Track, hue_of};
 use symphh_engine::words::plural;
 
-use super::{Hub, Page, Sheet};
+use super::{Hub, Page, Sheet, row_swipe};
 use crate::look::material::{Material as _, Palette, art};
 use crate::look::parts::{self, Lead, SIDE};
 use crate::look::scrollbar::{self, ScrollBar, Scrolls};
@@ -408,8 +408,8 @@ pub fn song(
     let lead = lead(track).unwrap_or_else(|| Lead::Cover(session.library.cover_of(place).cloned()));
     let numbered = matches!(lead, Lead::Number(_));
     let (player, list, menu) = (hub.clone(), list.clone(), hub.clone());
-    let pressed = Box::new(track.clone());
-    parts::song_row(id, track, lead, under(track), session.is_current(track), cx.m3())
+    let (pressed, id) = (Box::new(track.clone()), id.into());
+    let row = parts::song_row(id.clone(), track, lead, under(track), session.is_current(track), cx.m3())
         .when(numbered, |row| row.h(NUMBERED))
         .on_click(move |_, window, cx| {
             player.tapped_song(&list, n, window, cx);
@@ -418,8 +418,8 @@ pub fn song(
             parts::long_press(row, move |window, cx| {
                 menu.sheet(Sheet::Song { track: pressed.clone(), queued: None, listed: None }, window, cx);
             })
-        })
-        .into_any_element()
+        });
+    row_swipe::swiped(hub, id, track, row, cx)
 }
 
 // ---- Menus --------------------------------------------------------------

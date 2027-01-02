@@ -17,7 +17,7 @@ use symphh_engine::sources::{self, Codec, Conversion, Fetched, Song, Waiting};
 
 use super::keep::Bookmark;
 use super::own::Own;
-use super::{Entry, Lyrics, Session, Sleep, TapPlays, Translation, standing};
+use super::{Entry, Lyrics, RowSwipe, Session, Sleep, TapPlays, Translation, standing};
 use crate::deck::Deck;
 use crate::heard::Heard;
 use crate::look::material;
@@ -287,6 +287,29 @@ impl Session {
                 }
             }
         }
+    }
+
+    /// A song in a list was swiped to the side, for this.
+    pub fn swiped(&mut self, key: &TrackKey, does: RowSwipe, cx: &mut Context<Self>) {
+        let said = match does {
+            RowSwipe::PlayNext => "Plays next",
+            RowSwipe::Queue => "Added to the queue",
+            RowSwipe::Like => {
+                // First, so that it gives way to what is said when it goes wrong.
+                self.say(if self.is_liked(key) { "No longer liked" } else { "Liked" }, cx);
+                self.toggle_like(key.clone(), cx);
+                return;
+            }
+            // The screens ask which one it is to be.
+            RowSwipe::Nothing | RowSwipe::Playlist => return,
+        };
+        let Some(&place) = self.library.by_key.get(key) else { return };
+        // In an empty queue it starts, and while somebody else chooses the
+        // songs that is told of.
+        if !self.queue.is_empty() && !self.company.leads() {
+            self.say(said, cx);
+        }
+        self.enqueue(vec![place], does == RowSwipe::PlayNext, cx);
     }
 
     /// Mix songs once and play them in that order. The shuffle mode is left

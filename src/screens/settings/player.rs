@@ -5,7 +5,7 @@ use gpui_kit::IntoElement as _;
 use super::Card;
 use crate::look::material::Palette;
 use crate::screens::setting::Rows;
-use crate::session::{MiniButtons, OpensOn, Session, TapPlays, Twice};
+use crate::session::{MiniButtons, OpensOn, RowSwipe, Session, TapPlays, Twice};
 
 pub fn cards(rows: &Rows, session: &Session, p: Palette) -> Vec<Card> {
     let (settings, own) = (&session.settings, &session.own);
@@ -27,6 +27,13 @@ pub fn cards(rows: &Rows, session: &Session, p: Palette) -> Vec<Card> {
         ("Plays the list from it".into(), TapPlays::List),
         ("Plays only it".into(), TapPlays::One),
         ("Plays it next".into(), TapPlays::Next),
+    ];
+    let swipes = vec![
+        ("Nothing".into(), RowSwipe::Nothing),
+        ("Plays it next".into(), RowSwipe::PlayNext),
+        ("Adds it to the queue".into(), RowSwipe::Queue),
+        ("Likes it".into(), RowSwipe::Like),
+        ("Adds it to a playlist".into(), RowSwipe::Playlist),
     ];
     vec![
         Card::named("Small player")
@@ -109,11 +116,24 @@ pub fn cards(rows: &Rows, session: &Session, p: Palette) -> Vec<Card> {
                     session.change_own(|own| own.time_left = on, cx)
                 }),
             ),
-        Card::named("Lists").line(
-            "Tapping a song plays the list queue next",
-            rows.pick("tap-plays", "Tapping a song", taps, &own.tap_plays, p, |session, taps, cx| {
-                session.change_own(|own| own.tap_plays = taps, cx)
-            }),
-        ),
+        Card::named("Lists")
+            .line(
+                "Tapping a song plays the list queue next",
+                rows.pick("tap-plays", "Tapping a song", taps, &own.tap_plays, p, |session, taps, cx| {
+                    session.change_own(|own| own.tap_plays = taps, cx)
+                }),
+            )
+            .line(
+                "Swiping a song right sideways gesture play next queue like playlist",
+                rows.pick("row-swipe-right", "Swiping a song right", swipes.clone(), &own.row_swipe_right, p, |session, does, cx| {
+                    session.change_own(|own| own.row_swipe_right = does, cx)
+                }),
+            )
+            .line(
+                "Swiping a song left sideways gesture play next queue like playlist",
+                rows.pick("row-swipe-left", "Swiping a song left", swipes, &own.row_swipe_left, p, |session, does, cx| {
+                    session.change_own(|own| own.row_swipe_left = does, cx)
+                }),
+            ),
     ]
 }

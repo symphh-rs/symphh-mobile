@@ -12,6 +12,7 @@ mod playing;
 mod playlist;
 mod playlists;
 mod pull;
+mod row_swipe;
 mod search;
 mod section;
 mod setting;
@@ -258,15 +259,15 @@ impl Hub {
         };
         let lead = lead.unwrap_or_else(|| Lead::Cover(session.library.cover_of(place).cloned()));
         let (hub, list, menu) = (self.clone(), list.clone(), self.clone());
-        let (pressed, listed) = (Box::new(track.clone()), listed.map(String::from));
-        parts::song_row(id, track, lead, track.artist.clone(), session.is_current(track), cx.m3())
+        let (pressed, listed, id) = (Box::new(track.clone()), listed.map(String::from), id.into());
+        let row = parts::song_row(id.clone(), track, lead, track.artist.clone(), session.is_current(track), cx.m3())
             .on_click(move |_, window, cx| hub.tapped_song(&list, n, window, cx))
             .map(|row| {
                 parts::long_press(row, move |window, cx| {
                     menu.sheet(Sheet::Song { track: pressed.clone(), queued: None, listed: listed.clone() }, window, cx);
                 })
-            })
-            .into_any_element()
+            });
+        row_swipe::swiped(self, id, track, row, cx)
     }
 }
 

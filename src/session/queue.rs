@@ -262,6 +262,7 @@ pub(super) mod tests {
 
     use super::{Entry, Session, Taken, ids};
     use crate::session::along::tests::{along_with_sam, sam_paused, server};
+    use crate::session::RowSwipe;
     use crate::session::tests::with_session;
 
     fn song(name: impl ToString) -> Entry {
@@ -522,6 +523,33 @@ pub(super) mod tests {
             assert_eq!(on(session), "9");
             session.previous(cx);
             assert_eq!(on(session), "0");
+        });
+    }
+
+    #[test]
+    fn a_song_swiped_in_a_list_does_what_is_set_and_says_so() {
+        with_session("queue-swiped", |session, cx| {
+            let said = |session: &Session| session.notice.as_ref().map(|notice| notice.text.to_string()).unwrap_or_default();
+            local_songs(session, 2);
+            session.library = Library::build(vec![Track::clone(&song("x")), Track::clone(&song("y"))]);
+            let [x, y] = ["x", "y"].map(|name| song(name).key());
+            session.swiped(&x, RowSwipe::Queue, cx);
+            assert_eq!((titles(&session.queue), said(session)), (vec!["0", "1", "x"], "Added to the queue".into()));
+            session.swiped(&y, RowSwipe::PlayNext, cx);
+            assert_eq!((titles(&session.queue), said(session)), (vec!["0", "y", "1", "x"], "Plays next".into()));
+            for (likes, says) in [(true, "Liked"), (false, "No longer liked")] {
+                session.swiped(&x, RowSwipe::Like, cx);
+                assert_eq!((session.is_liked(&x), said(session)), (likes, says.into()));
+            }
+            session.swiped(&x, RowSwipe::Nothing, cx);
+            assert_eq!(session.queue.len(), 4);
+            // While somebody else chooses the songs it is for afterwards.
+            session.sources.push(server("home"));
+            session.listen_along(sam_paused(), cx);
+            session.swiped(&x, RowSwipe::PlayNext, cx);
+            assert!(said(session).starts_with("Added to your own queue"));
+            session.leave_along(cx);
+            assert_eq!(titles(&session.queue), ["0", "x", "y", "1", "x"]);
         });
     }
 

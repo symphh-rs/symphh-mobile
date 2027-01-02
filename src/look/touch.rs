@@ -229,6 +229,12 @@ impl Aside {
     }
 }
 
+/// Which way a finger goes that has just begun to move. Where that is not
+/// clear it scrolls.
+fn way_of(delta: Point<Pixels>) -> Way {
+    if delta.x.abs() > delta.y.abs() { Way::Across } else { Way::Along }
+}
+
 /// A layer to lay over a list whose rows can be pulled to the side. `on` is
 /// told where the finger came down, and by how much it went on across, or
 /// `None` once it lets go. A list would scroll by such a pan, so it is taken
@@ -237,21 +243,30 @@ pub fn pulled(
     aside: &Aside,
     on: impl Fn(Option<f32>, Point<Pixels>, Bounds<Pixels>, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    pulled_from(aside, |_, _| true, on)
+}
+
+/// The same where it `takes` only a finger that came down at certain places.
+pub fn pulled_from(
+    aside: &Aside,
+    takes: impl Fn(Point<Pixels>, &Window) -> bool + 'static,
+    on: impl Fn(Option<f32>, Point<Pixels>, Bounds<Pixels>, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
     let Aside { way, mouse } = aside.clone();
     let listen = move |bounds: Bounds<Pixels>, hitbox: Hitbox, window: &mut Window, _: &mut App| {
-        let on = Rc::new(on);
+        let (takes, on) = (Rc::new(takes), Rc::new(on));
         window.on_mouse_event({
-            let (on, hitbox) = (on.clone(), hitbox.clone());
+            let (takes, on, hitbox) = (takes.clone(), on.clone(), hitbox.clone());
             move |event: &ScrollEvent, phase, window, cx| {
                 if !phase.capture() || event.source != ScrollSource::Touch {
                     return;
                 }
                 if event.touch_phase == TouchPhase::Started {
-                    way.set(if hitbox.is_hovered(window) { Way::Open } else { Way::Along });
+                    way.set(if hitbox.is_hovered(window) && takes(event.position, window) { Way::Open } else { Way::Along });
                 }
                 let delta = event.delta.pixel_delta(px(20.));
                 if way.get() == Way::Open && delta != Point::default() {
-                    way.set(if delta.x.abs() > delta.y.abs() { Way::Across } else { Way::Along });
+                    way.set(way_of(delta));
                 }
                 if !matches!(way.get(), Way::Across | Way::Over) {
                     return;
@@ -275,7 +290,8 @@ pub fn pulled(
         window.on_mouse_event({
             let mouse = mouse.clone();
             move |event: &MouseDownEvent, phase, window, _| {
-                if phase.bubble() && event.button == MouseButton::Left && hitbox.is_hovered(window) {
+                let ours = phase.bubble() && event.button == MouseButton::Left && hitbox.is_hovered(window);
+                if ours && takes(event.position, window) {
                     mouse.set(Some(Pressed { start: event.position, last: event.position.x, pulls: false }));
                 }
             }
@@ -308,4 +324,17 @@ pub fn pulled(
         .top_0()
         .left_0()
         .size_full()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Way, way_of};
+    use gpui_kit::{point, px};
+
+    #[test]
+    fn a_finger_that_goes_slantwise_scrolls() {
+        let way = |x: f32, y: f32| way_of(point(px(x), px(y)));
+        assert!(way(9., 9.) == Way::Along && way(-9., 9.) == Way::Along && way(3., -9.) == Way::Along);
+        assert!(way(9., 4.) == Way::Across && way(-9., -4.) == Way::Across);
+    }
 }

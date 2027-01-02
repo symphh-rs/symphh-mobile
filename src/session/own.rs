@@ -80,6 +80,18 @@ pub enum TapPlays {
     Next,
 }
 
+/// What swiping a song in a list to the side does.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RowSwipe {
+    Nothing,
+    PlayNext,
+    Queue,
+    Like,
+    /// It asks for the playlist to put the song in.
+    Playlist,
+}
+
 /// How the Library shows albums.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -161,6 +173,8 @@ pub struct Own {
     /// The format and bitrate stand over the cover.
     pub player_quality: bool,
     pub tap_plays: TapPlays,
+    pub row_swipe_right: RowSwipe,
+    pub row_swipe_left: RowSwipe,
 
     /// Rows in lists are lower, so that more of them fit.
     pub compact: bool,
@@ -279,6 +293,8 @@ impl Default for Own {
             hold_seeks: false,
             player_quality: true,
             tap_plays: TapPlays::List,
+            row_swipe_right: RowSwipe::Nothing,
+            row_swipe_left: RowSwipe::Nothing,
             compact: false,
             row_covers: true,
             albums_as: AlbumsAs::Two,
@@ -427,7 +443,7 @@ impl Own {
 mod tests {
     use super::super::keep::tests::place;
     use super::super::sorts::{AlbumSort, ArtistSort, TrackSort};
-    use super::{FILE, Notices, OpensOn, Own, Place, Tab};
+    use super::{FILE, Notices, OpensOn, Own, Place, RowSwipe, Tab};
 
     fn load(place: &Place) -> Own {
         Own::load(place).0
@@ -553,6 +569,15 @@ mod tests {
         assert!(!own.shuffle_once);
         let once = Own { shuffle_once: true, ..own };
         assert_eq!(serde_json::from_str::<Own>(&serde_json::to_string(&once).unwrap()).unwrap(), once);
+    }
+
+    #[test]
+    fn a_song_in_a_list_cannot_be_swiped_until_that_is_set() {
+        let own: Own = serde_json::from_str(r#"{"tap_plays": "one"}"#).unwrap();
+        assert_eq!([own.row_swipe_right, own.row_swipe_left], [RowSwipe::Nothing; 2]);
+        let set: Own = serde_json::from_str(r#"{"row_swipe_right": "play_next", "row_swipe_left": "playlist"}"#).unwrap();
+        assert_eq!([set.row_swipe_right, set.row_swipe_left], [RowSwipe::PlayNext, RowSwipe::Playlist]);
+        assert_eq!(serde_json::from_str::<Own>(&serde_json::to_string(&set).unwrap()).unwrap(), set);
     }
 
     #[test]

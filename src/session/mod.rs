@@ -28,7 +28,7 @@ mod words;
 pub use abouts::About;
 pub use along::shortened;
 pub use away::Sleep;
-pub use own::{AlbumsAs, Curve, MiniButtons, Notices, OpensOn, Own, TapPlays, Tab, Twice};
+pub use own::{AlbumsAs, Curve, MiniButtons, Notices, OpensOn, Own, RowSwipe, TapPlays, Tab, Twice};
 use playlists::Undo;
 pub use queue::Entry;
 
@@ -773,13 +773,14 @@ fn first_settings(place: &Place) -> Settings {
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(crate) mod tests {
     use std::sync::{Mutex, MutexGuard};
 
-    use gpui_kit::{AppContext as _, Context};
+    use gpui_kit::{AppContext as _, AsyncApp, Context, Entity};
     use symphh_engine::config::{self, ThemeChoice};
 
     use super::keep::tests::place;
+    pub use super::shelf::tests::track;
     use super::{Session, done_without, first_settings, not_loaded, plainly};
     use crate::place::Place;
 
@@ -804,6 +805,23 @@ pub(super) mod tests {
             session.update(cx, does);
             // Not before it runs, or it would not stop.
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    /// The same with the whole app, for what needs a window and time.
+    pub fn with_app(name: &str, does: impl AsyncFnOnce(Entity<Session>, &mut AsyncApp) + 'static) {
+        let place = place(name);
+        let _held = folders(&place);
+        let home = place.home.clone();
+        gpui_platform::headless().run(move |cx| {
+            gpui_kit::init(cx);
+            let session = cx.new(|cx| Session::start(place, cx));
+            cx.spawn(async move |cx| {
+                does(session, cx).await;
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
         });
         let _ = std::fs::remove_dir_all(home);
     }

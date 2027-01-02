@@ -804,7 +804,7 @@ fn unknown_tracks(known: &HashMap<TrackKey, usize>, entries: &[Track]) -> Vec<Tr
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     // Not `super::*`: GPUI has a `test` attribute of its own.
     use super::{Library, Track, unknown_tracks};
     use gpui_kit::Context;
@@ -817,7 +817,7 @@ mod tests {
     use crate::session::tests::with_session;
     use crate::session::{Session, Status, keep};
 
-    fn track(title: &str, artist: &str, album: &str) -> Track {
+    pub fn track(title: &str, artist: &str, album: &str) -> Track {
         Track {
             source_id: "s".into(),
             locator: Locator::Subsonic(format!("{artist}/{album}/{title}")),
