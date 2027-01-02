@@ -573,18 +573,20 @@ impl Session {
         if on {
             self.deck.resume(fade);
         } else {
+            // On its way to where it is wound to, it has not played so far.
+            let winds = self.wound_to().is_some();
             self.elapsed = self.position();
             // While it fades it goes on, and where it ends up is what is told.
             let moves = self.sounds_at.is_none() && self.deck.said().is_none_or(|said| !said.waiting);
-            if self.playing && moves {
+            if self.playing && moves && !winds {
                 self.elapsed = stands_at(self.elapsed, fade, self.speed(), self.length());
             }
             self.deck.pause(fade);
+            if !winds {
+                self.heard_until(Duration::from_secs_f32(self.elapsed));
+            }
         }
         self.playing = on;
-        if !on {
-            self.heard_until(Duration::from_secs_f32(self.elapsed));
-        }
         self.tell_paused(!on);
         self.publish();
         cx.notify();
@@ -1234,7 +1236,8 @@ impl Session {
         if self.wind.is_none() {
             self.save_queue(cx);
         }
-        if self.told.elapsed() >= STILL_PLAYING_EVERY {
+        // Of one that is not heard yet it knows nothing that could be still so.
+        if self.told.elapsed() >= STILL_PLAYING_EVERY && self.sounds_at.is_none() {
             let jellyfin = self.listening.as_ref().filter(|l| matches!(l.track.locator, Locator::Jellyfin(_)));
             if let Some(what) = jellyfin.map(|listening| listening.still(!self.playing)) {
                 self.tell(what);
@@ -1742,7 +1745,7 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use symphh_engine::config::{Levelling, Playback};
-    use symphh_engine::library::{Library, Track};
+    use symphh_engine::library::{Library, Locator, Track};
     use symphh_engine::player::Audio;
 
     use symphh_engine::scrobble::Listening;
@@ -1845,6 +1848,37 @@ mod tests {
             assert_eq!((session.position(), told_at(session)), (11., 11.));
             session.sound_goes(false, 1., cx);
             assert_eq!(session.position(), 11., "it stands already");
+        });
+    }
+
+    #[test]
+    fn what_was_wound_past_is_not_heard_by_a_pause() {
+        with_session("pause-wound", |session, cx| {
+            local_songs(session, 2);
+            (session.playing, session.elapsed) = (true, 28.);
+            session.listening = session.current().map(|song| Listening::begin(song, Duration::ZERO, 0));
+            session.heard_until(Duration::from_secs(28));
+            // The player has yet to do what it was told.
+            session.deck.stop();
+            assert!(session.wind(false, cx));
+            session.wind.as_mut().expect("it is wound").ahead = Some(33.);
+            session.sound_goes(false, 1., cx);
+            assert_eq!(session.position(), 33.);
+            assert!(session.history().played.is_empty(), "half of its minute was not heard");
+        });
+    }
+
+    #[test]
+    fn a_jellyfin_server_too_hears_of_a_song_only_once_it_sounds() {
+        with_session("fade-still", |session, cx| {
+            session.sources.push(server("s"));
+            let song = Track { locator: Locator::Jellyfin("1".into()), ..song("1", 1) };
+            session.queue = vec![song.into()];
+            let long_ago = Instant::now() - Duration::from_secs(60);
+            session.told = long_ago;
+            session.song_started(Some(Instant::now() + Duration::from_secs(60)));
+            session.tick(cx);
+            assert!(session.told == long_ago && session.sounds_at.is_some());
         });
     }
 

@@ -20,7 +20,7 @@ pub(super) struct Wind {
     /// Where the sound was last sent.
     sent: Option<f32>,
     /// Where it is to be sent as soon as it has come there.
-    ahead: Option<f32>,
+    pub(super) ahead: Option<f32>,
 }
 
 /// Where a song is that was at `from` and is wound for so long: in steps, the
