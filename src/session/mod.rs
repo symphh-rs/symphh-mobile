@@ -242,6 +242,11 @@ pub struct Session {
     listening: Option<Listening>,
     reporter: Reporter,
     told: Instant,
+    /// Until when the song before this one fades out.
+    fades_until: Option<Instant>,
+    /// When the song that is on is first heard, where that is after such a
+    /// fade. Its server is told of it then.
+    sounds_at: Option<Instant>,
     /// The app is being closed, and the song's server knows.
     closed: bool,
     /// Another app or a call took the sound, and it was playing.
@@ -382,6 +387,8 @@ impl Session {
             listening: None,
             reporter: Reporter::start(),
             told: Instant::now(),
+            fades_until: None,
+            sounds_at: None,
             closed: false,
             interrupted: false,
             hearing: Default::default(),

@@ -11,7 +11,7 @@ use gpui_kit::Context;
 use symphh_engine::audio_info::{self, Converted, Facts, Line, Report};
 use symphh_engine::config::{self, Playback, Repeat, Settings, SourceKind, StreamingFormat};
 use symphh_engine::library::{Locator, Track, TrackKey};
-use symphh_engine::player::Audio;
+use symphh_engine::player::{Audio, LONGEST_CUT};
 use symphh_engine::scrobble::Listening;
 use symphh_engine::sources::{self, Codec, Conversion, Fetched, Song, Waiting};
 
@@ -79,6 +79,13 @@ fn open_once(failed: &mut bool, open: impl FnOnce() -> Option<(anyhow::Result<Au
 /// would not open (`failed`): the one that plays is then heard to its end.
 fn overlap(length: f32, crossfade: f32, joined: bool, failed: bool) -> f32 {
     if !joined && !failed && length > crossfade * 2.5 { crossfade } else { 0. }
+}
+
+/// Where a song of this length stands once a pause has faded out. It goes on
+/// for that long, but not past its end.
+fn stands_at(place: f32, fade: f32, speed: f32, length: f32) -> f32 {
+    let there = place + fade * speed;
+    if length > 0. { there.min(length).max(place) } else { there }
 }
 
 /// The copy to ask a server for in place of a song's own file. `failed`: a
@@ -567,9 +574,17 @@ impl Session {
             self.deck.resume(fade);
         } else {
             self.elapsed = self.position();
+            // While it fades it goes on, and where it ends up is what is told.
+            let moves = self.sounds_at.is_none() && self.deck.said().is_none_or(|said| !said.waiting);
+            if self.playing && moves {
+                self.elapsed = stands_at(self.elapsed, fade, self.speed(), self.length());
+            }
             self.deck.pause(fade);
         }
         self.playing = on;
+        if !on {
+            self.heard_until(Duration::from_secs_f32(self.elapsed));
+        }
         self.tell_paused(!on);
         self.publish();
         cx.notify();
@@ -756,6 +771,10 @@ impl Session {
     }
 
     fn put_on(&mut self, from: Option<f32>, cx: &mut Context<Self>) {
+        if self.playing {
+            let fade = self.own.cuts().0.min(LONGEST_CUT);
+            self.fades_until = Some(Instant::now() + Duration::from_secs_f32(fade));
+        }
         self.deck.wait_for_song();
         self.on_deck = false;
         self.playing = false;
@@ -919,7 +938,9 @@ impl Session {
                 self.on_deck = true;
                 self.playing = true;
                 self.failed = 0;
-                self.song_started();
+                // Put on from a place in it, it cuts the one before off.
+                let until = self.fades_until.take().filter(|until| blend == 0. && from.is_none() && *until > Instant::now());
+                self.song_started(until);
                 self.plan_next(cx);
             }
             Err(err) => {
@@ -1201,6 +1222,9 @@ impl Session {
         self.follow_wind(cx);
         self.follow_sound(cx);
         self.follow_wait(cx);
+        if self.sounds_at.is_some_and(|at| Instant::now() >= at) {
+            self.tell_started();
+        }
         self.put_right();
         self.look_at_clock(cx);
         self.fade_to_sleep();
@@ -1341,7 +1365,7 @@ impl Session {
                 // As it was lined up: that is how it sounds.
                 self.in_order = self.next_in_order;
                 self.playing = true;
-                self.song_started();
+                self.song_started(None);
                 self.plan_next(cx);
                 self.publish();
                 // Its source may have been switched off once it was lined up.
@@ -1371,10 +1395,7 @@ impl Session {
             self.take_up_again(cx);
             return;
         }
-        if let Some(what) = self.listening.as_mut().and_then(|listening| listening.reached(position)) {
-            self.note_play();
-            self.tell(what);
-        }
+        self.heard_until(position);
 
         if self.wind.is_some() {
             // Wound near its end, the song may as well be wound back again.
@@ -1501,6 +1522,13 @@ impl Session {
 
     /// Tell the song's server something about it, unless that is switched off.
     fn tell(&mut self, what: sources::PlayReport) {
+        // It first has to know that the song is on.
+        if self.sounds_at.take().is_some()
+            && !matches!(what, sources::PlayReport::Started { .. })
+            && let Some(started) = self.listening.as_ref().map(Listening::started)
+        {
+            self.tell(started);
+        }
         if !self.settings.scrobble {
             return;
         }
@@ -1543,11 +1571,27 @@ impl Session {
         }
     }
 
-    fn song_started(&mut self) {
+    /// The song is on, and is heard from `sounds_at`, if that is not at once.
+    fn song_started(&mut self, sounds_at: Option<Instant>) {
         let at = Duration::from_secs_f32(self.elapsed);
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
         self.listening = self.current().map(|track| Listening::begin(track, at, now.as_millis() as u64));
+        self.sounds_at = sounds_at;
+        if sounds_at.is_none() {
+            self.tell_started();
+        }
+    }
+
+    fn tell_started(&mut self) {
         if let Some(what) = self.listening.as_ref().map(Listening::started) {
+            self.tell(what);
+        }
+    }
+
+    /// The song has got this far by playing, which may count as played.
+    fn heard_until(&mut self, place: Duration) {
+        if let Some(what) = self.listening.as_mut().and_then(|listening| listening.reached(place)) {
+            self.note_play();
             self.tell(what);
         }
     }
@@ -1560,7 +1604,9 @@ impl Session {
     }
 
     fn song_over(&mut self) {
-        if let Some(what) = self.listening.as_ref().map(Listening::over) {
+        // Of one that was never heard its server knows nothing.
+        let unheard = self.sounds_at.take().is_some();
+        if let Some(what) = self.listening.as_ref().filter(|_| !unheard).map(Listening::over) {
             self.tell(what);
         }
         self.listening = None;
@@ -1699,9 +1745,12 @@ mod tests {
     use symphh_engine::player::Audio;
 
     use symphh_engine::scrobble::Listening;
+    use symphh_engine::sources::PlayReport;
 
-    use super::{Duration, in_order, open_once, overlap};
+    use super::{Duration, Instant, in_order, open_once, overlap, stands_at};
+    use crate::session::along::tests::server;
     use crate::session::queue::tests::local_songs;
+    use crate::session::Session;
     use crate::session::tests::with_session;
 
     /// A song that is 3 dB too loud, on an album that is 6.
@@ -1771,6 +1820,54 @@ mod tests {
             // asked for, and the one after it was not.
             assert!(session.notice.as_ref().is_some_and(|notice| notice.text.contains("“1” could not be played")));
             assert_eq!((session.at, session.playing), (1, false));
+        });
+    }
+
+    /// The place the song's server would be told now.
+    fn told_at(session: &Session) -> f32 {
+        match session.listening.as_ref().map(Listening::started) {
+            Some(PlayReport::Started { at }) => at.as_secs_f32(),
+            _ => panic!("nothing is on"),
+        }
+    }
+
+    #[test]
+    fn a_pause_is_told_with_the_place_it_ends_at() {
+        assert_eq!(stands_at(68.5, 0.5, 2., 200.), 69.5);
+        assert_eq!(stands_at(199.75, 0.5, 1., 200.), 200.);
+        assert_eq!(stands_at(199.75, 0.5, 1., 0.), 200.25, "nobody knows how long it is");
+        with_session("pause-told", |session, cx| {
+            local_songs(session, 2);
+            (session.playing, session.elapsed) = (true, 10.);
+            session.listening = session.current().map(|song| Listening::begin(song, Duration::from_secs(10), 0));
+            session.sound_goes(false, 1., cx);
+            assert_eq!((session.position(), told_at(session)), (11., 11.));
+            session.sound_goes(false, 1., cx);
+            assert_eq!(session.position(), 11., "it stands already");
+        });
+    }
+
+    #[test]
+    fn a_song_behind_a_fade_is_told_of_once_it_sounds() {
+        with_session("fade-told", |session, cx| {
+            let songs = ["1", "2"].map(|number| song(number, 1));
+            session.sources.push(server("s"));
+            session.queue = songs.map(Into::into).to_vec();
+            (session.playing, session.own.fade_skip, session.own.fade_secs) = (true, true, 1.);
+            session.next(cx);
+            let until = session.fades_until.expect("the one before goes down");
+            assert!(until <= Instant::now() + Duration::from_millis(500), "a skip fades no longer than that");
+
+            let before = session.told;
+            session.song_started(Some(Instant::now() + Duration::from_secs(60)));
+            session.tick(cx);
+            assert!(session.told == before && session.sounds_at.is_some(), "it is not heard yet");
+            session.song_over();
+            assert_eq!(session.told, before, "its server never knew of it");
+
+            session.song_started(Some(Instant::now()));
+            session.tick(cx);
+            assert!(session.told > before && session.sounds_at.is_none());
         });
     }
 
